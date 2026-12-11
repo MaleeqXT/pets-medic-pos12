@@ -1,0 +1,15 @@
+{
+  "name": "pets-medic-sync-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Online sync server for Pets Medic POS: branch PCs send their books here, the owner's PC reads them.",
+  "main": "sync-server.js",
+  "scripts": {
+    "init-keys": "node sync-server.js init ST QR BH KT",
+    "start": "node sync-server.js"
+  },
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0"
+  }
+}

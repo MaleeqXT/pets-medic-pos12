@@ -1,0 +1,417 @@
+#!/usr/bin/env node
+'use strict';
+// Pets Medic POS in a web browser (Chrome, Edge, Firefox, Safari; desktop, tablet or phone).
+//
+// The desktop app is Electron: its screens are web pages (src/renderer) that reach the books
+// only through Electron's main process (src/main/ipc.js). Opened straight from the folder in a
+// browser they have no books, which is why "it does not open in the browser". This server is
+// the main process for browsers: the same back-end code, the same database, served over HTTP.
+// Each browser gets its own session (its own Admin login and counter person).
+//
+//   npm run web          the real books on this PC (the same file the desktop app uses)
+//   npm run web:dev      a fresh practice database, thrown away on exit; restarts on code changes
+//   npm run web:lan      also for phones and tablets on the same Wi-Fi (needs the access key)
+//
+//   node src/web/server.js [--port 5180] [--data <folder>] [--demo] [--lan] [--open]
+//
+// Safety: by default only this computer can connect. With --lan another device needs the
+// access key in the link printed at start (kept in <data>/web-access-key.txt). Requests from
+// other web sites are refused (custom header + same-origin check), so a page on the internet
+// cannot post entries into the books through this PC.
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const crypto = require('node:crypto');
+const Module = require('node:module');
+const { spawn } = require('node:child_process');
+const { makeElectron } = require('./electron');
+const context = require('./context');
+const chromium = require('./chromium');
+
+// ---------- options ----------
+function parseArgs(argv) {
+  const o = {
+    port: Number(process.env.PORT) || 5180,
+    data: null,
+    demo: false,
+    lan: false,
+    open: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--port') o.port = Number(argv[++i]);
+    else if (a === '--data') o.data = argv[++i];
+    else if (a === '--demo') o.demo = true;
+    else if (a === '--lan') o.lan = true;
+    else if (a === '--open') o.open = true;
+    else if (a === '--help' || a === '-h') {
+      console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(2, 20).join('\n'));
+      process.exit(0);
+    } else {
+      console.error(`Unknown option ${a} (try --help)`);
+      process.exit(1);
+    }
+  }
+  if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) {
+    console.error('--port needs a number such as 5180');
+    process.exit(1);
+  }
+  return o;
+}
+const opts = parseArgs(process.argv.slice(2));
+const ROOT = path.join(__dirname, '..', '..');
+
+// The desktop app keeps its books in %APPDATA%\Pets Medic POS (Electron's userData).
+const defaultData = () =>
+  process.env.APPDATA
+    ? path.join(process.env.APPDATA, 'Pets Medic POS')
+    : process.platform === 'darwin'
+      ? path.join(os.homedir(), 'Library', 'Application Support', 'Pets Medic POS')
+      : path.join(os.homedir(), '.config', 'Pets Medic POS');
+const userData = opts.demo
+  ? fs.mkdtempSync(path.join(os.tmpdir(), 'pm-web-demo-'))
+  : path.resolve(opts.data || defaultData());
+fs.mkdirSync(userData, { recursive: true });
+const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-web-work-'));
+
+// ---------- the back end, with the web stand-in for Electron ----------
+const listeners = new Set(); // open /web/events streams
+const broadcast = (channel, data) => {
+  const msg = `event: ${channel}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of listeners) res.write(msg);
+};
+const web = makeElectron({ userData, workDir, broadcast });
+const originalLoad = Module._load;
+Module._load = function load(request, ...rest) {
+  return request === 'electron' ? web.electron : originalLoad.call(this, request, ...rest);
+};
+
+const { openDatabase, closeDatabase } = require('../db/connection');
+const { startBranchMySql } = require('../db/branch-mysql');
+const { registerIpc } = require('../main/ipc');
+const autoBackup = require('../db/autobackup');
+
+const safely = (fn) => {
+  try {
+    fn();
+  } catch (err) {
+    console.error('auto backup:', err.message);
+  }
+};
+const dbPath = path.join(userData, 'petsmedic.sqlite');
+const backupDir = path.join(userData, 'backups');
+const db = openDatabase(dbPath, { backupDir });
+const branchMySql = startBranchMySql(db, userData);
+safely(() => autoBackup.onOpen(db, backupDir));
+const hourly = setInterval(() => safely(() => autoBackup.onTimer(db, backupDir)), 60 * 60 * 1000);
+require('../main/preload'); // the list of actions the screens may call (window.db)
+const api = web.exposed.db;
+
+// ---------- sessions: one per browser ----------
+const shared = {}; // one sync service for all sessions
+const sessions = new Map();
+const newId = () => crypto.randomBytes(18).toString('base64url');
+function newSession() {
+  const handlers = web.registerSession(() =>
+    registerIpc(db, { dbPath, backupDir, shared, branchMySql }),
+  );
+  const s = { id: newId(), handlers, last: Date.now(), uploads: new Map() };
+  sessions.set(s.id, s);
+  return s;
+}
+setInterval(
+  () => {
+    for (const [k, s] of sessions)
+      if (Date.now() - s.last > 12 * 60 * 60 * 1000) sessions.delete(k);
+  },
+  10 * 60 * 1000,
+).unref();
+
+// ---------- access ----------
+const keyFile = path.join(userData, 'web-access-key.txt');
+const accessKey = opts.lan
+  ? fs.existsSync(keyFile)
+    ? fs.readFileSync(keyFile, 'utf8').trim()
+    : (() => {
+        const k = crypto.randomBytes(9).toString('base64url');
+        fs.writeFileSync(keyFile, k + '\n', { mode: 0o600 });
+        return k;
+      })()
+  : null;
+const lanAddresses = () =>
+  Object.values(os.networkInterfaces())
+    .flat()
+    .filter((n) => n && n.family === 'IPv4' && !n.internal)
+    .map((n) => n.address);
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const cookies = (req) =>
+  Object.fromEntries(
+    String(req.headers.cookie || '')
+      .split(';')
+      .map((c) => c.trim().split('='))
+      .filter((p) => p.length === 2),
+  );
+const isLoopback = (req) =>
+  ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+function hostOk(req) {
+  const host = String(req.headers.host || '').replace(/:\d+$/, '');
+  return LOCAL_HOSTS.has(host) || (opts.lan && lanAddresses().includes(host));
+}
+const sameKey = (a, b) => {
+  const x = Buffer.from(String(a || ''));
+  const y = Buffer.from(String(b || ''));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+const allowed = (req) => isLoopback(req) || (opts.lan && sameKey(cookies(req).pmkey, accessKey));
+// Posts must come from our own page: a custom header (other sites cannot send it without asking
+// first) and, when the browser says where it comes from, this same address.
+const ownPage = (req) =>
+  req.headers['x-pm-web'] === '1' &&
+  (!req.headers.origin || req.headers.origin === `http://${req.headers.host}`);
+
+// ---------- files the browser may load ----------
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.pdf': 'application/pdf',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
+// Only the screens and the libraries they load; never the back-end code or the books.
+const PUBLIC = [
+  /^\/src\/renderer\//,
+  /^\/src\/assets\//,
+  /^\/src\/[a-z-]+\.js$/,
+  /^\/node_modules\/(xlsx|jspdf|jspdf-autotable)\/dist\//,
+];
+function sendStatic(req, res, url) {
+  if (!PUBLIC.some((re) => re.test(url))) return notFound(res);
+  const file = path.join(ROOT, url);
+  if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile())
+    return notFound(res);
+  res.writeHead(200, {
+    'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
+    'cache-control': 'no-cache',
+    'x-content-type-options': 'nosniff',
+  });
+  fs.createReadStream(file).pipe(res);
+}
+function notFound(res) {
+  res.writeHead(404, { 'content-type': 'text/plain' });
+  res.end('Not found');
+}
+const json = (res, code, value, headers = {}) => {
+  res.writeHead(code, {
+    'content-type': 'application/json',
+    'cache-control': 'no-store',
+    ...headers,
+  });
+  res.end(JSON.stringify(value));
+};
+async function readBody(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > limit) throw Object.assign(new Error('Too large'), { status: 413 });
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks);
+}
+// A relative path from the browser, made safe to use under a folder.
+const safeRel = (rel) =>
+  String(rel || '')
+    .split(/[\\/]+/)
+    .filter((p) => p && p !== '.' && p !== '..')
+    .map((p) => p.replace(/[<>:"|?*\x00-\x1f]/g, '_'))
+    .join(path.sep);
+
+// ---------- the server ----------
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://x');
+    const route = decodeURIComponent(url.pathname);
+    if (!hostOk(req))
+      return json(res, 421, { error: 'Open the app at http://localhost:' + opts.port });
+
+    // A phone or tablet opens the link with ?key=…: remember it in a cookie.
+    if (
+      opts.lan &&
+      url.searchParams.get('key') &&
+      sameKey(url.searchParams.get('key'), accessKey)
+    ) {
+      res.writeHead(302, {
+        'set-cookie': `pmkey=${accessKey}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`,
+        location: '/src/renderer/index.html',
+      });
+      return res.end();
+    }
+    if (!allowed(req)) {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end(
+        'This Pets Medic POS needs its access key: open the link shown on the PC that runs it.',
+      );
+    }
+    if (route === '/' || route === '/index.html') {
+      res.writeHead(302, { location: '/src/renderer/index.html' });
+      return res.end();
+    }
+    if (route === '/favicon.ico') return sendStatic(req, res, '/src/assets/icon.ico');
+    if (route === '/web/health')
+      return json(res, 200, { ok: true, version: require('../../package.json').version });
+
+    // Which browser is this: its session cookie, or a new session.
+    let session = sessions.get(cookies(req).pmsid);
+    let setCookie = {};
+    const needsSession = route.startsWith('/web/');
+    if (needsSession && !session) {
+      session = newSession();
+      setCookie = { 'set-cookie': `pmsid=${session.id}; Path=/; HttpOnly; SameSite=Strict` };
+    }
+    if (session) session.last = Date.now();
+
+    if (req.method === 'POST' && route === '/web/ipc') {
+      if (!ownPage(req))
+        return json(res, 403, { ok: false, error: 'Refused: not from the app page' });
+      const {
+        name,
+        args = [],
+        picks = null,
+      } = JSON.parse((await readBody(req, 20 * 1024 * 1024)).toString('utf8'));
+      if (
+        typeof name !== 'string' ||
+        typeof api[name] !== 'function' ||
+        name === 'onRetailPlusProgress'
+      )
+        return json(res, 200, { ok: false, error: `Unknown action ${name}` }, setCookie);
+      const { out, call } = await context.run(session, resolvePicks(session, picks), () =>
+        api[name](...args),
+      );
+      web.collectSaved(call);
+      const e = call.effects;
+      const result = out && typeof out === 'object' ? { ...out } : { ok: true, data: out };
+      if (e.downloads.length || e.prints.length || e.opens.length) result.web = e;
+      return json(res, 200, result, setCookie);
+    }
+    if (req.method === 'POST' && route === '/web/upload') {
+      // One picked file per request; files of one pick share a batch folder.
+      if (!ownPage(req)) return json(res, 403, { error: 'Refused: not from the app page' });
+      let batch = url.searchParams.get('batch');
+      if (!batch || !session.uploads.has(batch)) {
+        batch = newId();
+        session.uploads.set(batch, fs.mkdtempSync(path.join(workDir, 'upload-')));
+      }
+      const rel = safeRel(url.searchParams.get('path'));
+      if (!rel) return json(res, 400, { error: 'No file name' });
+      const file = path.join(session.uploads.get(batch), rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, await readBody(req, 300 * 1024 * 1024));
+      return json(res, 200, { batch }, setCookie);
+    }
+    if (route.startsWith('/web/file/')) {
+      const entry = web.served.get(route.slice('/web/file/'.length));
+      if (!entry) return notFound(res);
+      const type = entry.html
+        ? TYPES['.html']
+        : TYPES[path.extname(entry.name).toLowerCase()] || 'application/octet-stream';
+      res.writeHead(200, {
+        'content-type': type,
+        'cache-control': 'no-store',
+        'content-disposition': `${entry.inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(entry.name)}`,
+      });
+      if (entry.html) return res.end(entry.html);
+      return fs.createReadStream(entry.file).pipe(res);
+    }
+    if (route === '/web/events') {
+      res.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-store',
+        connection: 'keep-alive',
+        ...setCookie,
+      });
+      res.write(': connected\n\n');
+      listeners.add(res);
+      req.on('close', () => listeners.delete(res));
+      return;
+    }
+    if (req.method === 'GET' || req.method === 'HEAD') return sendStatic(req, res, route);
+    return notFound(res);
+  } catch (err) {
+    if (!res.headersSent)
+      json(res, err.status || 500, { ok: false, error: err.status ? err.message : 'Server error' });
+    if (!err.status) console.error(err);
+  }
+});
+
+// What the browser picked: uploaded files, an uploaded folder, or a folder path typed on this PC.
+function resolvePicks(session, picks) {
+  if (!picks || !session) return [];
+  const dir = picks.batch && session.uploads.get(picks.batch);
+  if (picks.files && dir) return picks.files.map((f) => path.join(dir, safeRel(f)));
+  if (picks.folder && dir) return [path.join(dir, safeRel(picks.folder))];
+  if (picks.path && path.isAbsolute(String(picks.path))) return [String(picks.path)];
+  return [];
+}
+
+// ---------- start and stop ----------
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE')
+    console.error(
+      `Port ${opts.port} is busy: the web version may already be running. Open http://localhost:${opts.port}`,
+    );
+  else console.error(err.message);
+  process.exit(1);
+});
+server.listen(opts.port, opts.lan ? '0.0.0.0' : '127.0.0.1', () => {
+  const link = `http://localhost:${opts.port}`;
+  console.log('Pets Medic POS is running in the browser.');
+  console.log(`  Open:   ${link}`);
+  if (opts.lan)
+    for (const ip of lanAddresses())
+      console.log(`  Phone / tablet on this Wi-Fi: http://${ip}:${opts.port}/?key=${accessKey}`);
+  console.log(`  Books:  ${opts.demo ? 'practice books (thrown away when stopped)' : dbPath}`);
+  console.log('  Stop:   Ctrl+C (the books are backed up and closed properly)');
+  if (opts.open) {
+    // Google Chrome when it is installed, otherwise the computer's default browser.
+    const chrome = [
+      'C:/Program Files/Google/Chrome/Application/chrome.exe',
+      'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+      process.env.LOCALAPPDATA &&
+        path.join(process.env.LOCALAPPDATA, 'Google/Chrome/Application/chrome.exe'),
+    ].find((f) => f && fs.existsSync(f));
+    if (chrome) spawn(chrome, [link], { stdio: 'ignore', detached: true }).unref();
+    else if (process.platform === 'win32')
+      spawn('cmd', ['/c', 'start', '', link], { stdio: 'ignore', windowsHide: true });
+    else spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [link], { stdio: 'ignore' });
+  }
+});
+
+let stopping = false;
+function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  clearInterval(hourly);
+  branchMySql?.stop();
+  if (shared.syncService) shared.syncService.stop();
+  for (const res of listeners) res.end();
+  server.close();
+  safely(() => autoBackup.onClose(db, backupDir));
+  closeDatabase(db);
+  chromium.stop();
+  fs.rm(workDir, { recursive: true, force: true }, () => {});
+  if (opts.demo) fs.rmSync(userData, { recursive: true, force: true });
+  console.log('Stopped. The books are closed.');
+  setTimeout(() => process.exit(0), 300);
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, shutdown);

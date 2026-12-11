@@ -1,0 +1,450 @@
+/* base.css — Base: colours, text, forms, buttons, tables, cards, pop-ups. */
+
+:root {
+  --bg: #eceff3;
+  --card: #fff;
+  --ink: #1a222e;
+  --muted: #6b7684;
+  --line: #e1e6ec;
+  --line2: #eef1f5;
+  --brand: #0f6e56;
+  --brand2: #148a6b;
+  --accent: #185fa5;
+  --opd: #6a3ea0;
+  --exp: #a3561d;
+  --rec: #1d7a4d;
+  --danger: #a32d2d;
+  --warn: #8a5207;
+  --ok: #2f7a16;
+  --chip: #eef1f5;
+  --soft: #f6f8fa;
+  --sel: #e7f3ee;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, Roboto, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Khosa Traders gets its own colour so staff always know which business they are entering for */
+
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.seg button {
+  border: none;
+  background: #fff;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.seg button.on {
+  background: var(--brand);
+  color: #fff;
+  font-weight: 600;
+}
+
+.daychip {
+  font-size: 12.5px;
+  padding-right: 6px;
+}
+
+.moremenu {
+  position: fixed;
+  z-index: 85;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(18, 28, 40, 0.18);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  min-width: 210px;
+}
+
+.moremenu button {
+  background: none;
+  border: none;
+  text-align: left;
+  padding: 8px 12px;
+  font-size: 13.5px;
+  border-radius: 7px;
+  cursor: pointer;
+  color: var(--ink);
+}
+
+.moremenu button:hover {
+  background: var(--soft);
+}
+
+.moremenu button.on {
+  background: var(--sel);
+  font-weight: 600;
+}
+
+.key {
+  font-size: 10.5px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 4px;
+  padding: 0 4px;
+  margin-left: 6px;
+  opacity: 0.85;
+  font-weight: 500;
+}
+
+.combo {
+  position: relative;
+  width: 100%;
+}
+
+.combo-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  z-index: 60;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 20px rgba(18, 28, 40, 0.15);
+  max-height: 280px;
+  overflow: auto;
+  display: none;
+  margin-top: 2px;
+}
+
+.combo-list .ci {
+  padding: 7px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.combo-list .ci.on,
+.combo-list .ci:hover {
+  background: var(--sel);
+}
+
+main {
+  padding: 10px;
+  max-width: 1280px;
+  margin: 0 auto;
+}
+
+label {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  width: 100%;
+  color: var(--ink);
+}
+
+input:focus,
+select:focus {
+  outline: 2px solid #d2e7df;
+  border-color: var(--brand);
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
+.fld {
+  flex: 1;
+  min-width: 110px;
+}
+
+.fld.sm {
+  max-width: 120px;
+}
+
+.fld.xs {
+  max-width: 90px;
+}
+
+button.btn {
+  background: var(--brand);
+  color: #fff;
+  border: none;
+  padding: 7px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 13px;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+button.btn:hover {
+  background: var(--brand2);
+}
+
+button.btn.o {
+  background: var(--opd);
+}
+
+button.btn.e {
+  background: var(--exp);
+}
+
+button.btn.r {
+  background: var(--rec);
+}
+
+button.btn.sec {
+  background: #fff;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  font-weight: 500;
+}
+
+button.btn.sec:hover {
+  background: var(--soft);
+}
+
+button.btn.sm {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+button.btn.lg {
+  padding: 10px;
+  font-size: 14px;
+  width: 100%;
+}
+
+button.link {
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 12.5px;
+  text-decoration: underline;
+}
+
+button.link.del {
+  color: var(--danger);
+  text-decoration: none;
+  font-size: 14px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line2);
+}
+
+th {
+  font-size: 10.5px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  background: var(--soft);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+td.n,
+th.n {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+tr:hover td {
+  background: #fafbfc;
+}
+
+.tablewrap {
+  max-height: 62vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  box-shadow: 0 1px 2px rgba(18, 28, 40, 0.04);
+}
+
+.card h3 {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.chip {
+  display: inline-block;
+  background: var(--chip);
+  border-radius: 12px;
+  padding: 0 7px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.chip.warn {
+  background: #faeeda;
+  color: var(--warn);
+}
+
+.chip.danger {
+  background: #fcebeb;
+  color: var(--danger);
+}
+
+.chip.ok {
+  background: #eaf3de;
+  color: var(--ok);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.b {
+  font-weight: 600;
+}
+
+.pos {
+  color: var(--ok);
+}
+
+.neg {
+  color: var(--danger);
+}
+
+.flex {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.sb {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  background: #1a222e;
+  color: #fff;
+  padding: 9px 18px;
+  border-radius: 24px;
+  font-size: 13px;
+  opacity: 0;
+  transition: 0.2s;
+  z-index: 90;
+  pointer-events: none;
+}
+
+.toast.show {
+  opacity: 1;
+}
+
+.modalbg {
+  position: fixed;
+  inset: 0;
+  background: rgba(18, 28, 40, 0.5);
+  display: none;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 24px 12px;
+  overflow: auto;
+  z-index: 80;
+}
+
+.modalbg.show {
+  display: flex;
+}
+
+.modal {
+  background: #fff;
+  border-radius: 12px;
+  max-width: 560px;
+  width: 100%;
+  padding: 16px;
+}
+
+.modal.wide {
+  max-width: 860px;
+}
+
+/* Full-screen list (Who owes, Recoveries): fills the window, the table scrolls. */
+.modal.full {
+  max-width: none;
+  width: calc(100vw - 24px);
+  min-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+}
+
+.fullwrap {
+  flex: 1;
+  max-height: calc(100vh - 170px);
+}
+
+.iconbtn {
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 7px;
+  width: 28px;
+  height: 26px;
+  cursor: pointer;
+  color: #4b4f56;
+}
+
+.iconbtn:hover {
+  border-color: var(--acc, #0f6e56);
+  color: var(--acc, #0f6e56);
+}

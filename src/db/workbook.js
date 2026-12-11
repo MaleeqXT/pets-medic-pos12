@@ -1,0 +1,245 @@
+// The branch's Excel workbook: a day's (or a period's) sales, OPD, expenses, recoveries,
+// money by method and stock on hand, for the owner to open in Excel.
+//
+// The counter makes this file too, so it holds selling figures only: no cost, no profit.
+// The branch file is this same workbook with the complete books packed into a hidden sheet
+// (see branches.js), so people read the sheets and the app reads the data.
+
+const fs = require('fs');
+const XLSX = require('xlsx');
+
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const endOf = (to) => (to && to.length === 10 ? `${to} 23:59:59.999` : to);
+const BIZ_NAMES = { pets_medic: 'The Pets Medic', khosa_traders: 'Khosa Traders' };
+
+function branchSheets(db, { from, to, business, branch }) {
+  const P = { from, to: endOf(to), business };
+  const all = (sql) => db.prepare(sql).all(P);
+  const one = (sql) => db.prepare(sql).get(P) || {};
+  const when = (col = 'x.datetime') => `${col} BETWEEN @from AND @to AND x.business = @business`;
+  const status = (table) =>
+    `CASE WHEN x.reversed_of IS NOT NULL THEN 'Reversal of #' || x.reversed_of
+          WHEN EXISTS (SELECT 1 FROM ${table} r WHERE r.reversed_of = x.id) THEN 'Reversed'
+          ELSE '' END`;
+
+  const sales = all(`SELECT x.id, x.datetime, coalesce(c.name, 'Walk-in') AS customer,
+      p.name AS product, coalesce(p.company, '') AS company, p.unit, l.qty, l.unit_price,
+      l.discount, l.line_total, x.payment_method, x.is_credit, ${status('sales')} AS status
+    FROM sales x JOIN sale_lines l ON l.sale_id = x.id JOIN products p ON p.id = l.product_id
+    LEFT JOIN parties c ON c.id = x.customer_id
+    WHERE ${when()} ORDER BY x.datetime, x.id, l.id`);
+  const opd = all(`SELECT x.id, x.datetime, coalesce(c.name, 'Walk-in') AS customer,
+      coalesce(x.patient, '') AS patient, coalesce(x.doctor, '') AS doctor, x.service_name,
+      x.amount, x.paid, x.payment_method, ${status('opd')} AS status
+    FROM opd x LEFT JOIN parties c ON c.id = x.customer_id
+    WHERE ${when()} ORDER BY x.datetime, x.id`);
+  const expenses = all(`SELECT x.id, x.datetime, x.category, x.amount, x.payment_method,
+      coalesce(x.note, '') AS note, ${status('expenses')} AS status
+    FROM expenses x WHERE ${when()} ORDER BY x.datetime, x.id`);
+  const recoveries = all(`SELECT x.id, x.datetime, c.name AS customer, x.amount, x.discount,
+      x.payment_method, coalesce(x.bank_ref, '') AS bank_ref, coalesce(x.note, '') AS note,
+      ${status('payments')} AS status
+    FROM payments x JOIN parties c ON c.id = x.party_id
+    WHERE x.direction = 'in' AND ${when()} ORDER BY x.datetime, x.id`);
+  const methods = all(`SELECT substr(account, 7) AS method,
+      round(sum(debit), 2) AS inn, round(sum(credit), 2) AS out
+    FROM ledger x WHERE x.account LIKE 'money:%' AND ${when()}
+    GROUP BY account ORDER BY account`);
+  const stock = db
+    .prepare(
+      `SELECT p.code, p.name, coalesce(p.company, '') AS company, p.unit,
+        round(coalesce(sum(m.qty_delta), 0), 3) AS qty
+      FROM products p LEFT JOIN stock_moves m ON m.product_id = p.id AND m.branch_id = @branch
+      WHERE p.business = @business AND p.is_service = 0 AND p.active = 1
+      GROUP BY p.id ORDER BY p.name`,
+    )
+    .all({ business, branch: branch.id });
+  const t = one(`SELECT
+      (SELECT round(coalesce(sum(total), 0), 2) FROM sales x WHERE ${when()}) AS sales,
+      (SELECT count(*) FROM sales x WHERE x.reversed_of IS NULL AND ${when()}) AS bills,
+      (SELECT round(coalesce(sum(total - paid), 0), 2) FROM sales x WHERE ${when()}) AS salesCredit,
+      (SELECT round(coalesce(sum(amount), 0), 2) FROM opd x WHERE ${when()}) AS opd,
+      (SELECT count(*) FROM opd x WHERE x.reversed_of IS NULL AND ${when()}) AS visits,
+      (SELECT round(coalesce(sum(amount - paid), 0), 2) FROM opd x WHERE ${when()}) AS opdCredit,
+      (SELECT round(coalesce(sum(amount), 0), 2) FROM expenses x WHERE ${when()}) AS expenses,
+      (SELECT round(coalesce(sum(amount), 0), 2) FROM payments x WHERE x.direction = 'in' AND ${when()}) AS recovered`);
+
+  const day = (dt) => dt.slice(0, 10);
+  const time = (dt) => dt.slice(11, 16);
+  const isPM = business === 'pets_medic';
+  const summary = [
+    [`${BIZ_NAMES[business] || business} — ${branch.name}`],
+    [from === to ? `Day ${from}` : `From ${from} to ${to}`],
+    [],
+    ['Measure', 'Amount'],
+    ['Sales', t.sales],
+    ['Sale bills', t.bills],
+    ...(isPM
+      ? [
+          ['OPD / services', t.opd],
+          ['OPD visits', t.visits],
+        ]
+      : []),
+    ['Sold on credit', r2(t.salesCredit + (isPM ? t.opdCredit : 0))],
+    ['Recovered from customers', t.recovered],
+    ['Expenses', t.expenses],
+    [],
+    ['Money by method', 'In', 'Out', 'Net'],
+    ...methods.map((m) => [m.method, m.inn, m.out, r2(m.inn - m.out)]),
+  ];
+  const sheets = {
+    Summary: summary,
+    Sales: [
+      [
+        'Date',
+        'Time',
+        'Bill',
+        'Customer',
+        'Product',
+        ...(isPM ? [] : ['Company']),
+        'Unit',
+        'Qty',
+        'Price',
+        'Discount',
+        'Amount',
+        'Paid by',
+        'Credit',
+        'Status',
+      ],
+      ...sales.map((s) => [
+        day(s.datetime),
+        time(s.datetime),
+        s.id,
+        s.customer,
+        s.product,
+        ...(isPM ? [] : [s.company]),
+        s.unit,
+        s.qty,
+        s.unit_price,
+        s.discount,
+        s.line_total,
+        s.payment_method,
+        s.is_credit ? 'Credit' : '',
+        s.status,
+      ]),
+    ],
+  };
+  if (isPM)
+    sheets.OPD = [
+      [
+        'Date',
+        'Time',
+        'No.',
+        'Customer',
+        'Patient',
+        'Doctor',
+        'Service',
+        'Amount',
+        'Paid',
+        'Paid by',
+        'Status',
+      ],
+      ...opd.map((o) => [
+        day(o.datetime),
+        time(o.datetime),
+        o.id,
+        o.customer,
+        o.patient,
+        o.doctor,
+        o.service_name,
+        o.amount,
+        o.paid,
+        o.payment_method,
+        o.status,
+      ]),
+    ];
+  sheets.Expenses = [
+    ['Date', 'Time', 'No.', 'Head', 'Amount', 'Paid by', 'Note', 'Status'],
+    ...expenses.map((e) => [
+      day(e.datetime),
+      time(e.datetime),
+      e.id,
+      e.category,
+      e.amount,
+      e.payment_method,
+      e.note,
+      e.status,
+    ]),
+  ];
+  sheets.Recoveries = [
+    [
+      'Date',
+      'Time',
+      'No.',
+      'Customer',
+      'Amount',
+      'Discount',
+      'Paid by',
+      'Bank ref',
+      'Note',
+      'Status',
+    ],
+    ...recoveries.map((p) => [
+      day(p.datetime),
+      time(p.datetime),
+      p.id,
+      p.customer,
+      p.amount,
+      p.discount,
+      p.payment_method,
+      p.bank_ref,
+      p.note,
+      p.status,
+    ]),
+  ];
+  sheets['Stock on hand'] = [
+    ['Code', 'Product', ...(isPM ? [] : ['Company']), 'Unit', 'Qty'],
+    ...stock.map((s) => [s.code, s.name, ...(isPM ? [] : [s.company]), s.unit, s.qty]),
+  ];
+  return sheets;
+}
+
+// Column widths from the longest value, so the file opens readable.
+function sheetFrom(aoa) {
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  const widths = [];
+  for (const row of aoa)
+    row.forEach(
+      (v, i) => (widths[i] = Math.max(widths[i] || 6, Math.min(40, String(v ?? '').length + 2))),
+    );
+  ws['!cols'] = widths.map((wch) => ({ wch }));
+  return ws;
+}
+
+// Formatted like every other Excel file in the app (src/xlsxstyled.js): title, letterhead-colour
+// header, banded rows, totals, whole rupees, real dates, A4 print setup.
+// opts: { title, subtitle, business } — the business picks the letterhead colour.
+const ACCENT = { pets_medic: '#26206b', khosa_traders: '#1f4f9e' };
+function writeWorkbook(file, sheets, opts = {}) {
+  const XS = require('../xlsxstyled');
+  const list = Object.entries(sheets).map(([name, aoa]) =>
+    XS.fromAoa(
+      name.slice(0, 31),
+      aoa,
+      // a sheet that starts with its own title line keeps it
+      aoa[0] && aoa[0].length === 1
+        ? { footer: opts.title || name }
+        : {
+            title: opts.title ? `${opts.title} — ${name}` : name,
+            subtitle: opts.subtitle,
+            footer: opts.title || name,
+          },
+    ),
+  );
+  fs.writeFileSync(
+    file,
+    XS.build({
+      accent: ACCENT[opts.business] || ACCENT.pets_medic,
+      sheets: list,
+      hidden: opts.hidden || [],
+    }),
+  );
+  return file;
+}
+
+module.exports = { branchSheets, writeWorkbook, sheetFrom };

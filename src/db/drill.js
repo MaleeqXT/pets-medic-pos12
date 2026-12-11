@@ -1,0 +1,578 @@
+// "Where does this number come from?" — the audit trail behind every figure on the owner side.
+//
+// Every amount the app shows is a sum of ledger rows, and every ledger row points at the record
+// that made it (ref_table, ref_id). So any figure can be traced the same way:
+//   trace()   the records behind a figure (ledger rows for some accounts, grouped by record)
+//   lines()   the product lines behind sales figures (by product, supplier range, customer)
+//   parties() who makes up a customer or supplier balance on a date
+//   statement() one party's account, line by line, with the running balance
+//   entry()   one record in full: its lines, its double-entry postings, who made it and when,
+//             and its reversal if any
+//   dayBook() everything that happened on one day, branch by branch
+// They read this PC's books and every branch file brought in (branches.js). Nothing is written.
+
+const branches = require('./branches');
+
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const endOf = (to) => (to && to.length === 10 ? `${to} 23:59:59.999` : to);
+const TABLES = [
+  'sales',
+  'opd',
+  'expenses',
+  'payments',
+  'purchases',
+  'vouchers',
+  'opening_entries',
+  'sale_returns',
+  'purchase_returns',
+  'adjustments',
+  'stock_transfers',
+  'staff_advances',
+  'salary_payments',
+];
+// a branch file from an older app has no staff tables
+const hasTable = (src, t) =>
+  !!src.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+const NAMES = {
+  sales: 'Sale',
+  opd: 'OPD visit',
+  expenses: 'Expense',
+  payments: 'Payment',
+  purchases: 'Purchase',
+  vouchers: 'Voucher',
+  opening_entries: 'Opening',
+  sale_returns: 'Sale return',
+  purchase_returns: 'Purchase return',
+  adjustments: 'Stock adjustment',
+  stock_transfers: 'Stock transfer',
+  staff_advances: 'Salary advance',
+  salary_payments: 'Salary paid',
+};
+
+function sourceList(db, dir, only) {
+  return (fn) =>
+    branches.withSources(db, dir, (sources) =>
+      fn(
+        sources
+          .filter((s) => !only || s.info.code === only)
+          .map((s) => ({ db: s.db, code: s.info.code, name: s.info.name, self: !!s.self })),
+      ),
+    );
+}
+
+// One line of words for a record, as the books would describe it.
+function describe(src, table, id) {
+  const q = (sql) => src.prepare(sql).get(id) || {};
+  const party = (pid) =>
+    pid ? (src.prepare('SELECT name FROM parties WHERE id = ?').get(pid) || {}).name : null;
+  if (!TABLES.includes(table)) return { what: `${table} #${id}`, party: null };
+  const x = q(`SELECT * FROM ${table} WHERE id = ?`);
+  let what = `${NAMES[table]} #${id}`,
+    p = null;
+  switch (table) {
+    case 'sales': {
+      p = party(x.customer_id) || 'Walk-in';
+      const n = src.prepare('SELECT count(*) n FROM sale_lines WHERE sale_id = ?').get(id).n;
+      const first = src
+        .prepare(
+          'SELECT p.name FROM sale_lines l JOIN products p ON p.id = l.product_id WHERE l.sale_id = ? ORDER BY l.id LIMIT 1',
+        )
+        .get(id);
+      what += ` · ${x.payment_method}${first ? ` · ${first.name}${n > 1 ? ` +${n - 1}` : ''}` : ''}`;
+      break;
+    }
+    case 'opd':
+      p = party(x.customer_id) || null;
+      what += ` · ${[x.patient, x.service_name, x.doctor].filter(Boolean).join(' · ')} · ${x.payment_method}`;
+      break;
+    case 'expenses':
+      p = party(x.supplier_id);
+      what += ` · ${x.category}${x.note ? ' · ' + x.note : ''}`;
+      break;
+    case 'payments':
+      p = party(x.party_id);
+      what = `${x.direction === 'in' ? 'Recovery' : 'Paid to supplier'} #${id} · ${x.payment_method}${x.discount ? ` · discount ${x.discount}` : ''}${x.bank_ref ? ' · ref ' + x.bank_ref : ''}${x.note ? ' · ' + x.note : ''}`;
+      break;
+    case 'purchases':
+      p = party(x.supplier_id);
+      what += x.note ? ` · ${x.note}` : '';
+      break;
+    case 'vouchers':
+      what = `${{ cashout: 'Cash out', transfer: 'Transfer', income: 'Other income', journal: 'Journal' }[x.kind] || 'Voucher'} #${id}${x.destination ? ' → ' + x.destination : ''}${x.taken_by ? ' · ' + x.taken_by : ''}${x.note ? ' · ' + x.note : ''}`;
+      break;
+    case 'opening_entries':
+      p = party(x.party_id);
+      what = `Opening ${x.kind} #${id}${x.payment_method ? ' · ' + x.payment_method : ''}${
+        x.product_id
+          ? ' · ' +
+            (src.prepare('SELECT name FROM products WHERE id = ?').get(x.product_id) || {}).name
+          : ''
+      }${x.note ? ' · ' + x.note : ''}`;
+      break;
+    case 'sale_returns':
+      p = party(x.customer_id) || 'Walk-in';
+      what += ` · of sale #${x.sale_id}${x.note ? ' · ' + x.note : ''}`;
+      break;
+    case 'purchase_returns':
+      p = party(x.supplier_id);
+      what += ` · of purchase #${x.purchase_id}${x.note ? ' · ' + x.note : ''}`;
+      break;
+    case 'adjustments':
+      what += ` · ${(src.prepare('SELECT name FROM products WHERE id = ?').get(x.product_id) || {}).name || ''} ${x.qty_delta > 0 ? '+' : ''}${x.qty_delta}${x.note ? ' · ' + x.note : ''}`;
+      break;
+    case 'staff_advances':
+    case 'salary_payments': {
+      const s = src.prepare('SELECT name FROM staff WHERE id = ?').get(x.staff_id);
+      p = s ? s.name : null;
+      what += table === 'salary_payments' ? ` · ${x.month}` : '';
+      what += ` · ${x.payment_method}${x.note ? ' · ' + x.note : ''}`;
+      break;
+    }
+    default:
+      what += x.note ? ` · ${x.note}` : '';
+  }
+  if (x.reversed_of) what = `REVERSAL of #${x.reversed_of} · ${what}`;
+  else if (src.prepare(`SELECT 1 FROM ${table} WHERE reversed_of = ?`).get(id))
+    what += ' · (reversed)';
+  return { what, party: p, reversal: !!x.reversed_of };
+}
+
+// Account filter: exact names, or a prefix ending in "*".
+function accountSql(accounts) {
+  const parts = accounts.map((a, i) =>
+    a.endsWith('*') ? `l.account LIKE @a${i}` : `l.account = @a${i}`,
+  );
+  const params = Object.fromEntries(
+    accounts.map((a, i) => [`a${i}`, a.endsWith('*') ? a.slice(0, -1) + '%' : a]),
+  );
+  return { sql: `(${parts.join(' OR ')})`, params };
+}
+
+/**
+ * The records behind a ledger figure.
+ * spec: { business?, from?, to, accounts: [...], sign: 'cr'|'dr', refTables?: [...],
+ *         party?: name, source?: code, limit? }
+ * sign 'cr' = credit − debit (income, payables); 'dr' = debit − credit (money, costs, receivables).
+ */
+function trace(db, dir, spec) {
+  const acc = accountSql(spec.accounts || []);
+  const amount = spec.sign === 'cr' ? 'l.credit - l.debit' : 'l.debit - l.credit';
+  return sourceList(
+    db,
+    dir,
+    spec.source,
+  )((srcs) => {
+    let rows = [];
+    for (const s of srcs) {
+      const P = {
+        ...acc.params,
+        from: spec.from || '0000-00-00',
+        to: endOf(spec.to || '9999-12-31'),
+        business: spec.business || null,
+        party: spec.party ? spec.party.toUpperCase() : null,
+      };
+      const refs = spec.refTables && spec.refTables.length ? spec.refTables : null;
+      const got = s.db
+        .prepare(
+          `SELECT l.ref_table AS t, l.ref_id AS id, min(l.datetime) AS datetime,
+            round(sum(${amount}), 2) AS amount, group_concat(DISTINCT l.account) AS accounts
+          FROM ledger l LEFT JOIN parties c ON c.id = l.party_id
+          WHERE ${acc.sql} AND l.datetime BETWEEN @from AND @to
+            AND (@business IS NULL OR l.business = @business)
+            AND (@party IS NULL OR upper(c.name) = @party)
+            ${refs ? `AND l.ref_table IN (${refs.map((r) => `'${r.replace(/'/g, '')}'`).join(',')})` : ''}
+            ${spec.direction === 'in' || spec.direction === 'out' ? `AND l.ref_table = 'payments' AND EXISTS (SELECT 1 FROM payments y WHERE y.id = l.ref_id AND y.direction = '${spec.direction}')` : ''}
+          GROUP BY l.ref_table, l.ref_id HAVING abs(sum(${amount})) >= 0.005
+          ORDER BY datetime, l.ref_id`,
+        )
+        .all(P);
+      for (const g of got)
+        rows.push({
+          src: s.code,
+          srcName: s.name,
+          datetime: g.datetime,
+          table: g.t,
+          id: g.id,
+          accounts: g.accounts,
+          amount: g.amount,
+          ...describe(s.db, g.t, g.id),
+        });
+    }
+    rows.sort((a, b) => (a.datetime < b.datetime ? -1 : a.datetime > b.datetime ? 1 : 0));
+    if (spec.reversals) rows = rows.filter((r) => r.reversal || /(reversed)/.test(r.what));
+    const total = r2(rows.reduce((t, r) => t + r.amount, 0));
+    const limit = spec.limit || 5000;
+    return { rows: rows.slice(0, limit), count: rows.length, total, cut: rows.length > limit };
+  });
+}
+
+/**
+ * Product lines behind sales: spec { business, from, to, product?, company?, customer?, source?, withCost }
+ * Sales, OPD medicines and sale returns (negative), net of reversals (they are lines too).
+ */
+function lines(db, dir, spec) {
+  return sourceList(
+    db,
+    dir,
+    spec.source,
+  )((srcs) => {
+    const rows = [];
+    for (const s of srcs) {
+      const P = {
+        from: spec.from || '0000-00-00',
+        to: endOf(spec.to || '9999-12-31'),
+        business: spec.business || null,
+        product: spec.product ? spec.product.toUpperCase() : null,
+        company: spec.company || null,
+        customer: spec.customer ? spec.customer.toUpperCase() : null,
+        noCost: spec.noCost ? 1 : 0,
+      };
+      const filt = `(@business IS NULL OR x.business = @business)
+        AND (@product IS NULL OR upper(p.name) = @product)
+        AND (@company IS NULL OR coalesce(nullif(trim(p.company), ''), 'Other') = @company)
+        AND (@customer IS NULL OR upper(coalesce(c.name, 'Walk-in')) = @customer)
+        AND x.datetime BETWEEN @from AND @to
+        AND (@noCost = 0 OR (l.cost_at_sale = 0 AND p.is_service = 0))`;
+      const got = s.db
+        .prepare(
+          `SELECT 'sales' AS t, x.id, x.datetime, coalesce(c.name, 'Walk-in') AS customer, p.name AS product,
+              coalesce(nullif(trim(p.company), ''), 'Other') AS company, p.unit, l.qty, l.unit_price AS price,
+              l.discount, l.line_total AS amount, l.cost_at_sale AS cost, x.reversed_of AS rev
+            FROM sale_lines l JOIN sales x ON x.id = l.sale_id JOIN products p ON p.id = l.product_id
+            LEFT JOIN parties c ON c.id = x.customer_id WHERE ${filt}
+          UNION ALL
+          SELECT 'opd', x.id, x.datetime, coalesce(c.name, 'Walk-in'), p.name,
+              coalesce(nullif(trim(p.company), ''), 'Other'), p.unit, l.qty, l.unit_price, 0, l.line_total, l.cost_at_sale, x.reversed_of
+            FROM opd_lines l JOIN opd x ON x.id = l.opd_id JOIN products p ON p.id = l.product_id
+            LEFT JOIN parties c ON c.id = x.customer_id WHERE ${filt}
+          UNION ALL
+          SELECT 'sale_returns', x.id, x.datetime, coalesce(c.name, 'Walk-in'), p.name,
+              coalesce(nullif(trim(p.company), ''), 'Other'), p.unit, -l.qty, l.unit_price, 0, -l.line_total, l.cost_at_sale, x.reversed_of
+            FROM sale_return_lines l JOIN sale_returns x ON x.id = l.return_id JOIN products p ON p.id = l.product_id
+            LEFT JOIN parties c ON c.id = x.customer_id WHERE ${filt}
+          ORDER BY 3`,
+        )
+        .all(P);
+      for (const g of got)
+        rows.push({
+          src: s.code,
+          srcName: s.name,
+          table: g.t,
+          id: g.id,
+          datetime: g.datetime,
+          customer: g.customer,
+          product: g.product,
+          company: g.company,
+          unit: g.unit,
+          qty: g.qty,
+          price: g.price,
+          discount: g.discount,
+          amount: g.amount,
+          ...(spec.withCost ? { cost: r2(g.qty * g.cost) } : {}),
+          reversal: !!g.rev,
+        });
+    }
+    rows.sort((a, b) => (a.datetime < b.datetime ? -1 : 1));
+    return {
+      rows,
+      count: rows.length,
+      total: r2(rows.reduce((t, r) => t + r.amount, 0)),
+      qty: r2(rows.reduce((t, r) => t + r.qty, 0)),
+      cost: spec.withCost ? r2(rows.reduce((t, r) => t + r.cost, 0)) : undefined,
+    };
+  });
+}
+
+// Who makes up the customers' (ar) or suppliers' (ap) balance on a date.
+function parties(db, dir, { business, side = 'ar', to, source } = {}) {
+  return sourceList(
+    db,
+    dir,
+    source,
+  )((srcs) => {
+    const rows = [];
+    for (const s of srcs) {
+      const got = s.db
+        .prepare(
+          `SELECT c.id, c.name, c.phone, round(sum(${side === 'ar' ? 'l.debit - l.credit' : 'l.credit - l.debit'}), 2) AS balance,
+              max(l.datetime) AS last
+            FROM ledger l JOIN parties c ON c.id = l.party_id
+            WHERE l.account = @side AND l.datetime <= @to AND (@business IS NULL OR l.business = @business)
+            GROUP BY c.id HAVING abs(balance) >= 0.5 ORDER BY balance DESC`,
+        )
+        .all({ side, to: endOf(to || '9999-12-31'), business: business || null });
+      for (const g of got) rows.push({ src: s.code, srcName: s.name, ...g });
+    }
+    rows.sort((a, b) => b.balance - a.balance);
+    return { rows, total: r2(rows.reduce((t, r) => t + r.balance, 0)) };
+  });
+}
+
+// One party's account, with the balance brought forward and a running balance.
+function statement(db, dir, { source, party_id, from, to }) {
+  return sourceList(
+    db,
+    dir,
+    source,
+  )((srcs) => {
+    const s = srcs[0];
+    if (!s) throw new Error('That branch file is not here any more');
+    const p = s.db.prepare('SELECT * FROM parties WHERE id = ?').get(party_id);
+    if (!p) throw new Error('No such customer or supplier');
+    const side = p.type === 'supplier' ? 'ap' : 'ar';
+    const sign = side === 'ar' ? 'l.debit - l.credit' : 'l.credit - l.debit';
+    const P = { id: party_id, from: from || '0000-00-00', to: endOf(to || '9999-12-31') };
+    const open = s.db
+      .prepare(
+        `SELECT round(coalesce(sum(${sign}), 0), 2) v FROM ledger l WHERE l.party_id = @id AND l.account IN ('ar','ap') AND l.datetime < @from`,
+      )
+      .get(P).v;
+    const got = s.db
+      .prepare(
+        `SELECT l.ref_table AS t, l.ref_id AS id, min(l.datetime) AS datetime, round(sum(${sign}), 2) AS amount
+        FROM ledger l WHERE l.party_id = @id AND l.account IN ('ar','ap') AND l.datetime BETWEEN @from AND @to
+        GROUP BY l.ref_table, l.ref_id ORDER BY datetime, l.ref_id`,
+      )
+      .all(P);
+    let bal = open;
+    const rows = got.map((g) => {
+      bal = r2(bal + g.amount);
+      return {
+        src: s.code,
+        table: g.t,
+        id: g.id,
+        datetime: g.datetime,
+        amount: g.amount,
+        balance: bal,
+        ...describe(s.db, g.t, g.id),
+      };
+    });
+    return {
+      party: { id: p.id, name: p.name, type: p.type, phone: p.phone, business: p.business },
+      side,
+      src: s.code,
+      srcName: s.name,
+      opening: open,
+      closing: bal,
+      rows,
+    };
+  });
+}
+
+// One record in full.
+function entry(db, dir, { source, table, id }, { withCost = true } = {}) {
+  if (!TABLES.includes(table) && table !== 'cash_counts') throw new Error('Unknown record');
+  return sourceList(
+    db,
+    dir,
+    source,
+  )((srcs) => {
+    const s = srcs[0];
+    if (!s) throw new Error('That branch file is not here any more');
+    const rec = s.db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id);
+    if (!rec) throw new Error(`${NAMES[table] || table} #${id} is not in ${s.name}'s books`);
+    const user = rec.user_id
+      ? (s.db.prepare('SELECT name FROM users WHERE id = ?').get(rec.user_id) || {}).name
+      : null;
+    const pid = rec.customer_id || rec.party_id || rec.supplier_id;
+    const party = pid
+      ? s.db.prepare('SELECT id, name, type FROM parties WHERE id = ?').get(pid)
+      : null;
+    const lineSql = {
+      sales: `SELECT p.name AS product, p.unit, l.qty, l.unit_price AS price, l.discount, l.line_total AS amount, l.cost_at_sale AS cost FROM sale_lines l JOIN products p ON p.id = l.product_id WHERE l.sale_id = ?`,
+      opd: `SELECT p.name AS product, p.unit, l.qty, l.unit_price AS price, 0 AS discount, l.line_total AS amount, l.cost_at_sale AS cost FROM opd_lines l JOIN products p ON p.id = l.product_id WHERE l.opd_id = ?`,
+      purchases: `SELECT p.name AS product, p.unit, l.qty, l.unit_cost AS price, 0 AS discount, round(l.qty * l.unit_cost, 2) AS amount, l.unit_cost AS cost FROM purchase_lines l JOIN products p ON p.id = l.product_id WHERE l.purchase_id = ?`,
+      sale_returns: `SELECT p.name AS product, p.unit, l.qty, l.unit_price AS price, 0 AS discount, l.line_total AS amount, l.cost_at_sale AS cost FROM sale_return_lines l JOIN products p ON p.id = l.product_id WHERE l.return_id = ?`,
+      purchase_returns: `SELECT p.name AS product, p.unit, l.qty, l.unit_cost AS price, 0 AS discount, round(l.qty * l.unit_cost, 2) AS amount, l.unit_cost AS cost FROM purchase_return_lines l JOIN products p ON p.id = l.product_id WHERE l.return_id = ?`,
+    }[table];
+    let items = [];
+    if (lineSql)
+      try {
+        items = s.db.prepare(lineSql).all(id);
+      } catch {
+        items = [];
+      }
+    if (!withCost) items = items.map(({ cost, ...l }) => l);
+    if (table === 'opd' && rec.services)
+      try {
+        for (const sv of JSON.parse(rec.services))
+          items.unshift({
+            product: sv.name,
+            unit: 'service',
+            qty: 1,
+            price: sv.fee,
+            discount: 0,
+            amount: sv.fee,
+          });
+      } catch {
+        /* old visit without the services list */
+      }
+    const ledger =
+      table === 'cash_counts'
+        ? []
+        : s.db
+            .prepare(
+              `SELECT l.datetime, l.account, l.debit, l.credit, l.business, c.name AS party, l.note
+              FROM ledger l LEFT JOIN parties c ON c.id = l.party_id WHERE l.ref_table = ? AND l.ref_id = ? ORDER BY l.id`,
+            )
+            .all(table, id)
+            .filter((l) => withCost || !/^(cogs|inventory)$/.test(l.account));
+    const rev =
+      table === 'cash_counts'
+        ? null
+        : s.db.prepare(`SELECT id, datetime, note FROM ${table} WHERE reversed_of = ?`).get(id);
+    const { what } =
+      table === 'cash_counts' ? { what: `Cash count #${id}` } : describe(s.db, table, id);
+    return {
+      src: s.code,
+      srcName: s.name,
+      table,
+      title: NAMES[table] || table,
+      what,
+      record: rec,
+      user,
+      party,
+      items,
+      ledger,
+      reversedBy: rev || null,
+      day: (rec.datetime || rec.created_at || '').slice(0, 10),
+    };
+  });
+}
+
+// Who entered a record (the person's login name; "Counter" when staff logins are off).
+const userName = (src, id) =>
+  id == null
+    ? null
+    : (src.prepare('SELECT name FROM users WHERE id = ?').get(id) || {}).name || null;
+
+// Everything on one day, branch by branch.
+function dayBook(db, dir, { day, business }) {
+  return sourceList(
+    db,
+    dir,
+  )((srcs) =>
+    srcs.map((s) => {
+      const P = { from: day, to: `${day} 23:59:59.999`, business: business || null };
+      const recs = [];
+      for (const t of TABLES) {
+        const amt = {
+          sales: 'total',
+          opd: 'amount',
+          expenses: 'amount',
+          payments: 'amount',
+          purchases: 'total',
+          vouchers: 'amount',
+          opening_entries: 'amount',
+          sale_returns: 'total',
+          purchase_returns: 'total',
+          adjustments: 'qty_delta * cost',
+          stock_transfers: 'total',
+          staff_advances: 'amount',
+          salary_payments: 'gross',
+        }[t];
+        if (!hasTable(s.db, t)) continue;
+        const got = s.db
+          .prepare(
+            `SELECT id, datetime, created_at, user_id, ${amt} AS amount FROM ${t}
+            WHERE datetime BETWEEN @from AND @to AND (@business IS NULL OR business = @business) ORDER BY datetime, id`,
+          )
+          .all(P);
+        for (const g of got)
+          recs.push({
+            table: t,
+            id: g.id,
+            datetime: g.datetime,
+            entered: g.created_at,
+            amount: r2(g.amount),
+            who: userName(s.db, g.user_id),
+            ...describe(s.db, t, g.id),
+          });
+      }
+      recs.sort((a, b) => (a.datetime < b.datetime ? -1 : 1));
+      const money = s.db
+        .prepare(
+          `SELECT substr(account, 7) AS method, round(sum(debit), 2) AS inn, round(sum(credit), 2) AS out
+          FROM ledger WHERE account LIKE 'money:%' AND datetime BETWEEN @from AND @to
+            AND (@business IS NULL OR business = @business) GROUP BY account`,
+        )
+        .all(P);
+      const before = s.db
+        .prepare(
+          `SELECT substr(account, 7) AS method, round(sum(debit - credit), 2) AS bal FROM ledger
+          WHERE account LIKE 'money:%' AND datetime < @from AND (@business IS NULL OR business = @business) GROUP BY account`,
+        )
+        .all(P);
+      const counts = s.db
+        .prepare(
+          `SELECT id, datetime, payment_method AS method, counted, expected, note FROM cash_counts WHERE datetime BETWEEN @from AND @to ORDER BY datetime`,
+        )
+        .all(P);
+      const close = s.db
+        .prepare(
+          `SELECT action, created_at, note FROM day_closes WHERE day = ? ORDER BY id DESC LIMIT 1`,
+        )
+        .get(day);
+      const sumOf = (t, f = () => true) =>
+        r2(recs.filter((r) => r.table === t && f(r)).reduce((a, r) => a + r.amount, 0));
+      return {
+        src: s.code,
+        srcName: s.name,
+        self: s.self,
+        records: recs,
+        totals: {
+          sales: sumOf('sales'),
+          opd: sumOf('opd'),
+          expenses: sumOf('expenses'),
+          returns: sumOf('sale_returns'),
+          recovered: r2(
+            s.db
+              .prepare(
+                `SELECT coalesce(sum(amount),0) v FROM payments WHERE direction='in' AND datetime BETWEEN @from AND @to AND (@business IS NULL OR business = @business)`,
+              )
+              .get(P).v,
+          ),
+          supplierPaid: r2(
+            s.db
+              .prepare(
+                `SELECT coalesce(sum(amount),0) v FROM payments WHERE direction='out' AND datetime BETWEEN @from AND @to AND (@business IS NULL OR business = @business)`,
+              )
+              .get(P).v,
+          ),
+        },
+        // Every money method with a balance or a movement: start + in − out = end.
+        money: [
+          ...new Set(
+            [...before.filter((b) => Math.abs(b.bal) >= 0.5), ...money].map((m) => m.method),
+          ),
+        ].map((method) => {
+          const m = money.find((x) => x.method === method) || { inn: 0, out: 0 };
+          const start = (before.find((b) => b.method === method) || {}).bal || 0;
+          return { method, inn: m.inn, out: m.out, start, end: r2(start + m.inn - m.out) };
+        }),
+        counts,
+        closed: close ? close.action === 'close' : false,
+        closeNote: close || null,
+      };
+    }),
+  );
+}
+
+// The latest day with an entry (this PC or any branch file): where the owner report opens.
+function latestDay(db, dir) {
+  return sourceList(
+    db,
+    dir,
+  )((srcs) => {
+    let max = null;
+    for (const s of srcs) {
+      const v = s.db
+        .prepare(`SELECT max(datetime) v FROM ledger WHERE ref_table <> 'opening_entries'`)
+        .get().v;
+      if (v && (!max || v > max)) max = v;
+    }
+    return max ? max.slice(0, 10) : null;
+  });
+}
+
+module.exports = { trace, lines, parties, statement, entry, dayBook, latestDay, describe, NAMES };

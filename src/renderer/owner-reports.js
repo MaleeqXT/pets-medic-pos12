@@ -1,0 +1,1906 @@
+"use strict";
+/* Owner side: Reports (day-end, profit, sales, money owed, branches, Retail Plus history). */
+
+// A page's reports in a few subjects (owner 2026-12-08: fewer tabs). Top row = subject, second
+// row = the reports of that subject. A page without an entry here shows its reports in one row.
+const REPORT_SUB = {
+  sales: [
+    ["s", "Sales", ["insights", "sales", "company", "opd"]],
+    ["c", "Customers", ["custhist", "alerts"]],
+    ["o", "Money owed", ["ageing", "payplan", "bank"]],
+  ],
+};
+ownerPages.Reports = (v) => {
+  const g0 = REPORT_GROUPS.find((x) => x[2].some((t) => t[0] === rTab)) || REPORT_GROUPS[0];
+  const mine = g0[2].filter((t) => !t[2] || t[2] === bizF); // this business's reports
+  if (!mine.some((t) => t[0] === rTab)) rTab = mine[0][0];
+  const subs = (REPORT_SUB[g0[0]] || [])
+    .map(([k, l, keys]) => [k, l, mine.filter((t) => keys.includes(t[0]))])
+    .filter((x) => x[2].length);
+  const sub = subs.find((x) => x[2].some((t) => t[0] === rTab));
+  const tabs = sub ? sub[2] : mine;
+  v.appendChild(
+    makeElement(
+      `<div>
+          ${subs.length ? `<div class="seg groups" id="rg">${subs.map((x) => `<button class="${x === sub ? "on" : ""}" data-g="${x[0]}" onclick="rTab='${x[2][0][0]}';render()">${x[1]}</button>`).join("")}</div>` : ""}
+          <div class="pills" id="rt"${tabs.length < 2 ? " hidden" : ""}>${tabs.map((t) => `<button class="${t[0] === rTab ? "on" : ""}" data-r="${t[0]}">${t[1]}</button>`).join("")}</div>
+          <div id="rb"></div>
+        </div>`,
+    ),
+  );
+  const box = document.getElementById("rb");
+  document.querySelectorAll("#rt button").forEach(
+    (b) =>
+      (b.onclick = () => {
+        document.querySelectorAll("#rt button").forEach((x) => x.classList.remove("on"));
+        b.classList.add("on");
+        rTab = b.dataset.r;
+        reportPages[rTab](box);
+      }),
+  );
+  reportPages[rTab](box);
+};
+// Reports in four groups, so the owner picks a subject first, then the report.
+// [key, pill label, business it belongs to (none = both)]
+const REPORT_GROUPS = [
+  [
+    "daily",
+    "Daily",
+    [
+      ["dayend", "Day-end"],
+      ["vouchers", "Vouchers"],
+      ["exc", "Exceptions"],
+    ],
+  ],
+  [
+    "sales",
+    "Sales",
+    [
+      ["insights", "Insights & forecast"],
+      ["sales", "Sales list"],
+      ["custhist", "Customer history"],
+      ["company", "By company", "khosa_traders"],
+      ["opd", "OPD / service", "pets_medic"],
+      ["ageing", "Who owes / we owe"],
+      ["alerts", "Collections"],
+      ["payplan", "Supplier payment plan"],
+      ["bank", "Bank receipts"],
+    ],
+  ],
+  [
+    "profit",
+    "Statements",
+    [
+      ["pl", "Profit & loss"],
+      ["bs", "Balance sheet"],
+      ["cashflow", "Cash flow"],
+      ["tb", "Trial balance"],
+      ["stockval", "Stock value"],
+      ["expmonth", "Expenses by month"],
+    ],
+  ],
+];
+let rTab = "dayend";
+const reportPages = {};
+// Account alerts (the counter bell's list) sit with the money-owed reports.
+reportPages.alerts = (box) => {
+  box.innerHTML = "";
+  ownerPages.Alerts(box);
+};
+/* ---- One period bar for every report (owner 2026-12-09: same layout on every page) ----
+   From / To / Show, then quick periods. The period chosen is remembered while the app is open,
+   so moving from Sales to Profit & loss keeps the same dates. `range` keeps the ids each report
+   reads, so the reports themselves did not change. dayBar is the same idea for one-day pages. */
+let PBAR = null; // { from, to } last chosen
+const PB_QUICK = [
+  ["today", "Today"],
+  ["yest", "Yesterday"],
+  ["7", "Last 7 days"],
+  ["month", "This month"],
+  ["last", "Last month"],
+  ["90", "Last 3 months"],
+  ["year", "This year"],
+];
+function pbDates(k) {
+  const t = today(),
+    m = t.slice(0, 7);
+  if (k === "today") return { from: t, to: t };
+  if (k === "yest") return { from: addDays(t, -1), to: addDays(t, -1) };
+  if (k === "7") return { from: addDays(t, -6), to: t };
+  if (k === "last") {
+    const pm = shiftMonth(m, -1);
+    return { from: `${pm}-01`, to: monthEnd(pm) };
+  }
+  if (k === "90") return { from: addDays(t, -89), to: t };
+  if (k === "year") return { from: `${t.slice(0, 4)}-01-01`, to: t };
+  return { from: `${m}-01`, to: t };
+}
+const pbIs = (k, from, to) => {
+  const d = pbDates(k);
+  return d.from === from && d.to === to;
+};
+// o.from / o.to: this report's own starting dates when no period has been chosen yet;
+// o.go: the button's word (default Show)
+const range = (idF, idT, fn, o = {}) => {
+  const from = PBAR?.from || o.from || monthStart(),
+    to = PBAR?.to || o.to || today();
+  return `<div class="pbar" data-f="${idF}" data-t="${idT}" data-fn="${fn}">
+      <div class="fld sm"><label>From</label><input id="${idF}" type="date" value="${from}" onkeydown="if(event.key==='Enter')pbGo(this)"></div>
+      <div class="fld sm"><label>To</label><input id="${idT}" type="date" value="${to}" onkeydown="if(event.key==='Enter')pbGo(this)"></div>
+      <button class="btn sm" onclick="pbGo(this)">${o.go || "Show"}</button>
+      <div class="pquick" role="group" aria-label="Quick periods">${PB_QUICK.map(([k, l]) => `<button class="${pbIs(k, from, to) ? "on" : ""}" data-q="${k}" onclick="pbQuick(this,'${k}')">${l}</button>`).join("")}</div>
+    </div>`;
+};
+function pbGo(elm) {
+  const b = elm.closest(".pbar");
+  const f = document.getElementById(b.dataset.f),
+    t = document.getElementById(b.dataset.t);
+  if (f.value && t.value && f.value > t.value) [f.value, t.value] = [t.value, f.value];
+  if (f.value && t.value) PBAR = { from: f.value, to: t.value };
+  b.querySelectorAll(".pquick button").forEach((q) =>
+    q.classList.toggle("on", pbIs(q.dataset.q, f.value, t.value)),
+  );
+  window[b.dataset.fn]();
+}
+function pbQuick(elm, k) {
+  const b = elm.closest(".pbar"),
+    d = pbDates(k);
+  document.getElementById(b.dataset.f).value = d.from;
+  document.getElementById(b.dataset.t).value = d.to;
+  pbGo(elm);
+}
+// One day: Day before · date · Day after · Today (same as Day book).
+const dayBar = (id, fn, label = "Date") =>
+  `<div class="pbar day" data-d="${id}" data-fn="${fn}">
+      <button class="btn sec sm" onclick="pbDay(this,-1)">${icon("chevron-left")} Day before</button>
+      <div class="fld sm"><label>${label}</label><input id="${id}" type="date" value="${today()}" max="${today()}" onchange="if(this.value)pbDay(this,0)"></div>
+      <button class="btn sec sm" onclick="pbDay(this,1)">Day after ${icon("chevron-right")}</button>
+      <button class="btn sec sm" onclick="pbDay(this,null)">Today</button>
+    </div>`;
+function pbDay(elm, n) {
+  const b = elm.closest(".pbar"),
+    inp = document.getElementById(b.dataset.d);
+  let d = n === null ? today() : addDays(inp.value || today(), n);
+  if (d > today()) d = today();
+  inp.value = d;
+  window[b.dataset.fn]();
+}
+const payMix = (list) => {
+  const m = {};
+  list.forEach((x) => (m[x.mop] = (m[x.mop] || 0) + (x.total ?? x.amount)));
+  return m;
+};
+
+reportPages.dayend = (box) => {
+  box.innerHTML = `<div class="card">
+      ${dayBar("de", "deRun")}
+      <div id="deo"></div>
+    </div>`;
+  deRun();
+};
+window.deRun = async () => {
+  const d = document.getElementById("de").value,
+    a = await loadAccounts(d, d);
+  const rs = bizRows(appData.sales).filter((s) => s.date === d),
+    ov = bizRows(appData.opd).filter((o) => o.date === d),
+    ex = bizRows(appData.expenses).filter((e) => e.date === d);
+  const retail = rs.reduce((x, s) => x + saleRev(s), 0),
+    opd = ov.reduce((x, o) => x + opdTotal(o), 0),
+    expT = ex.reduce((x, e) => x + e.amount, 0);
+  const cash =
+    rs.reduce((x, s) => x + (s.mop !== "Credit" ? s.paid : 0), 0) +
+    ov.reduce((x, o) => x + (o.mop !== "Credit" ? o.paid : 0), 0);
+  const payBy = payMix([...rs, ...ov]);
+  setReport(
+    "Day-end",
+    ["Metric", "Amount"],
+    [
+      ["Foods & Accessories", formatNumber(retail)],
+      ["OPD", formatNumber(opd)],
+      ["Expense", formatNumber(expT)],
+      ["Total Sale", formatNumber(retail + opd - expT)],
+      ["Gross profit", formatNumber(a.grossProfit)],
+      ["Net profit", formatNumber(a.netProfit)],
+      ["Money collected", formatNumber(cash)],
+      ...Object.entries(payBy).map(([m, x]) => ["  " + m, formatNumber(x)]),
+    ],
+    "Date: " + d,
+  );
+  document.getElementById("deo").innerHTML =
+    expBar("Day-end") +
+    `<div class="card" style="border:1px solid var(--line)">
+        <table>
+          <thead>
+            <tr><th class="n">Foods & Acc.</th><th class="n">OPD'S</th><th class="n">Expense</th><th class="n">Total Sale</th><th class="n">Profit</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td class="n">${formatNumber(retail)}</td><td class="n">${formatNumber(opd)}</td><td class="n">${formatNumber(expT)}</td><td class="n b">${formatNumber(retail + opd - expT)}</td><td class="n b">${formatNumber(a.netProfit)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="kpi-row">${[
+        ["Retail", money(retail)],
+        ["OPD", money(opd)],
+        ["Gross profit", money(a.grossProfit)],
+        ["Expenses", money(expT)],
+        ["Net", money(a.netProfit)],
+        ["Money collected", money(cash)],
+      ]
+        .map(
+          (k) =>
+            `<div class="kpi"><div class="l">${k[0]}</div><div class="v s">${k[1]}</div></div>`,
+        )
+        .join("")}</div>
+      <div class="card">
+        <h3>Received by payment type</h3>
+        <table>
+          <tbody>${
+            Object.entries(payBy)
+              .filter((e) => e[1])
+              .map(
+                (e) =>
+                  `<tr><td>${escapeHtml(e[0])}</td><td class="n">${formatNumber(e[1])}</td></tr>`,
+              )
+              .join("") || '<tr><td class="muted">none</td></tr>'
+          }</tbody>
+        </table>
+      </div>
+    ${countsCard(d)}
+      <div class="bs">
+        <div class="card">
+          <h3>Sales</h3>${
+            rs.length
+              ? `<table>
+        <tbody>${rs
+          .map(
+            (
+              s,
+            ) => `<tr${revStyle(s)}><td><span class="muted">${xpRec(s.table || "sales", s.id, escapeHtml(entryTag(s)))}</span> ${escapeHtml(custName(s.customerId))} <span class="muted">${escapeHtml(s.mop)}</span>${s.isReversal || s.isReturn ? " — " + escapeHtml(s.note) : ""}</td><td class="n">${formatNumber(saleRev(s))}</td>
+      </tr>`,
+          )
+          .join("")}</tbody>
+      </table>`
+              : '<div class="empty">None</div>'
+          }
+        </div>
+        <div class="card">
+          <h3>OPD</h3>${
+            ov.length
+              ? `<table>
+        <tbody>${ov
+          .map(
+            (
+              o,
+            ) => `<tr${revStyle(o)}><td>${escapeHtml(o.patientName || "walk-in")} <span class="muted">${escapeHtml(o.doctor)}</span></td><td class="n">${formatNumber(opdTotal(o))}</td>
+      </tr>`,
+          )
+          .join("")}</tbody>
+      </table>`
+              : '<div class="empty">None</div>'
+          }
+        </div>
+      </div>
+      <div class="card">
+        <h3>Expenses</h3>${
+          ex.length
+            ? `<table>
+        <tbody>${ex
+          .map(
+            (
+              e,
+            ) => `<tr${revStyle(e)}><td>${escapeHtml(e.note || e.cat)} <span class="muted">${escapeHtml(e.cat)}</span></td><td class="n">${formatNumber(e.amount)}</td>
+      </tr>`,
+          )
+          .join("")}</tbody>
+      </table>`
+            : '<div class="empty">None</div>'
+        }
+      </div>`;
+};
+
+// Day-close counts for one day: what staff counted vs what the books expected (one drawer for both businesses).
+function countsCard(d) {
+  const list = appData.cashCounts.filter((c) => c.date === d);
+  if (!list.length)
+    return `<div class="card">
+        <h3>Day-close count</h3>
+        <div class="empty">No count saved for ${escapeHtml(d)}.</div>
+      </div>`;
+  return `<div class="card">
+      <h3>Day-close count <span class="muted u-fs11">(both businesses — one drawer)</span></h3>
+      <table>
+        <thead>
+          <tr><th>Time</th><th>Method</th><th class="n">Expected</th><th class="n">Counted</th><th class="n">Difference</th><th>By</th>
+          </tr>
+        </thead>
+        <tbody>${list
+          .map((c) => {
+            const df = Math.round((c.counted - c.expected) * 100) / 100;
+            return `<tr><td>${escapeHtml(c.time)}</td><td>${escapeHtml(c.mop)}</td><td class="n">${formatNumber(c.expected)}</td><td class="n">${formatNumber(c.counted)}</td><td class="n b ${df < 0 ? "neg" : ""}">${df === 0 ? '<span class="chip ok">0</span>' : (df > 0 ? "+" : "") + formatNumber(df)}</td><td class="muted">${escapeHtml(c.user)}${c.note ? " — " + escapeHtml(c.note) : ""}</td>
+        </tr>`;
+          })
+          .join("")}</tbody>
+      </table>
+    </div>`;
+}
+
+reportPages.pl = (box) => {
+  box.innerHTML = `<div class="card">${range("pf", "pt", "plRun")}<div id="plo"></div></div>`;
+  plRun();
+};
+window.plRun = async () => {
+  const f = document.getElementById("pf").value,
+    t = document.getElementById("pt").value,
+    a = await loadAccounts(f, t);
+  const cats = Object.entries(a.expenseByCat || {}).sort((x, y) => y[1] - x[1]);
+  const rows = [
+    ["Retail sales", formatNumber(a.retailRev)],
+    ["OPD medicines", formatNumber(a.opdPR)],
+    ["OPD services & consultation", formatNumber(a.svcRev)],
+    ["Total revenue", formatNumber(a.revenue)],
+    ["Cost of goods sold", formatNumber(-a.cogs)],
+    ["Inventory adjustments", formatNumber(a.adjVal)],
+    ["Gross profit", formatNumber(a.grossProfit)],
+    ["Other income", formatNumber(a.otherIncome)],
+    ...cats.map(([c, x]) => ["  " + c, formatNumber(-x)]),
+    ["Operating expenses", formatNumber(-a.expenses)],
+    ["NET PROFIT", formatNumber(a.netProfit)],
+  ];
+  setReport(
+    "Profit and Loss",
+    ["Line", "Amount"],
+    rows,
+    f + " to " + t + (bizF ? "   " + bizName(bizF) : ""),
+  );
+  const r = (l, x, c = "") =>
+    `<div class="acct ${c}"><span>${l}</span><span class="${x < 0 ? "neg" : ""}">${formatNumber(x)}</span>
+      </div>`;
+  document.getElementById("plo").innerHTML =
+    expBar("Profit and Loss") +
+    `<div style="max-width:480px">
+        <div class="b">Income</div>${r("Retail sales", a.retailRev)}${r("OPD medicines", a.opdPR)}${r("OPD services", a.svcRev)}${r("Total revenue", a.revenue, "tot")}
+        <div class="b u-mt8">Cost of goods sold</div>${r("Cost of products sold", -a.cogs)}${a.adjVal !== 0 ? r("Inventory adjustments", a.adjVal) : ""}${r("Gross profit", a.grossProfit, "tot")}
+    ${a.otherIncome ? r("Other income (incl. discounts received)", a.otherIncome) : ""}
+        <div class="b u-mt8">Expenses</div>${cats.map(([c, x]) => r(escapeHtml(c), -x)).join("")}${r("Operating expenses", -a.expenses, "tot")}${r("NET PROFIT", a.netProfit, "tot")}
+        <p class="muted u-fs11">Money the owner took out (drawings) is not an expense; it is on the balance sheet.</p>
+      </div>` +
+    (bizF === "pets_medic" ? '<div id="tpmo" class="u-mt12"></div>' : "");
+  // Clinics: the branch summary in the T.P.M format (was its own report) for the same dates.
+  if (bizF === "pets_medic") tpmRun(f, t, "tpmo");
+};
+
+reportPages.bs = async (box) => {
+  const a = await loadAccounts(),
+    re = a.retained;
+  const moneyRows = Object.entries(a.money || {}).filter((e) => e[1]);
+  const equity = a.capital - a.drawings + re;
+  setReport(
+    "Balance Sheet",
+    ["Item", "Amount"],
+    [
+      ...moneyRows.map(([m, x]) => [m, formatNumber(x)]),
+      ["Inventory", formatNumber(a.inv)],
+      ["Receivable", formatNumber(a.ar)],
+      ["Advance to suppliers", formatNumber(a.supAdv)],
+      ["Salary advances to staff", formatNumber(a.staffAdv)],
+      ["Due from other business", formatNumber(a.dueFrom)],
+      ["Total assets", formatNumber(a.assets)],
+      ["Payable", formatNumber(a.ap)],
+      ["Advance from customers", formatNumber(a.custAdv)],
+      ["Due to other business", formatNumber(a.dueTo)],
+      ["Opening capital", formatNumber(a.capital)],
+      ["Less drawings", formatNumber(-a.drawings)],
+      ["Retained earnings", formatNumber(re)],
+      ["Total liab+equity", formatNumber(a.liabilities + equity)],
+    ],
+    "As of " + today() + (bizF ? "   " + bizName(bizF) : ""),
+  );
+  const line = (l, x, show = true) =>
+    show
+      ? `<div class="acct"><span>${l}</span><span class="${x < 0 ? "neg" : ""}">${formatNumber(x)}</span>
+        </div>`
+      : "";
+  box.innerHTML =
+    expBar("Balance Sheet") +
+    `<div class="card">
+        <div class="bs">
+          <div>
+            <div class="b">Assets</div>${moneyRows.map(([m, x]) => line(escapeHtml(m), x)).join("") || line("Cash", 0)}${line("Inventory (at cost)", a.inv)}${line("Accounts receivable", a.ar)}
+      ${line("Advance paid to suppliers", a.supAdv, a.supAdv > 0)}${line("Salary advances to staff", a.staffAdv, a.staffAdv > 0)}${line(bizF ? "Owed to us by the other business" : "Between the businesses (net)", a.dueFrom, a.dueFrom > 0)}${line("Stock sent to other branches", a.branchDue, a.branchDue > 0)}
+            <div class="acct tot"><span>Total assets</span><span>${formatNumber(a.assets)}</span>
+            </div>
+          </div>
+          <div>
+            <div class="b">Liabilities &amp; Equity</div>${line("Accounts payable", a.ap)}${line("Advance from customers", a.custAdv, a.custAdv > 0)}${line("Owed to staff", a.owedStaff, a.owedStaff > 0)}
+      ${line(bizF ? "Owed by us to the other business" : "Between the businesses (net)", a.dueTo, a.dueTo > 0)}${line("Stock received from other branches", a.branchOwed, a.branchOwed > 0)}
+      ${line("Opening capital", a.capital)}${line("Less: drawings (owner took out)", -a.drawings, a.drawings !== 0)}${line("Retained earnings", re)}
+            <div class="acct tot"><span>Total liab. &amp; equity</span><span>${formatNumber(a.liabilities + equity)}</span>
+            </div>
+          </div>
+        </div>
+        <p class="u-mt8">${Math.abs(a.difference) < 1 ? `<span class="chip ok">${icon("check-lg")} Balanced</span>` : '<span class="chip danger">Off by ' + formatNumber(a.difference) + "</span>"} <span class="muted u-fs11">Opening balances are set in Settings.</span></p>
+      </div>`;
+};
+
+/* ---- Compare two periods (this month vs last month by default) ---- */
+const METRICS = [
+  ["sales", "Sales"],
+  ["opd", "OPD"],
+  ["otherIncome", "Other income"],
+  ["revenue", "Total revenue"],
+  ["grossProfit", "Gross profit"],
+  ["marginPct", "Gross margin %"],
+  ["expenses", "Expenses"],
+  ["netProfit", "Net profit"],
+  ["creditGiven", "Sold on credit"],
+  ["recovered", "Recovered"],
+  ["purchases", "Purchases"],
+  ["supplierPaid", "Paid to suppliers"],
+  ["drawings", "Owner drawings"],
+  ["salesBills", "Sale bills"],
+  ["opdVisits", "OPD visits"],
+];
+function shiftMonth(ym, n) {
+  let [y, m] = ym.split("-").map(Number);
+  m += n;
+  while (m < 1) {
+    m += 12;
+    y--;
+  }
+  while (m > 12) {
+    m -= 12;
+    y++;
+  }
+  return `${y}-${String(m).padStart(2, "0")}`;
+}
+function monthEnd(ym) {
+  const [y, m] = ym.split("-").map(Number);
+  return `${ym}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
+}
+const percentChange = (a, b) =>
+  !b ? (a ? "new" : "—") : (((a - b) / Math.abs(b)) * 100).toFixed(1) + "%";
+// Month by month (with Retail Plus months): drawn at the bottom of Insights & forecast.
+function trendCard(box) {
+  box.innerHTML = `<div class="card">
+      <h3>${icon("bar-chart")} Month by month</h3>
+      <div class="row">
+        <div class="fld sm"><label>Up to</label><input id="trt" type="date" value="${today()}"></div>
+        <div class="fld xs"><label>Months</label><input id="trn" type="number" value="12" min="2" max="36"></div>
+        <div class="fld" style="flex:0 0 auto"><label>&nbsp;</label><label class="flex u-fs12"><input type="checkbox" id="trh" checked class="u-w-auto"> include Retail Plus history</label>
+        </div>
+        <div class="fld xs u-self-end"><button class="btn sm" onclick="trendRun()">Show</button>
+        </div>
+      </div>
+      <div id="tro"></div>
+    </div>`;
+  trendRun();
+}
+window.trendRun = async () => {
+  const to = document.getElementById("trt").value,
+    months = Math.max(2, Math.min(36, +document.getElementById("trn").value || 12));
+  const res = await call("monthly", { to, months, business: bizF || undefined });
+  if (!res) return;
+  const byMonth = new Map();
+  if (document.getElementById("trh").checked && res.history)
+    for (const h of res.history.months) byMonth.set(h.month, { ...h, src: "Retail Plus" });
+  // A month the new app has activity for replaces the Retail Plus figure for that month.
+  for (const m of res.app)
+    if (m.revenue || m.expenses || m.purchases || m.recovered)
+      byMonth.set(m.month, { ...m, src: "This app" });
+  const list = [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month)).slice(-months);
+  const cols = [
+    ["sales", "Sales"],
+    ["opd", "OPD"],
+    ["grossProfit", "Gross profit"],
+    ["expenses", "Expenses"],
+    ["netProfit", "Net profit"],
+    ["recovered", "Recovered"],
+    ["purchases", "Purchases"],
+    ["supplierPaid", "Supplier paid"],
+  ];
+  const val = (m, k) => (m[k] == null ? null : m[k]);
+  setReport(
+    "Monthly trend",
+    ["Month", "Source", ...cols.map((c) => c[1])],
+    list.map((m) => [
+      m.month,
+      m.src,
+      ...cols.map(([k]) => (val(m, k) == null ? "" : formatNumber(m[k]))),
+    ]),
+    bizF ? bizName(bizF) : "Both businesses",
+  );
+  const max = Math.max(1, ...list.map((m) => (m.sales || 0) + (m.opd || 0)));
+  const bars = list
+    .map((m) => {
+      const v = (m.sales || 0) + (m.opd || 0);
+      return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0" title="${escapeHtml(m.month)}: ${formatNumber(v)}">
+          <div style="font-size:10px" class="muted">${v >= 1e5 ? (v / 1e5).toFixed(1) + "L" : formatNumber(Math.round(v / 1000)) + "k"}</div>
+          <div style="width:70%;height:${Math.round((v / max) * 140)}px;background:${m.src === "Retail Plus" ? "#9fb7cf" : "var(--brand)"};border-radius:3px 3px 0 0"></div>
+          <div style="font-size:10px">${escapeHtml(m.month.slice(2))}</div>
+        </div>`;
+    })
+    .join("");
+  const hist = res.history
+    ? `Retail Plus history: ${escapeHtml(res.history.sources.join(", "))}`
+    : `No Retail Plus history imported yet: Settings → Retail Plus history.`;
+  document.getElementById("tro").innerHTML =
+    expBar("Monthly trend") +
+    `<div class="card">
+        <h3>Sales + OPD per month <span class="chip">grey = Retail Plus</span> <span class="chip ok">green = this app</span></h3>
+        <div style="display:flex;align-items:flex-end;gap:4px;height:180px;border-bottom:1px solid var(--line)">${bars || '<div class="empty">No months yet</div>'}</div>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr><th>Month</th><th>Source</th>${cols.map((c) => `<th class="n">${c[1]}</th>`).join("")}
+            </tr>
+          </thead>
+          <tbody>
+    ${list
+      .map(
+        (m, i) =>
+          `<tr><td>${escapeHtml(m.month)}</td><td class="muted">${escapeHtml(m.src)}</td>${cols
+            .map(([k]) => {
+              const v = val(m, k),
+                p = i ? val(list[i - 1], k) : null;
+              const arrow =
+                v != null && p != null && v !== p
+                  ? v > p
+                    ? ' <span class="pos">▲</span>'
+                    : ' <span class="neg">▼</span>'
+                  : "";
+              return `<td class="n">${v == null ? '<span class="muted">—</span>' : formatNumber(v) + arrow}</td>`;
+            })
+            .join("")}</tr>`,
+      )
+      .join("")}</tbody>
+        </table>
+      </div>
+      <p class="muted u-fs11 u-mt6">${hist}. Retail Plus kept both businesses together, so its months are the same with either business filter. Its "expenses" come from its expense vouchers and may not match its own reports exactly.</p>`;
+};
+
+/* ---- Every voucher: cash-outs, transfers, other income, journals (office can post journals) ---- */
+reportPages.vouchers = (box) => {
+  box.innerHTML = `<div class="card">${range("vf", "vt", "vouRun")}
+      <div class="flex u-mt6"><button class="btn sm" onclick="journalModal()">+ Journal voucher</button><span class="muted u-fs11">For corrections the other screens can't make (write-offs, moving a balance, owner capital). Needs a narration; reversible.</span>
+      </div>
+      <div id="vo"></div>
+    </div>`;
+  vouRun();
+};
+window.vouRun = () => {
+  const f = document.getElementById("vf").value,
+    t = document.getElementById("vt").value;
+  const list = appData.vouchers
+    .filter(
+      (x) => x.date >= f && x.date <= t && (!bizF || x.business === bizF || x.toBusiness === bizF),
+    )
+    .slice()
+    .reverse();
+  const detail = (x) =>
+    x.kind === "journal"
+      ? x.lines
+          .map(
+            (l) =>
+              `${l.account}${l.party_id ? " (" + (party(l.party_id)?.name || "") + ")" : ""} ${l.debit ? "Dr " + formatNumber(l.debit) : "Cr " + formatNumber(l.credit)}`,
+          )
+          .join("; ") +
+        " · " +
+        x.note
+      : voucherText(x);
+  setReport(
+    "Vouchers",
+    ["Date", "Voucher", "Business", "Detail", "Amount", "User"],
+    list.map((x) => [
+      x.date + " " + x.time,
+      VOUCHER_LABEL[x.kind] + " #" + x.id + (x.isReversal ? " (reversal)" : ""),
+      bizName(x.business),
+      detail(x),
+      formatNumber(x.amount),
+      x.user,
+    ]),
+    f + " to " + t,
+  );
+  document.getElementById("vo").innerHTML =
+    expBar("Vouchers") +
+    (list.length
+      ? `<div class="tablewrap">
+          <table>
+            <thead>
+              <tr><th>Date</th><th>Voucher</th><th>Business</th><th>Detail</th><th class="n">Amount</th><th>User</th><th></th>
+              </tr>
+            </thead>
+            <tbody>
+    ${list
+      .map(
+        (
+          x,
+        ) => `<tr${revStyle(x)}><td>${escapeHtml(formatDate(x.date))} ${escapeHtml(x.time)}</td><td>${VOUCHER_LABEL[x.kind]} #${x.isReversal ? x.refId : x.id}</td><td class="muted">${escapeHtml(bizName(x.business))}</td><td class="u-fs12">${escapeHtml(detail(x))}</td><td class="n">${formatNumber(x.amount)}</td><td class="muted">${escapeHtml(x.user)}</td>
+      <td class="u-nowrap">${revCell("vouchers", x, VOUCHER_LABEL[x.kind])} ${x.kind === "journal" ? "" : printLink("vouchers", x)}</td>
+          </tr>`,
+      )
+      .join("")}</tbody>
+          </table>
+        </div>`
+      : '<div class="empty">No vouchers in this period.</div>');
+};
+let journalDraft = null;
+function journalModal() {
+  journalDraft = {
+    business: bizF || "pets_medic",
+    lines: [
+      { account: "", party: "", debit: "", credit: "" },
+      { account: "", party: "", debit: "", credit: "" },
+    ],
+  };
+  drawJournal();
+}
+function journalAccounts() {
+  const exp = (appData.settings.expenseCats || []).map((c) => ["expense:" + c, "Expense: " + c]);
+  return [
+    ["", "— account —"],
+    ...["Cash", "JazzCash", "EasyPaisa", "Card", "Bank", "Safe"].map((m) => [
+      "money:" + m,
+      "Money: " + m,
+    ]),
+    ["ar", "Customer account (receivable)"],
+    ["ap", "Supplier account (payable)"],
+    ...exp,
+    ["expense:Bad debts", "Expense: Bad debts"],
+    ["revenue:other", "Other income"],
+    ["capital", "Owner capital"],
+    ["drawings", "Owner drawings"],
+    ["interco", "Between the businesses"],
+  ];
+}
+function drawJournal() {
+  const accts = journalAccounts();
+  const parties = (t) =>
+    appData.parties.filter(
+      (p) => p.business === journalDraft.business && (p.type === t || p.type === "both"),
+    );
+  const dr = journalDraft.lines.reduce((a, l) => a + (+l.debit || 0), 0),
+    cr = journalDraft.lines.reduce((a, l) => a + (+l.credit || 0), 0);
+  openModal(`<h3>Journal voucher</h3>
+    <div class="hint">Every journal must balance (debits = credits) and say why. Stock, sales and cost of sales cannot be touched here: use purchases, returns or stock adjustments.</div>
+    <div class="row">
+      <div class="fld sm"><label>Business</label><select onchange="journalDraft.business=this.value;drawJournal()">${Object.entries(
+        appData.meta.businessNames,
+      )
+        .map(
+          ([k, n]) =>
+            `<option value="${k}" ${k === journalDraft.business ? "selected" : ""}>${escapeHtml(n)}</option>`,
+        )
+        .join("")}</select>
+      </div>
+    </div>
+    <table class="u-mt6">
+      <thead>
+        <tr><th>Account</th><th>Customer / supplier</th><th class="n">Debit</th><th class="n">Credit</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+    ${journalDraft.lines
+      .map(
+        (
+          l,
+          i,
+        ) => `<tr><td><select onchange="journalDraft.lines[${i}].account=this.value;journalDraft.lines[${i}].party='';drawJournal()">${accts.map(([k, n]) => `<option value="${escapeHtml(k)}" ${k === l.account ? "selected" : ""}>${escapeHtml(n)}</option>`).join("")}</select></td>
+      <td>${
+        l.account === "ar" || l.account === "ap"
+          ? `<select data-search onchange="journalDraft.lines[${i}].party=this.value"><option value="">—</option>${parties(
+              l.account === "ar" ? "customer" : "supplier",
+            )
+              .map(
+                (p) =>
+                  `<option value="${p.id}" ${p.id == l.party ? "selected" : ""}>${escapeHtml(p.name)}</option>`,
+              )
+              .join("")}</select>`
+          : ""
+      }</td>
+      <td class="n"><input type="number" value="${l.debit}" style="width:90px;text-align:right" onchange="journalDraft.lines[${i}].debit=this.value;drawJournal()"></td>
+      <td class="n"><input type="number" value="${l.credit}" style="width:90px;text-align:right" onchange="journalDraft.lines[${i}].credit=this.value;drawJournal()"></td>
+      <td>${journalDraft.lines.length > 2 ? `<button class="link del" onclick="journalDraft.lines.splice(${i},1);drawJournal()">${icon("x-lg")}</button>` : ""}</td>
+          </tr>`,
+      )
+      .join("")}
+        <tr><td><button class="link" onclick="journalDraft.lines.push({account:'',party:'',debit:'',credit:''});drawJournal()">+ line</button></td><td class="b">Totals</td><td class="n b">${formatNumber(dr)}</td><td class="n b ${Math.abs(dr - cr) > 0.005 ? "neg" : ""}">${formatNumber(cr)}</td><td></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="row u-mt6">
+      <div class="fld"><label>Narration (required): what and why</label><input id="jvn" value="${escapeHtml(journalDraft.note || "")}" oninput="journalDraft.note=this.value"></div>
+    </div>
+    <div class="sb u-mt12"><span class="${Math.abs(dr - cr) > 0.005 ? "neg" : "muted"}" style="font-size:12px">${Math.abs(dr - cr) > 0.005 ? "Not balanced: difference " + formatNumber(dr - cr) : "Balanced"}</span>
+      <div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveJournal()">Post journal</button>
+      </div>
+    </div>`);
+}
+async function saveJournal() {
+  const note = (journalDraft.note || "").trim();
+  if (!note) {
+    toast("Narration required");
+    return;
+  }
+  const lines = journalDraft.lines
+    .filter((l) => l.account && (+l.debit || +l.credit))
+    .map((l) => ({
+      account: l.account,
+      party_id: l.party ? +l.party : null,
+      debit: +l.debit || 0,
+      credit: +l.credit || 0,
+    }));
+  if (lines.some((l) => (l.account === "ar" || l.account === "ap") && !l.party_id)) {
+    toast("Pick the customer / supplier on each account line");
+    return;
+  }
+  if (
+    await call("post", "voucher", { kind: "journal", business: journalDraft.business, note, lines })
+  ) {
+    closeModal();
+    toast("✓ Journal posted");
+    await refresh();
+    render();
+  }
+}
+
+/* ---- Retail Plus history: look up any old bill, customer or supplier account, or table ---- */
+let hTab = "sales";
+reportPages.history = (box) => {
+  const h = appData.meta.history;
+  if (!h) {
+    box.innerHTML = `<div class="card">
+        <div class="empty">No Retail Plus history yet. Bring it in with the buttons above.</div>
+      </div>`;
+    return;
+  }
+  box.innerHTML = `<div class="card">
+      <div class="hint">A read-only copy of Retail Plus (exported ${escapeHtml(h.exportedAt || "?")}, bills ${escapeHtml(h.firstSale || "?")} to ${escapeHtml(h.lastSale || "?")}). It is kept beside the books and never changes them.</div>
+      <div class="pills" id="ht">${[
+        ["sales", "Old bills"],
+        ["customer", "Customer accounts"],
+        ["supplier", "Supplier accounts"],
+        ["tables", "All tables"],
+      ]
+        .map(
+          (t) => `<button data-k="${t[0]}" class="${hTab === t[0] ? "on" : ""}">${t[1]}</button>`,
+        )
+        .join("")}</div>
+      <div id="hb"></div>
+    </div>`;
+  document.querySelectorAll("#ht button").forEach(
+    (b) =>
+      (b.onclick = () => {
+        hTab = b.dataset.k;
+        reportPages.history(box);
+      }),
+  );
+  const hb = document.getElementById("hb");
+  if (hTab === "sales") {
+    hb.innerHTML = `<div class="row">
+        <div class="fld sm"><label>From</label><input id="hf" type="date" value="${escapeHtml(h.lastSale ? h.lastSale.slice(0, 8) + "01" : monthStart())}"></div>
+        <div class="fld sm"><label>To</label><input id="hto" type="date" value="${escapeHtml(h.lastSale || today())}"></div>
+        <div class="fld"><label>Bill no. or customer</label><input id="hs"></div>
+        <div class="fld xs u-self-end"><button class="btn sm" onclick="histSales()">Find</button>
+        </div>
+      </div>
+      <div id="hr"></div>`;
+    histSales();
+  } else if (hTab === "tables") {
+    histTables(hb);
+  } else {
+    hb.innerHTML = `<div class="row">
+        <div class="fld"><label>Name</label><input id="hs" oninput="histParties('${hTab}')"></div>
+      </div>
+      <div id="hr"></div>`;
+    histParties(hTab);
+  }
+};
+const histTable = (rows, cols, click) =>
+  rows.length
+    ? `<div class="tablewrap" style="max-height:52vh;margin-top:6px">
+        <table>
+          <thead>
+            <tr>${cols.map((c) => `<th${typeof rows[0][c] === "number" ? ' class="n"' : ""}>${escapeHtml(prettyKey(c))}</th>`).join("")}</tr>
+          </thead>
+          <tbody>
+  ${rows.map((r, i) => `<tr${click ? ` style="cursor:pointer" onclick="${click(r, i)}"` : ""}>${cols.map((c) => `<td${typeof r[c] === "number" ? ' class="n"' : ""}>${cellVal(r[c])}</td>`).join("")}</tr>`).join("")}</tbody>
+        </table>
+      </div>`
+    : '<div class="empty">Nothing found.</div>';
+window.histSales = async () => {
+  const rows = await call("historyQuery", "sales", {
+    from: document.getElementById("hf").value,
+    to: document.getElementById("hto").value,
+    search: document.getElementById("hs").value.trim(),
+  });
+  if (!rows) return;
+  setReport(
+    "Retail Plus bills",
+    Object.keys(rows[0] || { bill: 1 }),
+    rows.map((r) => Object.values(r)),
+  );
+  document.getElementById("hr").innerHTML =
+    expBar("Retail Plus bills") +
+    `<div class="muted u-fs12">${rows.length} bill(s), total ${money(rows.reduce((a, r) => a + (r.total || 0), 0))}. Click a bill for its items.</div>` +
+    histTable(rows, Object.keys(rows[0] || {}), (r) => `histBill('${escapeHtml(r.bill)}')`);
+};
+window.histBill = async (id) => {
+  const rows = await call("historyQuery", "invoice", { id });
+  if (!rows) return;
+  openModal(
+    `<h3>Retail Plus bill #${escapeHtml(id)}</h3>${histTable(rows, Object.keys(rows[0] || {}))}
+      <div class="sb u-mt10"><span></span><button class="btn sec" onclick="closeModal()">Close</button>
+      </div>`,
+  );
+};
+window.histParties = async (kind) => {
+  const rows = await call("historyQuery", "parties", {
+    kind,
+    search: document.getElementById("hs")?.value.trim(),
+  });
+  if (!rows) return;
+  document.getElementById("hr").innerHTML =
+    `<div class="muted u-fs12">Balance as Retail Plus held it (its own ledger). Click for the full ledger.</div>` +
+    histTable(
+      rows,
+      ["id", "name", "balance"],
+      (r) =>
+        `histLedger('${kind}','${escapeHtml(r.id)}','${escapeHtml(String(r.name).replace(/'/g, ""))}')`,
+    );
+};
+window.histLedger = async (kind, id, name) => {
+  const rows = await call("historyQuery", "ledger", { kind, id });
+  if (!rows) return;
+  setReport(
+    "RP ledger " + safeName(name),
+    Object.keys(rows[0] || { none: 1 }),
+    rows.map((r) => Object.values(r)),
+  );
+  openModal(
+    `<h3>Retail Plus ledger: ${escapeHtml(name)}</h3>${expBar("RP ledger " + safeName(name))}${histTable(rows, Object.keys(rows[0] || {}))}
+      <div class="sb u-mt10"><span></span><button class="btn sec" onclick="closeModal()">Close</button>
+      </div>`,
+  );
+};
+// From a statement: the same account in Retail Plus, matched by name (Retail Plus has no shared ids).
+async function rpAccountFor(id) {
+  const p = party(id);
+  if (!p) return;
+  const kind = p.type === "supplier" ? "supplier" : "customer";
+  const clean = (s) =>
+    String(s || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  const word =
+    clean(p.name)
+      .split(" ")
+      .sort((a, b) => b.length - a.length)[0] || p.name;
+  const rows = await call("historyQuery", "parties", { kind, search: word });
+  if (!rows) return;
+  const exact = rows.filter((r) => clean(r.name) === clean(p.name));
+  if (exact.length === 1) {
+    histLedger(kind, exact[0].id, exact[0].name);
+    return;
+  }
+  const list = (exact.length ? exact : rows).slice(0, 30);
+  openModal(`<h3>Retail Plus: which account is ${escapeHtml(p.name)}?</h3>
+    ${
+      list.length
+        ? `<table>
+        <tbody>${list
+          .map(
+            (
+              r,
+            ) => `<tr><td>${escapeHtml(r.name)}</td><td class="n">${r.balance == null ? "" : formatNumber(r.balance)}</td><td><button class="link" onclick="histLedger('${kind}','${escapeHtml(r.id)}','${escapeHtml(String(r.name).replace(/'/g, ""))}')">open</button></td>
+      </tr>`,
+          )
+          .join("")}</tbody>
+      </table>`
+        : '<div class="empty">No similar name in Retail Plus.</div>'
+    }
+    <div class="sb u-mt10"><span class="muted u-fs11">Matched by name. Balances are as Retail Plus held them.</span><button class="btn sec" onclick="closeModal()">Close</button>
+    </div>`);
+}
+async function histTables(hb) {
+  const list = await call("historyQuery", "tables");
+  if (!list) return;
+  hb.innerHTML = `<div class="row">
+      <div class="fld"><label>Table</label><select id="htn">${list
+        .filter((t) => t.rows)
+        .map(
+          (t) => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)} (${t.rows})</option>`,
+        )
+        .join("")}</select>
+      </div>
+      <div class="fld"><label>Search</label><input id="hts"></div>
+      <div class="fld xs u-self-end"><button class="btn sm" onclick="histTableRun(0)">Show</button>
+      </div>
+    </div>
+    <div id="hr"></div>`;
+}
+window.histTableRun = async (offset) => {
+  const name = document.getElementById("htn").value;
+  const r = await call("historyQuery", "table", {
+    name,
+    search: document.getElementById("hts").value.trim(),
+    offset,
+  });
+  if (!r) return;
+  setReport(
+    "RP " + name,
+    r.columns,
+    r.rows.map((x) => r.columns.map((c) => x[c] ?? "")),
+  );
+  document.getElementById("hr").innerHTML =
+    expBar("RP " + name) +
+    `<div class="sb"><span class="muted u-fs12">${r.total} row(s); showing ${offset + 1}–${offset + r.rows.length}</span><span>${offset ? `<button class="btn sm sec" onclick="histTableRun(${offset - 200})">${icon("arrow-left")} prev</button>` : ""} ${offset + r.rows.length < r.total ? `<button class="btn sm sec" onclick="histTableRun(${offset + 200})">next →</button>` : ""}</span>
+      </div>` +
+    histTable(r.rows, r.columns);
+};
+
+reportPages.sales = (box) => {
+  box.innerHTML = `<div class="card">${range("sf", "st", "salesRun")}<div id="so"></div></div>`;
+  salesRun();
+};
+window.salesRun = () => {
+  const f = document.getElementById("sf").value,
+    t = document.getElementById("st").value,
+    list = bizRows(appData.sales).filter((s) => s.date >= f && s.date <= t);
+  const rev = list.reduce((a, s) => a + saleRev(s), 0),
+    cog = list.reduce((a, s) => a + saleCOGS(s), 0);
+  setReport(
+    "Sales",
+    ["Date", "Entry", "Customer", "Total", "Profit", "Pay"],
+    list
+      .slice()
+      .reverse()
+      .map((s) => [
+        s.date,
+        entryTag(s),
+        custName(s.customerId),
+        formatNumber(saleRev(s)),
+        formatNumber(saleRev(s) - saleCOGS(s)),
+        s.isReversal ? "REVERSAL" : s.mop,
+      ]),
+    f + " to " + t + "   Sales " + formatNumber(rev) + "  Profit " + formatNumber(rev - cog),
+  );
+  const days = Math.round((new Date(t) - new Date(f)) / 864e5) + 1;
+  document.getElementById("so").innerHTML =
+    insightStrip(days, "period", 3) +
+    expBar("Sales") +
+    `<div class="flex" style="justify-content:flex-end;gap:16px;padding:4px"><span>Sales: <b>${money(rev)}</b></span><span>Profit: <b>${money(rev - cog)}</b></span>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr><th>Date</th><th>Entry</th><th>Customer</th><th class="n">Total</th><th class="n">Profit</th><th>Pay</th>
+            </tr>
+          </thead>
+          <tbody>${
+            list
+              .slice()
+              .reverse()
+              .map(
+                (s) =>
+                  `<tr${revStyle(s)}><td>${xpDay(s.date, formatDate(s.date))} ${escapeHtml(s.time)}</td><td>${xpRec(s.table || "sales", s.id, escapeHtml(entryTag(s)))}</td><td>${escapeHtml(custName(s.customerId))}${s.isReversal || s.isReturn ? " — " + escapeHtml(s.note) : ""}</td><td class="n">${formatNumber(saleRev(s))}</td><td class="n">${formatNumber(saleRev(s) - saleCOGS(s))}</td><td>${s.isReversal ? '<span class="chip danger">reversal</span>' : escapeHtml(s.mop)}</td>
+              </tr>`,
+              )
+              .join("") || '<tr><td colspan=6 class="empty">No sales</td></tr>'
+          }</tbody>
+        </table>
+      </div>`;
+};
+
+reportPages.company = (box) => {
+  box.innerHTML = `<div class="card">${range("cf", "ct", "compRun")}<div id="co"></div></div>`;
+  compRun();
+};
+window.compRun = () => {
+  const f = document.getElementById("cf").value,
+    t = document.getElementById("ct").value;
+  const map = {};
+  const add = (pid, quantity, amt) => {
+    const p = prod(pid);
+    const co = (p && p.company) || "(none)";
+    map[co] = map[co] || { qty: 0, amt: 0 };
+    map[co].qty += quantity;
+    map[co].amt += amt;
+  };
+  bizRows(appData.sales)
+    .filter((s) => s.date >= f && s.date <= t)
+    .forEach((s) => s.lines.forEach((l) => add(l.productId, l.qtyBase, l.amount)));
+  bizRows(appData.opd)
+    .filter((o) => o.date >= f && o.date <= t)
+    .forEach((o) => (o.products || []).forEach((l) => add(l.productId, l.qtyBase, l.amount)));
+  const rows = Object.entries(map).sort((a, b) => b[1].amt - a[1].amt);
+  const tot = rows.reduce((a, r) => a + r[1].amt, 0);
+  setReport(
+    "Sales by company",
+    ["Company", "Qty", "Amount"],
+    rows.map((r) => [r[0], formatQty(r[1].qty), formatNumber(r[1].amt)]),
+    f + " to " + t + "   Total " + formatNumber(tot),
+  );
+  document.getElementById("co").innerHTML =
+    expBar("Sales by company") +
+    `<p class="muted u-fs11">Line amounts before any whole-bill discount.</p>
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr><th>Company / brand</th><th class="n">Qty</th><th class="n">Amount</th>
+            </tr>
+          </thead>
+          <tbody>${
+            rows
+              .map(
+                (
+                  r,
+                ) => `<tr><td>${escapeHtml(r[0])}</td><td class="n">${formatQty(r[1].qty)}</td><td class="n">${formatNumber(r[1].amt)}</td>
+      </tr>`,
+              )
+              .join("") || '<tr><td colspan=3 class="empty">No sales</td></tr>'
+          }
+            <tr class="b"><td>Total</td><td></td><td class="n">${formatNumber(tot)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>`;
+};
+
+reportPages.opd = (box) => {
+  box.innerHTML = `<div class="card">${range("of", "ot2", "opdRun")}<div id="opo"></div></div>`;
+  opdRun();
+};
+window.opdRun = () => {
+  const f = document.getElementById("of").value,
+    t = document.getElementById("ot2").value;
+  const list = bizRows(appData.opd)
+    .filter((o) => o.date >= f && o.date <= t)
+    .reverse();
+  const byDoc = {},
+    bySvc = {};
+  list.forEach((o) => {
+    const d = o.doctor || "—";
+    byDoc[d] = (byDoc[d] || 0) + opdTotal(o);
+    o.services.forEach((s) => (bySvc[s.name] = (bySvc[s.name] || 0) + s.fee));
+    if (opdProdRev(o)) bySvc["Medicines"] = (bySvc["Medicines"] || 0) + opdProdRev(o);
+  });
+  setReport(
+    "OPD",
+    ["Date", "Patient", "Doctor", "Services", "Pay", "Total"],
+    list.map((o) => [
+      o.date,
+      o.patientName || "walk-in",
+      o.doctor,
+      o.services.map((s) => s.name).join(" + "),
+      o.isReversal ? "REVERSAL" : o.mop,
+      formatNumber(opdTotal(o)),
+    ]),
+    f + " to " + t,
+  );
+  const tbl = (obj) =>
+    `<table><tbody>${
+      Object.entries(obj)
+        .map(([d, x]) => `<tr><td>${escapeHtml(d)}</td><td class="n">${formatNumber(x)}</td></tr>`)
+        .join("") || '<tr><td class="muted">none</td></tr>'
+    }</tbody></table>`;
+  document.getElementById("opo").innerHTML =
+    expBar("OPD") +
+    `<div class="bs">
+        <div class="card">
+          <h3>By doctor</h3>${tbl(byDoc)}
+        </div>
+        <div class="card">
+          <h3>By service</h3>${tbl(bySvc)}
+        </div>
+      </div>
+      <div class="card">
+        <h3>Visits</h3>
+        <div class="tablewrap">
+          <table>
+            <thead>
+              <tr><th>Date</th><th>Patient</th><th>Doctor</th><th>Services</th><th>Pay</th><th class="n">Total</th>
+              </tr>
+            </thead>
+            <tbody>${
+              list
+                .map(
+                  (
+                    o,
+                  ) => `<tr${revStyle(o)}><td>${xpDay(o.date, formatDate(o.date))}</td><td>${xpRec("opd", o.id, escapeHtml(o.patientName || "walk-in"))}</td><td>${escapeHtml(o.doctor)}</td><td>${escapeHtml(o.services.map((s) => s.name).join(" + "))}${o.products.length ? " + medicines" : ""}</td><td>${o.isReversal ? '<span class="chip danger">reversal</span>' : escapeHtml(o.mop)}</td><td class="n">${formatNumber(opdTotal(o))}</td>
+      </tr>`,
+                )
+                .join("") || '<tr><td colspan=6 class="empty">none</td></tr>'
+            }</tbody>
+          </table>
+        </div>
+      </div>`;
+};
+
+// Cash book: every money movement (all payment methods), with the balance carried in from before the period.
+function moneyMoves() {
+  const mv = [];
+  bizRows(appData.openings)
+    .filter((o) => o.kind === "cash")
+    .forEach((o) => mv.push([o.date, "Opening balance", o.mop, o.amount]));
+  bizRows(appData.sales).forEach((s) => {
+    if (s.paid)
+      mv.push([
+        s.date,
+        (s.isReversal ? "Reversal: " : "") + entryTag(s) + " " + custName(s.customerId),
+        s.mop,
+        s.paid,
+      ]);
+  });
+  bizRows(appData.opd).forEach((o) => {
+    if (o.paid)
+      mv.push([
+        o.date,
+        (o.isReversal ? "Reversal: OPD " : "OPD ") + (o.patientName || "walk-in"),
+        o.mop,
+        o.paid,
+      ]);
+  });
+  bizRows(appData.payments).forEach((p) => {
+    if (p.mop !== "None")
+      mv.push([
+        p.date,
+        (p.isReversal ? "Reversal: " : "") +
+          (p.direction === "in" ? "Recovery " : "Supplier pay ") +
+          (party(p.partyId)?.name || ""),
+        p.mop,
+        p.direction === "in" ? p.amount : -p.amount,
+      ]);
+  });
+  bizRows(appData.purchases).forEach((p) => {
+    if (p.paid)
+      mv.push([
+        p.date,
+        (p.isReversal ? "Reversal: " : "") +
+          entryTag(p, "Purchase") +
+          " " +
+          (party(p.supplierId)?.name || ""),
+        p.mop,
+        -p.paid,
+      ]);
+  });
+  bizRows(appData.expenses).forEach((e) =>
+    mv.push([
+      e.date,
+      (e.isReversal ? "Reversal: " : "Expense ") + (e.note || e.cat),
+      e.mop,
+      -e.amount,
+    ]),
+  );
+  // Vouchers move money between methods (and, for a cash-out to the other business, between businesses).
+  const mine = (b) => !bizF || b === bizF;
+  for (const v of appData.vouchers) {
+    const label =
+      (v.isReversal ? "Reversal: " : "") +
+      VOUCHER_LABEL[v.kind] +
+      " #" +
+      (v.isReversal ? v.refId : v.id) +
+      (v.note ? " " + v.note : "");
+    if (v.kind === "journal") {
+      if (mine(v.business))
+        for (const l of v.lines || [])
+          if (l.account.startsWith("money:"))
+            mv.push([
+              v.date,
+              label,
+              l.account.slice(6),
+              (v.isReversal ? -1 : 1) * ((l.debit || 0) - (l.credit || 0)),
+            ]);
+      continue;
+    }
+    if (v.from && mine(v.business))
+      mv.push([
+        v.date,
+        v.toBusiness ? `${label} (paid by ${bizName(v.business)})` : label,
+        v.from,
+        -v.amount,
+      ]);
+    if (v.to && mine(v.toBusiness || v.business))
+      mv.push([
+        v.date,
+        v.toBusiness ? `${label} (received by ${bizName(v.toBusiness)})` : label,
+        v.to,
+        v.amount,
+      ]);
+  }
+  return mv.sort((a, b) => a[0].localeCompare(b[0]));
+}
+// Cash book (money only, with running balance): a view of the Day book page.
+function cashBookCard(box) {
+  box.innerHTML = `<div class="card">${range("kf2", "kt2", "cashRun")}
+      <div class="row u-mt6">
+        <div class="fld sm"><label>Method</label><select id="km"><option value="">All</option>${[...new Set([...moneyModes(), "Bank", "Safe"])].map((m) => `<option>${escapeHtml(m)}</option>`).join("")}</select>
+        </div>
+      </div>
+      <div id="ko"></div>
+    </div>`;
+  cashRun();
+}
+window.cashRun = () => {
+  const f = document.getElementById("kf2").value,
+    t = document.getElementById("kt2").value,
+    m = document.getElementById("km").value;
+  const all = moneyMoves().filter((x) => !m || x[2] === m);
+  let run = all.filter((x) => x[0] < f).reduce((a, x) => a + x[3], 0),
+    cin = 0,
+    cout = 0;
+  const start = run;
+  const rows = all
+    .filter((x) => x[0] >= f && x[0] <= t)
+    .map((x) => {
+      run += x[3];
+      if (x[3] > 0) cin += x[3];
+      else cout -= x[3];
+      return [
+        x[0],
+        x[1],
+        x[2],
+        x[3] > 0 ? formatNumber(x[3]) : "",
+        x[3] < 0 ? formatNumber(-x[3]) : "",
+        formatNumber(run),
+      ];
+    });
+  setReport(
+    "Cash book",
+    ["Date", "Detail", "Method", "In", "Out", "Balance"],
+    [["", "Brought forward", "", "", "", formatNumber(start)], ...rows],
+    f + " to " + t + "   In " + formatNumber(cin) + "  Out " + formatNumber(cout),
+  );
+  document.getElementById("ko").innerHTML =
+    expBar("Cash book") +
+    `<div class="flex" style="justify-content:flex-end;gap:16px;padding:4px"><span>Brought forward: <b>${money(start)}</b></span><span>In: <b>${money(cin)}</b></span><span>Out: <b>${money(cout)}</b></span><span>Balance: <b>${money(run)}</b></span>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr><th>Date</th><th>Detail</th><th>Method</th><th class="n">In</th><th class="n">Out</th><th class="n">Balance</th>
+            </tr>
+          </thead>
+          <tbody>${
+            rows
+              .map(
+                (
+                  r,
+                ) => `<tr${/^Reversal/.test(r[1]) ? ' style="color:var(--danger)"' : ""}><td>${xpDay(r[0], formatDate(r[0]))}</td><td>${escapeHtml(r[1])}</td><td>${escapeHtml(r[2])}</td><td class="n pos">${r[3]}</td><td class="n neg">${r[4]}</td><td class="n">${r[5]}</td>
+      </tr>`,
+              )
+              .join("") || '<tr><td colspan=6 class="empty">No movements</td></tr>'
+          }</tbody>
+        </table>
+      </div>`;
+};
+
+// Clinics branch summary in the T.P.M format, drawn under Profit & loss for the same dates.
+window.tpmRun = async (f, t, outId) => {
+  const a = await loadAccounts(f, t);
+  const retail = a.retailRev,
+    opd = a.svcRev + a.opdPR;
+  const fixed = appData.settings.fixedCats || [];
+  const isFixed = (c) => fixed.some((fc) => c.toLowerCase().includes(fc.toLowerCase()));
+  const exps = bizRows(appData.expenses).filter((e) => e.date >= f && e.date <= t);
+  const dailyExp = exps.filter((e) => !isFixed(e.cat)).reduce((x, e) => x + e.amount, 0);
+  const fixedBreak = {};
+  fixed.forEach(
+    (fc) =>
+      (fixedBreak[fc] = exps
+        .filter((e) => e.cat.toLowerCase().includes(fc.toLowerCase()))
+        .reduce((x, e) => x + e.amount, 0)),
+  );
+  const supPay = bizRows(appData.payments)
+    .filter((p) => p.direction === "out" && p.date >= f && p.date <= t)
+    .reduce((x, p) => x + p.amount, 0);
+  const totalSale = retail + opd - a.expenses;
+  const rows = [
+    ["OPD Sale", formatNumber(opd)],
+    ["Food & Acc. Sale", formatNumber(retail)],
+    ["Daily Expense", formatNumber(dailyExp)],
+    ...fixed.map((fc) => [fc, formatNumber(fixedBreak[fc])]),
+    ["Supplier Payment", formatNumber(supPay)],
+    ["Cash & wallets in hand", formatNumber(a.cash)],
+    ["Total Branch Sale", formatNumber(totalSale)],
+    ["Over All Profit", formatNumber(a.netProfit)],
+  ];
+  setReport(
+    "Monthly T.P.M",
+    ["Head", "Amount"],
+    rows,
+    appData.meta.branch + "   " + f + " to " + t + (bizF ? "   " + bizName(bizF) : ""),
+  );
+  const out = document.getElementById(outId);
+  if (!out) return;
+  out.innerHTML =
+    expBar("Monthly T.P.M") +
+    `<div class="card">
+        <h3>${escapeHtml(appData.meta.branch)} — monthly summary (T.P.M format)</h3>
+        <table>
+          <tbody>${rows
+            .map(
+              (r) => `<tr><td>${r[0]}</td><td class="n b">${r[1]}</td>
+      </tr>`,
+            )
+            .join("")}</tbody>
+        </table>
+        <p class="muted u-fs11 u-mt8">Fixed heads (Rent/Salaries/Electricity) are split out from Daily Expense by category — set which are "fixed" in Settings.</p>
+      </div>`;
+};
+
+reportPages.exc = (box) => {
+  box.innerHTML = `<div class="card">
+      <div class="hint">Things the owner should look at. Empty checks pass ${icon("check-lg")}. Date range applies to dated checks (sales below cost, adjustments, corrections, back-dated entries, cash counts); stock and balance checks are as of now.</div>
+      ${range("xf", "xt", "excRun", { from: appData.meta.cutoff || monthStart(), go: "Check" })}
+      <div id="xo"></div>
+    </div>
+    <div id="xdh"></div>`;
+  excRun();
+  // product list / days to tidy (was the "Data health" card on Home)
+  dataHealthCard().then((c) => {
+    const b = document.getElementById("xdh");
+    if (b && c) b.replaceChildren(c);
+  });
+};
+const prettyKey = (k) => k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+const cellVal = (v) => (typeof v === "number" ? formatNumber(v) : escapeHtml(v ?? ""));
+window.excRun = async () => {
+  const f = document.getElementById("xf").value,
+    t = document.getElementById("xt").value;
+  const list = await call("exceptions", { from: f, to: t, business: bizF || undefined });
+  if (!list) return;
+  const bad = list.filter((x) => x.rows.length);
+  const flat = [];
+  bad.forEach((x) =>
+    x.rows.forEach((r) =>
+      flat.push([
+        x.title,
+        Object.entries(r)
+          .map(
+            ([k, v]) => `${prettyKey(k)}: ${typeof v === "number" ? formatNumber(v) : (v ?? "")}`,
+          )
+          .join("; "),
+      ]),
+    ),
+  );
+  setReport(
+    "Exceptions",
+    ["Check", "Detail"],
+    flat,
+    f + " to " + t + (bizF ? "   " + bizName(bizF) : ""),
+  );
+  document.getElementById("xo").innerHTML =
+    expBar("Exceptions") +
+    `<div class="flex" style="flex-wrap:wrap;margin:6px 0">${list.map((x) => `<a href="#exc_${x.key}" class="chip ${x.rows.length ? "danger" : "ok"}" style="text-decoration:none;margin:2px">${escapeHtml(x.title)}: ${x.rows.length || icon("check-lg")}</a>`).join("")}</div>` +
+    bad
+      .map((x) => {
+        const cols = Object.keys(x.rows[0]);
+        return `<div class="card" id="exc_${x.key}" style="border:1px solid var(--line)">
+            <div class="sb">
+              <h3 class="u-m0">${escapeHtml(x.title)} <span class="chip danger">${x.rows.length}</span></h3>
+            </div>
+            <p class="muted" style="font-size:11px;margin:2px 0 6px">${escapeHtml(x.why)}</p>
+            <div class="tablewrap" style="max-height:32vh">
+              <table>
+                <thead>
+                  <tr>${cols.map((c) => `<th${typeof x.rows[0][c] === "number" ? ' class="n"' : ""}>${escapeHtml(prettyKey(c))}</th>`).join("")}</tr>
+                </thead>
+                <tbody>${x.rows.map((r) => `<tr>${cols.map((c) => `<td${typeof r[c] === "number" ? ' class="n"' : ""}>${cellVal(r[c])}</td>`).join("")}</tr>`).join("")}</tbody>
+              </table>
+            </div>
+          </div>`;
+      })
+      .join("") +
+    (bad.length ? "" : `<div class="empty">All checks pass ${icon("check-lg")}</div>`);
+};
+
+// Party statement (Retail Plus "ledger"): brought forward, every entry, running balance.
+async function productLedgerModal(id, from = "", to = "") {
+  const L = await call("productLedger", id, { from: from || undefined, to: to || undefined });
+  if (!L) return;
+  setReport(
+    "Stock card " + safeName(L.product.name),
+    ["Date", "Entry", "In", "Out", "Balance"],
+    [
+      ["", "Brought forward", "", "", formatNumber(L.broughtForward)],
+      ...L.rows.map((r) => [
+        r.datetime.slice(0, 16),
+        r.ref,
+        r.qtyIn ? formatQty(r.qtyIn) : "",
+        r.qtyOut ? formatQty(r.qtyOut) : "",
+        formatNumber(r.balance),
+      ]),
+    ],
+    `${L.product.code}   ${from || "start"} to ${to || today()}   On hand ${formatNumber(L.balance)}`,
+  );
+  openModal(`<h3>Stock card — ${escapeHtml(L.product.name)}</h3>
+    <p class="muted u-fs12">${escapeHtml(L.product.code)} · ${escapeHtml(L.product.unit || "")} · average cost ${formatNumber(L.product.cost)} · ${escapeHtml(appData.meta.branch)}</p>
+    <div class="row">
+      <div class="fld sm"><label>From</label><input id="slf" type="date" value="${from}"></div>
+      <div class="fld sm"><label>To</label><input id="slt" type="date" value="${to}"></div>
+      <div class="fld xs u-self-end"><button class="btn sm" onclick="productLedgerModal(${id},document.getElementById('slf').value,document.getElementById('slt').value)">Show</button>
+      </div>
+      <div class="fld u-self-end">${expBar("Stock card " + safeName(L.product.name))}</div>
+    </div>
+    <div class="tablewrap" style="max-height:50vh;margin-top:6px">
+      <table>
+        <thead>
+          <tr><th>Date</th><th>Entry</th><th class="n">In</th><th class="n">Out</th><th class="n">Cost</th><th class="n">Balance</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="muted"><td></td><td>Brought forward</td><td></td><td></td><td></td><td class="n">${formatNumber(L.broughtForward)}</td>
+          </tr>${L.rows
+            .map(
+              (
+                r,
+              ) => `<tr${r.reversal ? ' style="color:var(--danger)"' : ""}><td>${escapeHtml(r.datetime.slice(0, 16))}</td><td>${escapeHtml(r.ref)}</td><td class="n pos">${r.qtyIn ? formatQty(r.qtyIn) : ""}</td><td class="n neg">${r.qtyOut ? formatQty(r.qtyOut) : ""}</td><td class="n muted">${formatNumber(r.cost)}</td><td class="n b">${formatNumber(r.balance)}</td>
+      </tr>`,
+            )
+            .join("")}
+        </tbody>
+      </table>
+    </div>
+    <div class="sb u-mt10"><span class="b">On hand: ${formatNumber(L.balance)}</span><button class="btn sec" onclick="closeModal()">Close</button>
+    </div>`);
+}
+
+/* ---- Reports: ageing of what customers owe (and what we owe suppliers) ---- */
+let ageSide = "ar";
+// Who owes / we owe on any date (owner 2026-12-10): a "Balances as on" date with quick picks,
+// every account (zero and advance too) in the Excel/PDF, and one workbook with every statement.
+// Before the cut-off, customers come from the old Retail Plus books; suppliers have no figure.
+let agDate = "";
+const monthEndBack = (n) => {
+  const d = new Date(today() + "T00:00:00");
+  d.setDate(1);
+  d.setMonth(d.getMonth() - (n - 1));
+  d.setDate(0);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const AG_QUICK = () => [
+  ["Today", today()],
+  ["End of last month", monthEndBack(1)],
+  ["End of the month before", monthEndBack(2)],
+  ["End of last year", `${Number(today().slice(0, 4)) - 1}-12-31`],
+];
+const AG_BUCKETS = [
+  ["d0_30", "0–30 days"],
+  ["d31_60", "31–60"],
+  ["d61_90", "61–90"],
+  ["d90_plus", "Over 90"],
+];
+const agWords = () =>
+  ageSide === "ar"
+    ? { who: "Customer", whose: "Customer balances", up: "Billed", down: "Received" }
+    : { who: "Supplier", whose: "Supplier balances", up: "Bought", down: "Paid" };
+reportPages.ageing = async (box) => {
+  if (!agDate || agDate > today()) agDate = today();
+  box.innerHTML = `<div class="card"><div class="pills" id="ags">${[
+    ["ar", "Customers owe us"],
+    ["ap", "We owe suppliers"],
+  ]
+    .map((t) => `<button data-k="${t[0]}" class="${ageSide === t[0] ? "on" : ""}">${t[1]}</button>`)
+    .join("")}</div>
+    <div class="pbar day" id="agbar">
+      <div class="fld sm"><label>Balances as on</label><input id="agd" type="date" value="${agDate}" max="${today()}" onchange="if(this.value){agDate=this.value;reportPages.ageing(document.getElementById('rb'))}"></div>
+      ${AG_QUICK()
+        .map(
+          ([l, d]) =>
+            `<button class="btn sec sm ${d === agDate ? "on" : ""}" onclick="agDate='${d}';reportPages.ageing(document.getElementById('rb'))">${l}</button>`,
+        )
+        .join("")}
+    </div>
+    <div id="ago"><div class="empty">Working out the balances…</div></div></div>`;
+  document.querySelectorAll("#ags button").forEach(
+    (b) =>
+      (b.onclick = () => {
+        ageSide = b.dataset.k;
+        reportPages.ageing(box);
+      }),
+  );
+  const seq = renderSeq;
+  const R = await call("balancesAsOf", {
+    side: ageSide,
+    business: bizF || undefined,
+    asOf: agDate,
+  });
+  if (!R || seq !== renderSeq) return;
+  const W = agWords();
+  const out = document.getElementById("ago");
+  if (!out) return;
+  if (R.source === "none") {
+    out.innerHTML = `<div class="hint" id="agnone">${escapeHtml(R.message)}</div>`;
+    return;
+  }
+  const books = R.source === "books";
+  const title = `${W.whose} as on ${formatDate(R.asOf)}`;
+  const owing = R.rows.filter((r) => r.balance >= 0.5).sort((a, b) => b.balance - a.balance);
+  const adv = R.rows.filter((r) => r.balance <= -0.5).sort((a, b) => a.balance - b.balance);
+  const zero = R.rows.length - owing.length - adv.length;
+  // Excel / PDF: every account, zero and advance too, with its contact details
+  setReport(
+    title,
+    [
+      W.who,
+      "Phone",
+      "WhatsApp",
+      ...(ageSide === "ar" ? ["Farm"] : []),
+      "Address",
+      "Balance",
+      ...(books ? AG_BUCKETS.map((b) => b[1]) : []),
+      "Last bill",
+      "Last paid",
+    ],
+    [...owing, ...adv, ...R.rows.filter((r) => Math.abs(r.balance) < 0.5)].map((r) => [
+      r.name + (r.active ? "" : " (inactive)"),
+      r.phone,
+      r.whatsapp,
+      ...(ageSide === "ar" ? [r.farm] : []),
+      r.address,
+      formatNumber(r.balance),
+      ...(books ? AG_BUCKETS.map((b) => formatNumber(r[b[0]])) : []),
+      r.lastBill ? formatDate(r.lastBill) : "",
+      r.lastPaid ? formatDate(r.lastPaid) : "",
+    ]),
+    `${bizName(bizF)} · as on ${formatDate(R.asOf)}${books ? "" : " · from the old Retail Plus books"} · owed ${formatNumber(R.totals.owed)}, paid ahead ${formatNumber(R.totals.advance)}`,
+  );
+  const tot = (k) => owing.reduce((a, r) => a + r[k], 0);
+  const cls = (k) => (k === "d90_plus" ? "neg b" : k === "d61_90" ? "neg" : "");
+  const row = (r) =>
+    `<tr><td>${escapeHtml(r.name)}${r.phone ? `<div class="muted u-fs11">${escapeHtml(r.phone)}</div>` : ""}</td><td class="n b ${r.balance < 0 ? "neg" : ""}">${formatNumber(r.balance)}</td>${books ? AG_BUCKETS.map(([k]) => `<td class="n ${r[k] ? cls(k) : "muted"}">${r[k] ? formatNumber(r[k]) : "—"}</td>`).join("") : ""}
+      <td>${r.lastBill ? escapeHtml(formatDate(r.lastBill)) : '<span class="muted">—</span>'}</td><td>${r.lastPaid ? escapeHtml(formatDate(r.lastPaid)) : '<span class="muted">never</span>'}</td>
+      <td class="u-nowrap"><button class="link" onclick="partyLedgerModal(${r.party_id})">statement</button>${ageSide === "ar" && books && agDate === today() ? ` <button class="link" onclick="reminderModal('balance', ${r.party_id})">${icon("chat-dots")}</button>` : ""}</td></tr>`;
+  out.innerHTML = `<div class="sb" style="margin:8px 0"><span class="muted">${R.rows.length} accounts · ${owing.length} ${ageSide === "ar" ? "owe" : "owed"} · ${adv.length} paid ahead · ${zero} at zero</span>
+      <div class="exp"><button class="btn sm sec" onclick='window.__x(${JSON.stringify(title)})'>${icon("download")} Excel</button><button class="btn sm sec" onclick='window.__p(${JSON.stringify(title)})'>${icon("download")} PDF</button><button class="btn sm" id="agall" onclick="statementsModal()">${icon("file-earmark-spreadsheet")} Balances + every statement</button></div></div>
+    ${books ? "" : `<div class="hint" id="agold">${icon("clock-history")} ${escapeHtml(R.message)} Accounts opened after that day show 0.</div>`}
+    <div class="kpi-row">${
+      books
+        ? AG_BUCKETS.map(
+            ([k, l]) =>
+              `<div class="kpi ${k === "d90_plus" ? "d" : k === "d61_90" ? "w" : ""}"><div class="l">${l}</div><div class="v s">${money(tot(k))}</div></div>`,
+          ).join("")
+        : ""
+    }
+      <div class="kpi"><div class="l">${ageSide === "ar" ? "Owed to us" : "We owe"}</div><div class="v s" id="agtot">${money(R.totals.owed)}</div></div>
+      ${R.totals.advance ? `<div class="kpi"><div class="l">Paid ahead</div><div class="v s">${money(R.totals.advance)}</div></div>` : ""}
+    </div>
+    ${books ? `<div class="hint">Payments are set against the oldest bills first, so the amounts show how old the unpaid part is. Opening balances count from the day these books started.</div>` : ""}
+    <div class="tablewrap"><table id="agtable"><thead><tr><th>Name</th><th class="n">Balance</th>${books ? AG_BUCKETS.map((b) => `<th class="n">${b[1]}</th>`).join("") : ""}<th>Last bill</th><th>Last paid</th><th></th></tr></thead>
+      <tbody>${owing.map(row).join("") || `<tr><td colspan="10" class="empty">Nothing outstanding on ${escapeHtml(formatDate(R.asOf))}.</td></tr>`}
+      ${adv.length ? `<tr><td colspan="10" class="muted b" style="padding-top:10px">Paid ahead (advance)</td></tr>${adv.map(row).join("")}` : ""}</tbody></table></div>`;
+};
+
+// One workbook: the balances on the chosen day, then every account's statement for a period.
+function statementsModal() {
+  const W = agWords();
+  const cut = appData.meta.cutoff || appData.settings?.cutoff || "";
+  const picks = [
+    ["Month of that day", agDate.slice(0, 8) + "01", agDate],
+    ["Last 3 months", addDays(agDate, -91), agDate],
+    ...(cut ? [["Since the books started", cut, agDate]] : []),
+    ["Everything", "", agDate],
+  ];
+  openModal(`<h3>${icon("file-earmark-spreadsheet")} ${W.whose} and every statement</h3>
+    <p class="muted u-fs12">One Excel file for ${escapeHtml(bizName(bizF))}: sheet <b>Balances</b> (every account as on ${escapeHtml(formatDate(agDate))}, with phone, farm and address) and sheet <b>Statements</b> (each account's entries for the period below, with brought forward and running balance; old Retail Plus entries included, as on the Ledger).</p>
+    <div class="row">
+      <div class="fld sm"><label>Statements from</label><input id="stf" type="date" value="${agDate.slice(0, 8)}01"></div>
+      <div class="fld sm"><label>To</label><input id="stt" type="date" value="${agDate}" max="${today()}"></div>
+    </div>
+    <div class="flex" style="flex-wrap:wrap;gap:6px;margin-top:6px">${picks.map(([l, f, t]) => `<button class="btn sec sm" onclick="document.getElementById('stf').value='${f}';document.getElementById('stt').value='${t}'">${l}</button>`).join("")}</div>
+    <div class="sb u-mt12"><span></span><div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" id="stgo" onclick="downloadStatements()">${icon("download")} Download Excel</button></div></div>`);
+}
+async function downloadStatements() {
+  const from = document.getElementById("stf").value,
+    to = document.getElementById("stt").value || today();
+  const btn = document.getElementById("stgo");
+  if (btn) btn.disabled = true;
+  const opts = { side: ageSide, business: bizF || undefined };
+  const [B, A] = await Promise.all([
+    call("balancesAsOf", { ...opts, asOf: agDate }),
+    call("allStatements", { ...opts, from, to }),
+  ]);
+  if (btn) btn.disabled = false;
+  if (!B || !A) return;
+  const wb = statementsWorkbook(B, A, agWords());
+  saveFile(
+    `${safeName(bizName(bizF)).replace(/\s+/g, "_")}_${ageSide === "ar" ? "customers" : "suppliers"}_${agDate}.xlsx`,
+    wb,
+  );
+  closeModal();
+  toast("✓ Excel saved");
+}
+/** The workbook itself (kept apart so a test can build it). */
+function statementsWorkbook(B, A, W) {
+  const biz = bizName(bizF);
+  const made = `made ${formatDate(today())} ${new Date().toTimeString().slice(0, 5)}`;
+  const period = `${A.from ? formatDate(A.from) : "the first entry"} to ${formatDate(A.to || today())}`;
+  const books = B.source === "books";
+  const cust = ageSide === "ar";
+  const balCols = [
+    { h: W.who, w: 30 },
+    { h: "Phone", w: 14 },
+    { h: "WhatsApp", w: 14 },
+    ...(cust ? [{ h: "Farm", w: 20 }] : []),
+    { h: "Address", w: 28 },
+    { h: "Credit limit", w: 12, t: "money" },
+    { h: "Balance", w: 14, t: "money" },
+    ...(books ? AG_BUCKETS.map((b) => ({ h: b[1], w: 11, t: "money" })) : []),
+    { h: "Last bill", w: 11, t: "date" },
+    { h: "Last paid", w: 11, t: "date" },
+  ];
+  const sorted = [...B.rows].sort((a, b) => b.balance - a.balance);
+  const balRows = sorted.map((r) => ({
+    v: [
+      r.name + (r.active ? "" : " (inactive)"),
+      r.phone,
+      r.whatsapp,
+      ...(cust ? [r.farm] : []),
+      r.address,
+      r.credit_limit ?? "",
+      r.balance,
+      ...(books ? AG_BUCKETS.map((b) => r[b[0]]) : []),
+      r.lastBill,
+      r.lastPaid,
+    ],
+    red: r.balance < 0,
+  }));
+  const total = balCols.map((c, i) =>
+    i === 0
+      ? "Total"
+      : c.h === "Balance"
+        ? B.totals.net
+        : books && AG_BUCKETS.some((b) => b[1] === c.h)
+          ? B.rows
+              .filter((r) => r.balance > 0)
+              .reduce((a, r) => a + r[AG_BUCKETS.find((b) => b[1] === c.h)[0]], 0)
+          : "",
+  );
+  const stCols = [
+    { h: "Date", w: 11, t: "date" },
+    { h: "Entry", w: 24 },
+    { h: "Details", w: 50 },
+    { h: W.up, w: 13, t: "money" },
+    { h: W.down, w: 13, t: "money" },
+    { h: "Balance", w: 14, t: "money" },
+  ];
+  const stBlocks = A.parties.map((p) => ({
+    heading: `${p.name}${p.phone ? " · " + p.phone : ""}`,
+    cols: stCols,
+    rows: [
+      ["", "Brought forward", "", "", "", p.broughtForward],
+      ...p.rows.map((r) => ({
+        v: [
+          r.date,
+          r.ref,
+          [r.old ? "Retail Plus" : "", r.reversal ? "REVERSAL" : "", r.note]
+            .filter(Boolean)
+            .join(" · "),
+          r.increase || "",
+          r.decrease || "",
+          r.balance,
+        ],
+        red: r.reversal,
+      })),
+    ],
+    total: [
+      "Closing",
+      "",
+      `${p.rows.length} entr${p.rows.length === 1 ? "y" : "ies"}`,
+      p.rows.reduce((a, r) => a + r.increase, 0),
+      p.rows.reduce((a, r) => a + r.decrease, 0),
+      p.closing,
+    ],
+  }));
+  return XLSX_STYLED.build({
+    accent: docAccent(),
+    sheets: [
+      {
+        name: "Balances",
+        title: `${biz} — ${W.whose.toLowerCase()} as on ${formatDate(B.asOf)}`,
+        subtitle: `${appData.meta.branch} · ${B.rows.length} accounts · owed ${formatNumber(B.totals.owed)} · paid ahead ${formatNumber(B.totals.advance)}${books ? "" : " · from the old Retail Plus books"} · ${made}`,
+        landscape: true,
+        footer: `${biz} · ${W.whose} as on ${formatDate(B.asOf)}`,
+        blocks:
+          B.source === "none"
+            ? [{ cols: [{ h: "Note", w: 90 }], rows: [[B.message]] }]
+            : [{ cols: balCols, rows: balRows, total }],
+      },
+      {
+        name: "Statements",
+        title: `${biz} — every ${W.who.toLowerCase()} statement`,
+        subtitle: `${period} · ${A.parties.length} accounts with entries or a balance · ${made}`,
+        landscape: true,
+        footer: `${biz} · statements ${period}`,
+        blocks: stBlocks.length
+          ? stBlocks
+          : [{ cols: [{ h: "Note", w: 60 }], rows: [["No entries in this period."]] }],
+      },
+    ],
+  });
+}
+
+/* ---- Balance sheet rows used by All branches (owner-branches.js) ---- */
+const BS_ROWS = [
+  ["cash", "Cash & bank"],
+  ["inventory", "Stock"],
+  ["receivables", "Customers owe us"],
+  ["payables", "We owe suppliers"],
+  ["dueFromBranches", "Stock sent to other branches"],
+  ["dueToBranches", "Stock received from other branches"],
+  ["assets", "Total assets"],
+  ["liabilities", "Total liabilities"],
+  ["capitalAfterDrawings", "Capital (after drawings)"],
+  ["difference", "Books off by"],
+];
+/* ---- Bank receipts for the accountant: every recovery received into the bank, with its reference ---- */
+reportPages.bank = (box) => {
+  const m = today().slice(0, 7);
+  box.innerHTML = `<div class="card">
+      <div class="hint">Customers who paid into the bank (recorded at Recovery with method Bank and the reference from their receipt). Give this list to the accountant instead of forwarding each receipt, to tick each reference against the bank statement. Branch files brought in to this PC are included.</div>
+      ${range("bkf", "bkt", "bankRun")}
+      <div id="bko"></div>
+    </div>`;
+  bankRun();
+};
+window.bankRun = async () => {
+  const from = document.getElementById("bkf").value,
+    to = document.getElementById("bkt").value;
+  const rows = await call("bankReceipts", { from, to, business: bizF || undefined });
+  if (!rows) return;
+  const total = (rows === true ? [] : rows).reduce((a, r) => a + r.amount, 0),
+    list = rows === true ? [] : rows;
+  const head = [
+    "Date",
+    "Business",
+    "Customer",
+    "Farm",
+    "Amount",
+    "Bank reference / TID",
+    "Into account",
+    "Branch",
+    "Note",
+  ];
+  setReport(
+    "Bank receipts",
+    head,
+    [
+      ...list.map((r) => [
+        r.date,
+        bizName(r.business),
+        r.customer,
+        r.farm || "",
+        formatNumber(r.amount),
+        r.ref || "",
+        r.account || "",
+        r.branch || "",
+        r.note || "",
+      ]),
+      ["", "", "Total", "", formatNumber(total), "", "", "", ""],
+    ],
+    `${formatDate(from)} to ${formatDate(to)}`,
+  );
+  const noRef = list.filter((r) => !r.ref).length;
+  document.getElementById("bko").innerHTML =
+    expBar("Bank receipts") +
+    `<div class="sb u-m-6-0"><span>${list.length} receipt(s)${noRef ? ` · <span class="chip warn">${noRef} without a reference (entered before this was added)</span>` : ""}</span><span class="b">Total ${money(total)}</span>
+      </div>
+    ${
+      list.length
+        ? `<div class="tablewrap">
+            <table>
+              <thead>
+                <tr>${head.map((h, i) => `<th${i === 4 ? ' class="n"' : ""}>${h}</th>`).join("")}<th></th>
+                </tr>
+              </thead>
+              <tbody>
+    ${list
+      .map(
+        (
+          r,
+        ) => `<tr><td>${escapeHtml(formatDate(r.date))}</td><td class="muted">${escapeHtml(bizName(r.business))}</td><td>${escapeHtml(r.customer)}</td><td class="muted">${escapeHtml(r.farm || "")}</td><td class="n b">${formatNumber(r.amount)}</td><td>${escapeHtml(r.ref || "—")}</td><td class="muted">${escapeHtml(r.account || "")}</td><td class="muted">${escapeHtml(r.branch || "")}</td><td class="muted">${escapeHtml(r.note || "")}</td>
+      <td>${r.photo ? `<button class="link" title="Receipt photo" onclick="call('openReceipt',${r.id})">${icon("paperclip")}</button>` : r.fromFile ? '<span class="muted" title="Photo is kept on that branch PC">—</span>' : ""}</td>
+          </tr>`,
+      )
+      .join("")}</tbody>
+            </table>
+          </div>`
+        : '<div class="empty">No bank receipts in this period.</div>'
+    }`;
+};
+
+/* ---- Supplier payment plan: payables by age, and how to share out the money available.
+   A suggestion only (src/payplan.js): nothing is paid or posted from here. ---- */
+let ppBudget = 0;
+reportPages.payplan = async (box) => {
+  box.innerHTML = `<div class="card"><div id="ppo"><div class="muted">${icon("hourglass-split")} Reading the books…</div></div></div>`;
+  const rows = await call("ageing", { side: "ap", business: bizF || undefined, asOf: today() });
+  if (!rows || !document.getElementById("ppo")) return;
+  const p = PAYPLAN.plan(Array.isArray(rows) ? rows : [], ppBudget);
+  const B = [
+    ["d90_plus", "Over 90"],
+    ["d61_90", "61–90"],
+    ["d31_60", "31–60"],
+    ["d0_30", "0–30 days"],
+  ];
+  const tot = (k) => p.rows.reduce((a, r) => a + (r[k] || 0), 0);
+  const title = "Supplier payment plan";
+  setReport(
+    title,
+    [
+      "Supplier",
+      "We owe",
+      ...B.map((b) => b[1]),
+      "Oldest bill",
+      "Last paid",
+      "Pay now",
+      "Left after",
+    ],
+    p.rows.map((r) => [
+      r.name,
+      formatNumber(r.balance),
+      ...B.map((b) => formatNumber(r[b[0]])),
+      r.oldest || "",
+      r.lastPaid || "",
+      formatNumber(r.pay),
+      formatNumber(r.after),
+    ]),
+    `As of ${today()}   ${bizF ? bizName(bizF) : ""}   Money available ${formatNumber(p.budget)}`,
+  );
+  const band = {
+    d90_plus: "over 90 days",
+    d61_90: "over 60 days",
+    d31_60: "over 30 days",
+    d0_30: "",
+  };
+  const verdict = !p.rows.length
+    ? ""
+    : !p.budget
+      ? "Type the money you can spare and press Work out: the plan pays the oldest debts first."
+      : p.afterOwed <= 0
+        ? `${money(p.budget)} clears every supplier${p.left > 0 ? `, with ${money(p.left)} left over` : ""}.`
+        : `${money(p.planned)} is shared out, oldest debts first. ${p.covered && band[p.covered] ? `Everything ${band[p.covered]} is cleared. ` : p.covered ? "Every supplier is cleared. " : "It does not yet clear everything over 90 days. "}${money(p.afterOwed)} stays owed.`;
+  document.getElementById("ppo").innerHTML =
+    expBar(title) +
+    `<div class="kpi-row">${B.map(
+      ([k, l]) => `<div class="kpi ${k === "d90_plus" ? "d" : k === "d61_90" ? "w" : ""}">
+        <div class="l">${l}</div>
+        <div class="v s">${money(tot(k))}</div>
+      </div>`,
+    ).join("")}
+        <div class="kpi">
+          <div class="l">We owe suppliers</div>
+          <div class="v s" id="ppowed">${money(p.owed)}</div>
+        </div>
+      </div>
+      <div class="row" style="align-items:flex-end;margin-top:6px">
+        <div class="fld sm"><label>Money available to pay now</label><input id="ppb" type="number" min="0" value="${ppBudget || ""}" placeholder="0" onkeydown="if(event.key==='Enter')ppRun()"></div>
+        <div class="fld xs"><button class="btn" onclick="ppRun()">Work out</button></div>
+        <div class="fld u-flex1"><div class="hint u-m0" id="ppverdict">${verdict || "No supplier is owed anything."}</div></div>
+      </div>
+      <div class="tablewrap u-mt8">
+        <table id="pptable">
+          <thead>
+            <tr><th>Supplier</th><th class="n">We owe</th>${B.map((b) => `<th class="n">${b[1]}</th>`).join("")}<th>Oldest bill</th><th>Last paid</th><th class="n">Pay now</th><th class="n">Left after</th><th></th></tr>
+          </thead>
+          <tbody>${
+            p.rows
+              .map(
+                (r) =>
+                  `<tr><td class="b">${escapeHtml(r.name)}</td><td class="n b">${formatNumber(r.balance)}</td>${B.map(([k]) => `<td class="n ${r[k] ? (k === "d90_plus" ? "neg b" : k === "d61_90" ? "neg" : "") : "muted"}">${r[k] ? formatNumber(r[k]) : "—"}</td>`).join("")}<td>${escapeHtml(r.oldest ? formatDate(r.oldest) : "")} <span class="muted">(${r.daysOldest}d)</span></td><td>${escapeHtml(r.lastPaid ? formatDate(r.lastPaid) : "never")}</td><td class="n b pos">${r.pay ? formatNumber(r.pay) : "—"}</td><td class="n">${formatNumber(r.after)}</td><td><button class="link" onclick="partyLedgerModal(${r.party_id})">statement</button></td></tr>`,
+              )
+              .join("") || '<tr><td colspan="11" class="empty">Nothing owed to suppliers.</td></tr>'
+          }</tbody>
+          ${p.rows.length ? `<tfoot><tr><td class="b">Total</td><td class="n b">${formatNumber(p.owed)}</td>${B.map(([k]) => `<td class="n">${formatNumber(tot(k))}</td>`).join("")}<td></td><td></td><td class="n b">${formatNumber(p.planned)}</td><td class="n b">${formatNumber(p.afterOwed)}</td><td></td></tr></tfoot>` : ""}
+        </table>
+      </div>
+      <p class="muted" style="font-size:11.5px;margin:8px 0 0">A plan only: nothing is paid or posted here. Record each payment at the counter under Accounts → Suppliers. Payments already made are set against the oldest purchases first, so the columns show how old the unpaid part is.</p>`;
+};
+window.ppRun = () => {
+  ppBudget = Math.max(0, +document.getElementById("ppb").value || 0);
+  reportPages.payplan(document.getElementById("rb"));
+};

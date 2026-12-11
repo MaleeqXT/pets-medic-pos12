@@ -1,0 +1,146 @@
+// The single path for every money mutation.
+//
+// post(db, ctx, build) opens ONE SQLite transaction, lets `build` write the business
+// row(s), then writes the ledger rows `build` returns — after checking that debits
+// equal credits. If anything throws, nothing is written.
+
+const BUSINESSES = ['pets_medic', 'khosa_traders'];
+// 'Credit' = nothing received. Safe and Bank hold cash taken out of the till; they are
+// money accounts like the others but are not offered as payment methods on a bill.
+const MONEY_METHODS = ['Cash', 'JazzCash', 'EasyPaisa', 'Card', 'Bank', 'Safe'];
+
+// Chart of accounts (per business; ar/ap are also per party).
+const ACC = {
+  inventory: 'inventory',
+  ar: 'ar', // receivable; a negative balance = customer advance (liability)
+  ap: 'ap', // payable;    a negative balance = supplier advance (asset)
+  capital: 'capital',
+  revRetail: 'revenue:retail',
+  revOpd: 'revenue:opd', // consultation & services
+  revOpdProducts: 'revenue:opd_products', // medicines given during an OPD visit
+  cogs: 'cogs',
+  stockAdjust: 'stock_adjust', // stock gain (credit) / loss (debit) from manual adjustments
+  revOther: 'revenue:other', // other income, and discount received from suppliers
+  drawings: 'drawings', // money the owner takes out: reduces capital, not profit
+  interco: 'interco', // between the two businesses: a debit = the other business owes us
+  discountAllowed: 'expense:Discount allowed',
+  money: (method) => `money:${method}`,
+  expense: (category) => `expense:${category}`,
+  staff: (id) => `staff:${id}`, // salary advance the person owes (src/db/staff.js)
+};
+
+const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+// Local wall-clock time as 'YYYY-MM-DD HH:MM:SS' (Pakistan time on the shop PCs).
+function nowLocal() {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 19)
+    .replace('T', ' ');
+}
+
+class PostingError extends Error {}
+
+const { assertOpen } = require('./periods');
+
+function assertBusiness(business) {
+  if (!BUSINESSES.includes(business)) throw new PostingError(`Unknown business "${business}"`);
+}
+function assertMoneyMethod(method) {
+  if (!MONEY_METHODS.includes(method)) throw new PostingError(`Unknown payment method "${method}"`);
+}
+
+// Turn signed amounts into clean debit/credit pairs and drop zero lines.
+function normalise(entries) {
+  return entries
+    .map((e) => {
+      let debit = round2(e.debit || 0);
+      let credit = round2(e.credit || 0);
+      if (debit < 0) {
+        credit += -debit;
+        debit = 0;
+      }
+      if (credit < 0) {
+        debit += -credit;
+        credit = 0;
+      }
+      const net = round2(debit - credit);
+      return { ...e, debit: net > 0 ? net : 0, credit: net < 0 ? -net : 0 };
+    })
+    .filter((e) => e.debit > 0 || e.credit > 0);
+}
+
+/**
+ * ctx:   { branch_id, user_id, datetime? }
+ * build: (ctx) => { ref_table, ref_id, business, note?, entries: [{account, debit?, credit?, party_id?, business?, reversed_of?}] }
+ * An entry may name its own business (money moving from one business to the other).
+ * The entries of each business must balance on their own.
+ * Returns whatever `build` returned, plus the ledger row ids.
+ */
+function post(db, ctx, build) {
+  if (!ctx || !ctx.branch_id) throw new PostingError('branch_id is required');
+  const fullCtx = { ...ctx, datetime: ctx.datetime || nowLocal() };
+
+  return db.transaction(() => {
+    // Closed days and months are locked (see periods.js).
+    assertOpen(db, fullCtx.branch_id, fullCtx.datetime);
+    const result = build(fullCtx);
+    const { ref_table, ref_id, business, note } = result;
+    assertBusiness(business);
+    if (!ref_table || !ref_id) throw new PostingError('ref_table and ref_id are required');
+
+    const entries = normalise(result.entries || []).map((e) => ({
+      ...e,
+      business: e.business || business,
+    }));
+    for (const b of new Set(entries.map((e) => e.business))) {
+      assertBusiness(b);
+      const mine = entries.filter((e) => e.business === b);
+      const dr = round2(mine.reduce((a, e) => a + e.debit, 0));
+      const cr = round2(mine.reduce((a, e) => a + e.credit, 0));
+      if (Math.abs(dr - cr) > 0.001) {
+        throw new PostingError(
+          `Unbalanced entry for ${ref_table}#${ref_id} (${b}): debit ${dr} ≠ credit ${cr}`,
+        );
+      }
+    }
+
+    const ins = db.prepare(`
+      INSERT INTO ledger (datetime, branch_id, user_id, business, account, party_id,
+                          debit, credit, ref_table, ref_id, note, reversed_of)
+      VALUES (@datetime, @branch_id, @user_id, @business, @account, @party_id,
+              @debit, @credit, @ref_table, @ref_id, @note, @reversed_of)`);
+    const ledger_ids = entries.map(
+      (e) =>
+        ins.run({
+          datetime: fullCtx.datetime,
+          branch_id: fullCtx.branch_id,
+          user_id: fullCtx.user_id ?? null,
+          business: e.business,
+          account: e.account,
+          party_id: e.party_id ?? null,
+          debit: e.debit,
+          credit: e.credit,
+          ref_table,
+          ref_id,
+          note: note ?? null,
+          reversed_of: e.reversed_of ?? null,
+        }).lastInsertRowid,
+    );
+
+    return { ...result, entries, ledger_ids };
+  })();
+}
+
+module.exports = {
+  post,
+  ACC,
+  BUSINESSES,
+  MONEY_METHODS,
+  PostingError,
+  round2,
+  nowLocal,
+  assertBusiness,
+  assertMoneyMethod,
+};

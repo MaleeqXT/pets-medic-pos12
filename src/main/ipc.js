@@ -1,0 +1,1146 @@
+// IPC handlers: the only path from the renderer to the database.
+// Every channel is "db:<action>" and mirrored in preload.js. Office-only actions are
+// checked here (main process), not just hidden in the UI.
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { ipcMain, dialog, shell, BrowserWindow } = require('electron');
+const transactions = require('../db/transactions');
+const receiving = require('../db/receiving');
+const statements = require('../db/statements');
+const master = require('../db/master');
+const { loadState, accounts, getUi } = require('../db/state');
+const { backupDatabase } = require('../db/connection');
+const reports = require('../db/reports');
+const {
+  printReceipt,
+  receiptPreview,
+  statementHtml,
+  printHtml,
+  transferNoteHtml,
+  printInvoiceA4,
+  prescriptionHtml,
+} = require('./receipt');
+const historyModule = require('../db/history');
+const custHistory = require('../db/custhistory');
+const fullLedger = require('../db/fullledger');
+const balances = require('../db/balances');
+const groupProducts = require('../db/groupproducts');
+const { createSyncService } = require('./syncservice');
+const evaluation = require('../db/evaluation');
+const accountAlerts = require('../db/accountalerts');
+const collectionsModule = require('../db/collections');
+const staff = require('../db/staff');
+const periodsModule = require('../db/periods');
+const autoBackup = require('../db/autobackup');
+const { alerts } = require('../db/alerts');
+const branches = require('../db/branches');
+const workbook = require('../db/workbook');
+const ownerReport = require('../db/ownerreport');
+const drill = require('../db/drill');
+const APP_VERSION = require('../../package.json').version;
+const updater = require('./updater');
+const { savePicture } = require('./picture');
+const { savePdf } = require('./pdf');
+const { friendly } = require('../db/errors');
+const controls = require('../db/controls');
+
+const COUNTER_USER_ID = 1;
+
+// shared: the web version (src/web/server.js) calls this once per browser session and passes one
+// object, so every session uses the same sync service.
+function registerIpc(db, { dbPath, backupDir, shared = null, branchMySql = null }) {
+  // Branch files brought in from the other branches live next to the database.
+  const branchDir = path.join(path.dirname(dbPath), 'branches');
+  const branchFileStatus = () => branches.fileStatus(branchDir, db);
+  let officeUser = null; // set by a correct PIN, cleared when going back to counter mode
+  // The person working at the counter when staff logins are on (src/db/staff.js). Off: "Counter".
+  let counterUser = null;
+  const actor = () => officeUser || counterUser;
+  // Writes that need a person once the owner has switched staff logins on.
+  const NEED_PERSON = new Set([
+    'db:post',
+    'db:reverse',
+    'db:saveParty',
+    'db:saveStockReceipt',
+    'db:saveOrder',
+    'db:orderStatus',
+    'db:closeDay',
+    'db:savePet',
+    'db:logMessage',
+    'db:cashCount',
+    'db:addFollowUp',
+    'db:recordAdvance',
+    'db:receiveTransfer',
+    'db:saveTransferNote',
+  ]);
+
+  const ctx = (payload = {}) => {
+    const c = {
+      branch_id: Number(master.getSetting(db, 'current_branch_id', '1')),
+      user_id: actor() ? actor().id : COUNTER_USER_ID,
+    };
+    // Only the office may back-date (e.g. a purchase invoice date).
+    if (officeUser && /^\d{4}-\d{2}-\d{2}$/.test(payload.date || '')) {
+      c.datetime = `${payload.date} ${new Date().toTimeString().slice(0, 8)}`;
+    }
+    return c;
+  };
+  const requireOffice = () => {
+    if (!officeUser) throw new Error('Owner PIN required');
+  };
+  // Staff and salaries: the owner only (a manager may open the other admin pages).
+  const requireOwner = () => {
+    requireOffice();
+    if (officeUser.staffRole && officeUser.staffRole !== 'owner')
+      throw new Error('Only the owner can do this');
+  };
+  // Opening balances are dated at the end of the cut-off day once one is set.
+  const openingCtx = () => {
+    const cutoff = master.getCutoff(db);
+    if (!cutoff) throw new Error('Set the cut-off date first (Settings → Opening balances)');
+    return { ...ctx(), datetime: `${cutoff} 23:59:59` };
+  };
+
+  // Wrap so the renderer gets { ok, data } / { ok:false, error } instead of a thrown IPC error.
+  // Database and programming errors are shown as a plain sentence; the raw error goes to
+  // userData/logs/errors.log.
+  const logDir = path.join(path.dirname(dbPath), 'logs');
+  const handle = (channel, fn) =>
+    ipcMain.handle(channel, async (_e, ...args) => {
+      try {
+        if (NEED_PERSON.has(channel) && !actor() && staff.loginsOn(db))
+          throw new Error('Choose your name and type your PIN first');
+        return { ok: true, data: await fn(...args) };
+      } catch (err) {
+        return { ok: false, error: friendly(err, { logDir, where: channel }) };
+      }
+    });
+
+  handle('db:info', () => ({
+    sqliteVersion: db.prepare('select sqlite_version() as v').get().v,
+    schemaVersion: db.pragma('user_version', { simple: true }),
+    dbPath,
+  }));
+
+  // When the date changes the app closes the earlier days itself (src/db/periods.js autoCloseDays)
+  // and the next day starts fresh: the counter person chooses their name again.
+  let workDay = null;
+  const newDayCheck = () => {
+    const t = controls.localDay();
+    if (t === workDay) return;
+    if (workDay) counterUser = null;
+    workDay = t;
+    try {
+      periodsModule.autoCloseDays(db, Number(master.getSetting(db, 'current_branch_id', '1')), t);
+    } catch (e) {
+      console.error('auto close', e);
+    }
+  };
+  newDayCheck();
+  handle('db:state', () => {
+    newDayCheck();
+    return loadState(db, {
+      office: !!officeUser,
+      role: actor() ? actor().staffRole || (officeUser ? 'owner' : null) : null,
+      person: actor() ? { name: actor().staffName || actor().name, role: actor().staffRole } : null,
+    });
+  });
+  handle('db:unlock', (pin) => {
+    officeUser = staff.verifyAdminPin(db, pin);
+    return !!officeUser;
+  });
+  handle('db:lock', () => {
+    if (officeUser) staff.logActivity(db, officeUser.id, 'Admin logout');
+    officeUser = null;
+    return true;
+  });
+  // ---- staff logins and salaries (src/db/staff.js) ----
+  handle('db:counterLogin', (staffId, pin) => {
+    const u = staff.verifyCounterPin(db, staffId, pin);
+    if (!u) return null;
+    if (counterUser && counterUser.id !== u.id)
+      staff.logActivity(db, counterUser.id, 'Counter logout', 'switched to ' + u.staffName);
+    counterUser = u;
+    return { name: u.staffName, role: u.staffRole };
+  });
+  handle('db:counterLogout', () => {
+    if (counterUser) staff.logActivity(db, counterUser.id, 'Counter logout');
+    counterUser = null;
+    return true;
+  });
+  handle('db:staffList', () => {
+    requireOffice();
+    return staff.listStaff(db, { salaries: officeUser.staffRole === 'owner' });
+  });
+  handle('db:saveStaff', (s) => {
+    requireOwner();
+    return staff.saveStaff(db, ctx(), s || {});
+  });
+  handle('db:setStaffPin', (id, pin) => {
+    requireOwner();
+    return staff.setStaffPin(db, ctx(), id, pin);
+  });
+  handle('db:setLogins', (on) => {
+    requireOwner();
+    const r = staff.setLoginsOn(db, ctx(), !!on);
+    if (!r) counterUser = null;
+    return r;
+  });
+  // The counter may record an advance (the owner approves by phone beforehand): only for people
+  // paid by this PC's counter business. Admin may record for anyone.
+  handle('db:recordAdvance', (a) => {
+    if (!officeUser) {
+      const s = db.prepare('SELECT business FROM staff WHERE id = ?').get(Number(a?.staff_id));
+      const pcb = master.getSetting(db, 'counter_business', 'pets_medic');
+      if (s && pcb && s.business !== pcb)
+        throw new Error('This person is paid by the other business: record the advance there');
+    }
+    return staff.recordAdvance(db, ctx(), a || {}).ref_id;
+  });
+  handle('db:salarySheet', (opts) => {
+    requireOwner();
+    return staff.salarySheet(db, opts || {});
+  });
+  handle('db:paySalary', (p) => {
+    requireOwner();
+    return staff.paySalary(db, ctx(), p || {}).ref_id;
+  });
+  handle('db:staffLedger', (id) => {
+    requireOwner();
+    return staff.staffLedger(db, id);
+  });
+  handle('db:activity', (opts) => {
+    requireOwner();
+    return staff.activity(db, opts || {});
+  });
+
+  // ---- money postings ----
+  const COUNTER_KINDS = {
+    sale: transactions.recordSale,
+    opd: transactions.recordOpd,
+    expense: transactions.recordExpense,
+    payment: transactions.recordPayment,
+    saleReturn: transactions.recordSaleReturn,
+    voucher: transactions.recordVoucher,
+    transferOut: transactions.recordTransferOut,
+  };
+  const OFFICE_KINDS = {
+    purchase: transactions.recordPurchase,
+    adjustment: transactions.recordAdjustment,
+    purchaseReturn: transactions.recordPurchaseReturn,
+  };
+  // Bank receipt photos: picked first (kept here in the main process), copied into
+  // userData/receipts when the payment is saved. The renderer never names a path itself.
+  const receiptDir = path.join(path.dirname(dbPath), 'receipts');
+  const pickedReceipts = new Map();
+  handle('db:pickReceipt', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow(), {
+      title: 'Photo of the bank receipt',
+      filters: [{ name: 'Picture or PDF', extensions: ['jpg', 'jpeg', 'png', 'webp', 'pdf'] }],
+      properties: ['openFile'],
+    });
+    if (canceled || !filePaths.length) return null;
+    const size = fs.statSync(filePaths[0]).size;
+    if (size > 15 * 1048576) throw new Error('That file is too big (over 15 MB)');
+    const token = `r${Date.now()}`;
+    pickedReceipts.set(token, filePaths[0]);
+    return { token, name: path.basename(filePaths[0]) };
+  });
+  const attachReceipt = (payload) => {
+    const src = payload && payload.receipt_token && pickedReceipts.get(payload.receipt_token);
+    if (!src) return { payload: { ...payload, receipt_file: null }, file: null };
+    fs.mkdirSync(receiptDir, { recursive: true });
+    const safe = String(payload.bank_ref || 'receipt')
+      .replace(/[^\w-]+/g, '_')
+      .slice(0, 40);
+    const name = `${new Date().toISOString().slice(0, 10)}_${safe}_${Date.now()}${path.extname(src).toLowerCase()}`;
+    fs.copyFileSync(src, path.join(receiptDir, name));
+    pickedReceipts.delete(payload.receipt_token);
+    return { payload: { ...payload, receipt_file: name }, file: path.join(receiptDir, name) };
+  };
+  handle('db:openReceipt', async (paymentId) => {
+    const row = db.prepare('SELECT receipt_file FROM payments WHERE id = ?').get(Number(paymentId));
+    if (!row || !row.receipt_file) throw new Error('No receipt photo with this payment');
+    const err = await shell.openPath(path.join(receiptDir, path.basename(row.receipt_file)));
+    if (err) throw new Error(err);
+    return true;
+  });
+  handle('db:bankReceipts', (opts) => {
+    requireOffice();
+    return branches.bankReceiptsAll(db, branchDir, opts || {});
+  });
+
+  handle('db:post', (kind, payload) => {
+    if (kind === 'payment') {
+      const { payload: p, file } = attachReceipt(payload);
+      try {
+        return COUNTER_KINDS.payment(db, ctx(p), p).ref_id;
+      } catch (e) {
+        if (file) fs.rmSync(file, { force: true });
+        throw e;
+      }
+    }
+    if (kind === 'voucher' && payload && payload.kind === 'journal') requireOffice();
+    // Salaries are paid from the salary sheet (Settings → Staff & salaries), never as a plain expense,
+    // so a salary cannot be paid (and counted) twice.
+    if (
+      kind === 'expense' &&
+      /salar|wage/i.test(String(payload?.category || '')) &&
+      db.prepare('SELECT 1 FROM staff WHERE salary > 0 AND active = 1').get()
+    )
+      throw new Error(
+        'Salaries are paid from Settings → Staff & salaries (the salary sheet), not as an expense',
+      );
+    if (COUNTER_KINDS[kind]) return COUNTER_KINDS[kind](db, ctx(payload), payload).ref_id;
+    if (OFFICE_KINDS[kind]) {
+      requireOffice();
+      return OFFICE_KINDS[kind](db, ctx(payload), payload).ref_id;
+    }
+    if (kind === 'opening') {
+      requireOffice();
+      return transactions.recordOpening(db, openingCtx(), payload).ref_id;
+    }
+    throw new Error(`Unknown posting "${kind}"`);
+  });
+
+  // Reversal needs no PIN for counter entries; stock/opening corrections are office-only.
+  handle('db:reverse', (table, id, comment) => {
+    if (table === 'salary_payments') requireOwner();
+    // What the counter may not reverse without the owner (see controls.js).
+    if (!officeUser) {
+      const why = controls.counterReverseRefusal(db, table, id);
+      if (why) throw new Error(why);
+    }
+    return transactions.reverse(db, ctx(), table, id, comment).ref_id;
+  });
+
+  // ---- master data ----
+  handle('db:saveParty', (p) => {
+    // The counter may open a new customer or supplier account (no opening balance) and
+    // correct a phone number. Names, types, businesses and balances are office-only.
+    if (!officeUser) {
+      if (Number(p.opening)) requireOffice();
+      if (p.id) {
+        const old = db.prepare('SELECT * FROM parties WHERE id = ?').get(p.id);
+        if (
+          !old ||
+          old.name !== p.name ||
+          old.type !== p.type ||
+          old.business !== p.business ||
+          !!old.active !== !!p.active
+        )
+          requireOffice();
+      } else if (!['customer', 'supplier'].includes(p.type)) requireOffice();
+      // Only the owner sets a credit limit: the counter's form leaves it as it is.
+      p = { ...p };
+      delete p.credit_limit;
+    }
+    return master.saveParty(db, Number(p.opening) ? openingCtx() : ctx(), p);
+  });
+  handle('db:saveProduct', (p) => {
+    requireOffice();
+    return master.saveProduct(db, Number(p.opening_qty) > 0 ? openingCtx() : ctx(), p);
+  });
+  // The in-app price sheet: all edited rows in one go, after a backup (like an Excel import).
+  handle('db:saveProductSheet', (list) => {
+    requireOffice();
+    const backup = backupDatabase(db, backupDir, 'before_price_sheet');
+    return { ...master.saveProductSheet(db, ctx(), list), backup };
+  });
+  handle('db:productChanges', (opts) => {
+    requireOffice();
+    return master.productChanges(db, opts || {});
+  });
+  // Imports: { dryRun: true } previews without saving; a real import backs the database up first.
+  const importer =
+    (fn, label) =>
+    (rows, opts = {}) => {
+      requireOffice();
+      const options = { defaultBusiness: opts.defaultBusiness || null };
+      if (opts.dryRun) return fn(db, openingCtx(), rows, { ...options, dryRun: true });
+      const backup = backupDatabase(db, backupDir, `before_${label}_import`);
+      return { ...fn(db, openingCtx(), rows, options), backup };
+    };
+  handle('db:importProducts', importer(master.importProducts, 'product'));
+  handle('db:importParties', importer(master.importParties, 'party'));
+  handle('db:setCutoff', (date) => {
+    requireOffice();
+    master.setCutoff(db, date);
+    return true;
+  });
+  handle('db:saveUi', (patch) => {
+    requireOffice();
+    const p = { ...(patch || {}) };
+    if (p.controls) p.controls = controls.cleanControls(p.controls);
+    if ('accountRules' in p) p.accountRules = accountAlerts.cleanRules(p.accountRules);
+    master.saveUi(db, p);
+    return true;
+  });
+  // PC clock earlier than the last saved entry: dates of new entries would be wrong.
+  handle('db:clockCheck', () => reports.clockCheck(db));
+  // Prints a document the screen built (vaccination card). The print window runs no scripts.
+  handle('db:printDoc', (html) => printHtml(String(html || ''), { silent: false }));
+  handle('db:setPin', (pin) => {
+    requireOffice();
+    // own PIN: must differ from everyone else's (the admin login finds the person by PIN)
+    const me = db.prepare('SELECT id FROM staff WHERE user_id = ?').get(officeUser.id);
+    if (me) return staff.setStaffPin(db, ctx(), me.id, pin);
+    master.setPin(db, officeUser.id, pin);
+    return true;
+  });
+
+  // ---- the business this PC's counter works for. The owner sets it in Settings → This PC
+  // (the owner header switch only changes the owner's view); the counter cannot.
+  handle('db:setCounterBusiness', (b) => {
+    requireOffice();
+    if (!['pets_medic', 'khosa_traders'].includes(b)) throw new Error('Unknown business');
+    master.setSetting(db, 'counter_business', b);
+    return true;
+  });
+
+  // ---- stock received at the counter (paperwork until the owner approves it with costs) ----
+  handle('db:saveStockReceipt', (r) => {
+    const { payload, file } = attachReceipt({
+      ...(r || {}),
+      bank_ref: 'stock_' + String((r && r.bill_no) || 'bill'),
+    });
+    try {
+      return receiving.recordStockReceipt(db, ctx(), {
+        ...payload,
+        bill_file: payload.receipt_file,
+      });
+    } catch (e) {
+      if (file) fs.rmSync(file, { force: true });
+      throw e;
+    }
+  });
+  handle('db:approveStockReceipt', (id, input) => {
+    requireOffice();
+    return receiving.approveStockReceipt(db, ctx(input || {}), Number(id), input || {});
+  });
+  handle('db:rejectStockReceipt', (id, reason) => {
+    requireOffice();
+    return receiving.rejectStockReceipt(db, ctx(), Number(id), reason);
+  });
+  handle('db:openStockBill', async (id) => {
+    const row = db.prepare('SELECT bill_file FROM stock_receipts WHERE id = ?').get(Number(id));
+    if (!row || !row.bill_file) throw new Error('No photo of the bill with this delivery');
+    const err = await shell.openPath(path.join(receiptDir, path.basename(row.bill_file)));
+    if (err) throw new Error(err);
+    return true;
+  });
+
+  // ---- orders (paperwork, no money) ----
+  handle('db:saveOrder', (o) => transactions.recordOrder(db, ctx(), o || {}));
+  handle('db:orderStatus', (id, status, opts) =>
+    transactions.setOrderStatus(db, Number(id), status, opts || {}),
+  );
+
+  // ---- Retail Plus history (a read-only copy kept beside the books, never posted into them) ----
+  const historyPath = path.join(path.dirname(dbPath), 'retailplus_history.sqlite');
+  handle('db:historyImport', async () => {
+    requireOffice();
+    const win = BrowserWindow.getFocusedWindow();
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: 'Choose the Retail Plus export folder',
+      properties: ['openDirectory'],
+    });
+    if (canceled || !filePaths.length) return null;
+    const info = historyModule.importFolder(filePaths[0], historyPath);
+    master.setSetting(db, 'rp_history', JSON.stringify(info));
+    return info;
+  });
+  // Read Retail Plus directly on the PC where it runs: the export script (shipped inside the app)
+  // runs in PowerShell, writes every table to CSV in userData, then the folder is brought in as
+  // above. A SQL password, if needed, is passed to that one run in its environment: never saved,
+  // never logged. Progress lines go to the window as 'rp:progress'.
+  let rpRunning = false;
+  handle('db:retailPlusRead', async (login) => {
+    requireOffice();
+    if (process.platform !== 'win32') throw new Error('Retail Plus runs on Windows only');
+    if (rpRunning) throw new Error('Already reading Retail Plus');
+    rpRunning = true;
+    const { spawn } = require('node:child_process');
+    const os = require('node:os');
+    const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, 16)
+      .replace(/[-:T]/g, '');
+    const outDir = path.join(path.dirname(dbPath), 'retailplus_exports', stamp);
+    const script = path.join(os.tmpdir(), `petsmedic-rp-${process.pid}.ps1`);
+    const win = BrowserWindow.getAllWindows()[0];
+    const say = (line) => {
+      try {
+        win && win.webContents.send('rp:progress', line);
+      } catch {
+        /* window closed */
+      }
+    };
+    try {
+      // The script lives in the app (inside app.asar); PowerShell needs a real file.
+      // Written with a byte-order mark so Windows PowerShell 5.1 reads it as UTF-8.
+      const text = fs
+        .readFileSync(path.join(__dirname, '..', '..', 'scripts', 'export-retailplus.ps1'), 'utf8')
+        .replace(/^\uFEFF/, '');
+      fs.writeFileSync(script, '\uFEFF' + text);
+      const args = [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        script,
+        '-OutDir',
+        outDir,
+        '-NoPrompt',
+      ];
+      if (login && login.user) args.push('-User', String(login.user));
+      const env = { ...process.env };
+      if (login && login.password) env.RP_SQL_PASSWORD = String(login.password);
+      const log = [];
+      const code = await new Promise((resolve, reject) => {
+        const ps = spawn('powershell.exe', args, { env, windowsHide: true });
+        let buf = '';
+        const onData = (d) => {
+          buf += d.toString();
+          const lines = buf.split(/\r?\n/);
+          buf = lines.pop();
+          for (const l of lines)
+            if (l.trim()) {
+              log.push(l);
+              say(l);
+            }
+        };
+        ps.stdout.on('data', onData);
+        ps.stderr.on('data', onData);
+        ps.on('error', reject);
+        ps.on('close', (c) => {
+          if (buf.trim()) {
+            log.push(buf);
+            say(buf);
+          }
+          resolve(c);
+        });
+      });
+      const needs = log.find((l) => l.startsWith('NEEDS_SQL_LOGIN:'));
+      if (code === 3 && needs) return { needsLogin: needs.split(':').slice(1).join(':').trim() };
+      if (code === 4) return { loginRefused: true };
+      if (code !== 0 || !fs.existsSync(path.join(outDir, 'manifest.json'))) {
+        const stop = log.find((l) => /STOPPED|Could not find/.test(l));
+        throw new Error(
+          stop
+            ? stop.replace(/^STOPPED:\s*/, '')
+            : 'Retail Plus could not be read (see the lines above)',
+        );
+      }
+      say('Bringing the tables into the app…');
+      const info = historyModule.importFolder(outDir, historyPath);
+      master.setSetting(db, 'rp_history', JSON.stringify(info));
+      return { info, folder: outDir };
+    } finally {
+      rpRunning = false;
+      fs.rmSync(script, { force: true });
+    }
+  });
+  handle('db:customerPurchases', (o = {}) => {
+    requireOffice();
+    const day = (d) => (isDay(d) ? d : undefined);
+    return custHistory.purchases(db, historyPath, {
+      party_id: Number(o.party_id),
+      from: day(o.from),
+      to: day(o.to),
+      rp_id: o.rp_id,
+    });
+  });
+  handle('db:historyQuery', (what, opts) => {
+    requireOffice();
+    return historyModule.query(historyPath, what, opts || {});
+  });
+
+  // ---- closing days and months ----
+  // A day's summary is kept with the close, so the closed figures can always be shown again.
+  const daySummary = (day) =>
+    Object.fromEntries(
+      ['pets_medic', 'khosa_traders'].map((b) => [
+        b,
+        reports.periodSummary(db, { from: day, to: day, business: b }),
+      ]),
+    );
+  handle('db:closeDay', (day) => {
+    const c = ctx();
+    const counted = db
+      .prepare(
+        'SELECT count(*) n FROM cash_counts WHERE branch_id = ? AND substr(datetime, 1, 10) = ?',
+      )
+      .get(c.branch_id, day).n;
+    if (!counted) throw new Error('Count the cash first (the count is saved with the close)');
+    return periodsModule.closeDay(db, c, day, { summary: daySummary(day) });
+  });
+  handle('db:reopenDay', (day, note) => periodsModule.reopenDay(db, ctx(), day, note));
+  handle('db:closeMonth', (month, note) => {
+    requireOffice();
+    const from = `${month}-01`,
+      to = `${month}-31`;
+    const summary = Object.fromEntries(
+      ['pets_medic', 'khosa_traders'].map((b) => [
+        b,
+        reports.periodSummary(db, { from, to, business: b }),
+      ]),
+    );
+    return periodsModule.closeMonth(db, ctx(), month, { note: note || null, summary });
+  });
+  handle('db:reopenMonth', (month, note) => {
+    requireOffice();
+    return periodsModule.reopenMonth(db, ctx(), month, note);
+  });
+  handle('db:periods', () => {
+    const h = periodsModule.history(db, ctx().branch_id);
+    // The counter sees when days were closed, never the figures stored with them.
+    if (!officeUser) for (const list of [h.days, h.months]) for (const r of list) delete r.summary;
+    return h;
+  });
+
+  // ---- pets and reminder messages (no money, no cost: the counter may use them) ----
+  handle('db:savePet', (p) => master.savePet(db, p || {}));
+  handle('db:logMessage', (m) => master.logMessage(db, ctx(), m || {}));
+  // Opens WhatsApp (desktop app or web) with the message typed in; the person presses Send.
+  handle('db:openWhatsApp', (phone, text) => {
+    const digits = String(phone || '').replace(/\D/g, '');
+    const intl = digits.startsWith('92')
+      ? digits
+      : digits.startsWith('0')
+        ? '92' + digits.slice(1)
+        : digits.length === 10
+          ? '92' + digits
+          : digits;
+    if (intl.length < 11) throw new Error('No usable WhatsApp number on this account');
+    shell.openExternal(`https://wa.me/${intl}?text=${encodeURIComponent(text || '')}`);
+    return intl;
+  });
+
+  // ---- branch files: each branch PC sends its books, any other PC can read them all ----
+  const syncBranchChange = async (branch) => {
+    if (branchMySql && !(await branchMySql.flush(true))) return { ...branch, mysqlPending: true };
+    return branch;
+  };
+  handle('db:createBranch', (branch) => {
+    requireOffice();
+    return syncBranchChange(branches.createBranch(db, branch || {}));
+  });
+  handle('db:updateBranch', (id, branch) => {
+    requireOffice();
+    return syncBranchChange(branches.updateBranch(db, id, branch || {}, branchDir));
+  });
+  handle('db:deleteBranch', (id) => {
+    requireOffice();
+    return syncBranchChange(branches.deleteBranch(db, id, branchDir));
+  });
+  // The branch is locked once chosen: with entries on the PC, a change needs the Admin PIN typed
+  // again and a reason, and the database is backed up first.
+  handle('db:setThisBranch', (id, opts = {}) => {
+    requireOffice();
+    const entries = db.prepare('SELECT count(*) n FROM ledger').get().n;
+    const changing = Number(id) !== branches.thisBranch(db).id;
+    const pinOk = opts.pin != null && !!master.verifyPin(db, String(opts.pin));
+    if (entries && changing && pinOk && String(opts.reason || '').trim())
+      backupDatabase(db, backupDir, 'before_branch_change');
+    return branches.setThisBranch(db, id, {
+      pinOk,
+      reason: opts.reason,
+      user_id: officeUser?.id ?? null,
+    });
+  });
+  // Any PC (the counter too, at day end) can write its branch file, e.g. to a USB stick.
+  // With { day } it also writes that day's Excel workbook next to it, under the same name.
+  const exportDir = () =>
+    master.getSetting(db, 'branch_export_dir', null) ||
+    require('electron').app.getPath('documents');
+  const excelBiz = (business) =>
+    ['pets_medic', 'khosa_traders'].includes(business)
+      ? business
+      : master.getSetting(db, 'counter_business', 'pets_medic');
+  const excelFor = (from, to, business) =>
+    workbook.branchSheets(db, {
+      from,
+      to,
+      business: excelBiz(business),
+      branch: branches.thisBranch(db),
+    });
+  // Title line for the formatted workbook: business, branch and the dates
+  const excelOpts = (from, to, business) => {
+    const biz = excelBiz(business);
+    const dmy = (d) => d.split('-').reverse().join('/');
+    return {
+      business: biz,
+      title: biz === 'khosa_traders' ? 'Khosa Traders' : 'The Pets Medic',
+      subtitle: `${branches.thisBranch(db).name || branches.thisBranch(db).code} · ${from === to ? dmy(from) : dmy(from) + ' to ' + dmy(to)}`,
+    };
+  };
+  // Shared, tested check (the old copy here had lost its backslashes, so "This branch in
+  // Excel" always failed and the day-end Excel was never written).
+  const isDay = controls.isDay;
+  handle('db:exportBranchFile', async (opts) => {
+    // One Excel workbook (owner, 2026-12-07): the day's sheets for people, the whole books
+    // packed in a hidden sheet for the app on any other PC.
+    const day = opts && isDay(opts.day) ? opts.day : null;
+    const shown =
+      day ||
+      new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.getFocusedWindow(), {
+      title: day ? 'Save the day file (Excel)' : 'Save the branch file (Excel)',
+      defaultPath: path.join(
+        exportDir(),
+        `${branches.thisBranch(db).code}_${shown}${branches.XLSX_EXT}`,
+      ),
+      filters: [{ name: 'Excel branch file', extensions: ['xlsx'] }],
+    });
+    if (canceled || !filePath) return null;
+    const file = /\.xlsx$/i.test(filePath) ? filePath : `${filePath}.xlsx`;
+    const b = branches.thisBranch(db);
+    const readMe = [
+      ['Read me'],
+      [],
+      ['Branch', b.name],
+      ['Made', new Date().toLocaleString('en-GB')],
+      ['Sheets show', shown.split('-').reverse().join('/')],
+      [],
+      ['How to use this file'],
+      ['People', 'Open it in Excel and read the sheets.'],
+      ['The app', 'Any other PC: Admin → All branches → Bring in branch files, pick this file.'],
+      [
+        'Note',
+        'The app reads the full books packed inside this file; editing the sheets does not change them.',
+      ],
+    ];
+    const info = branches.exportBranchFile(db, file, {
+      appVersion: APP_VERSION,
+      sheets: { 'Read me': readMe, ...excelFor(shown, shown) },
+      ...excelOpts(shown, shown),
+    });
+    master.setSetting(db, 'branch_export_dir', path.dirname(file));
+    return { file, name: path.basename(file), info };
+  });
+  // This branch's sales, OPD, expenses, recoveries and stock in Excel (selling figures only).
+  handle('db:exportBranchExcel', async (opts) => {
+    const from = isDay(opts && opts.from) ? opts.from : null;
+    const to = isDay(opts && opts.to) ? opts.to : from;
+    if (!from) throw new Error('Pick the dates');
+    const code = branches.thisBranch(db).code;
+    const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.getFocusedWindow(), {
+      title: 'Save the Excel file',
+      defaultPath: path.join(
+        exportDir(),
+        `${code}_${from === to ? from : from + '_to_' + to}.xlsx`,
+      ),
+      filters: [{ name: 'Excel', extensions: ['xlsx'] }],
+    });
+    if (canceled || !filePath) return null;
+    workbook.writeWorkbook(
+      filePath,
+      excelFor(from, to, opts && opts.business),
+      excelOpts(from, to, opts && opts.business),
+    );
+    master.setSetting(db, 'branch_export_dir', path.dirname(filePath));
+    return path.basename(filePath);
+  });
+  // Only files picked in the dialog may be brought in (the renderer never names a path itself).
+  const pickedBranchFiles = new Set();
+  handle('db:pickBranchFiles', async () => {
+    requireOffice();
+    const { canceled, filePaths } = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow(), {
+      title: 'Bring in branch files',
+      filters: [
+        { name: 'Branch file (Excel, or older .pmbranch)', extensions: ['xlsx', 'pmbranch'] },
+      ],
+      properties: ['openFile', 'multiSelections'],
+    });
+    if (canceled) return [];
+    return filePaths.map((f) => {
+      pickedBranchFiles.add(f);
+      return f;
+    });
+  });
+  handle('db:importBranchFile', (file, opts) => {
+    requireOffice();
+    if (!pickedBranchFiles.has(file)) throw new Error('Pick the file again');
+    const r = branches.importBranchFile(db, ctx(), file, branchDir, {
+      allowOlder: !!(opts && opts.allowOlder),
+    });
+    pickedBranchFiles.delete(file);
+    return r;
+  });
+  handle('db:branchFiles', () => {
+    requireOffice();
+    const recent = db
+      .prepare(
+        `SELECT i.created_at, i.file_name, i.exported_at, i.last_entry, b.name FROM branch_imports i JOIN branches b ON b.id = i.branch_id ORDER BY i.id DESC LIMIT 20`,
+      )
+      .all();
+    return {
+      files: branchFileStatus(),
+      recent,
+      thisBranch: branches.thisBranch(db),
+      entries: db.prepare('SELECT count(*) n FROM ledger').get().n,
+      branchChanges: branches.branchChanges(db),
+    };
+  });
+  // The owner's monthly report (all branches, both businesses, with red flags).
+  handle('db:ownerReport', (opts) => {
+    requireOffice();
+    const rep = ownerReport.ownerReport(db, branchDir, opts || {});
+    // Periods before these books began: the Retail Plus totals, shown beside the report, never posted.
+    rep.old = historyModule.forPeriods(historyPath, master.getCutoff(db), rep.cur, rep.prev);
+    return rep;
+  });
+  // The audit trail behind any figure, any record in full, any party's account, any day
+  // (this PC and every branch file; read only). See src/db/drill.js.
+  handle('db:trace', (spec) => {
+    requireOffice();
+    return drill.trace(db, branchDir, spec || {});
+  });
+  handle('db:traceLines', (spec) => {
+    requireOffice();
+    return drill.lines(db, branchDir, { ...(spec || {}), withCost: true });
+  });
+  handle('db:traceParties', (spec) => {
+    requireOffice();
+    return drill.parties(db, branchDir, spec || {});
+  });
+  handle('db:statementOf', (spec) => {
+    requireOffice();
+    return drill.statement(db, branchDir, spec || {});
+  });
+  handle('db:entry', (spec) => {
+    requireOffice();
+    return drill.entry(db, branchDir, spec || {});
+  });
+  handle('db:latestDay', () => {
+    requireOffice();
+    return drill.latestDay(db, branchDir);
+  });
+  handle('db:dayBook', (spec) => {
+    requireOffice();
+    return drill.dayBook(db, branchDir, spec || {});
+  });
+  handle('db:combined', (opts) => {
+    requireOffice();
+    return branches.combined(db, branchDir, opts || {});
+  });
+
+  // ---- online sync (src/main/syncservice.js, src/db/sync.js) ----
+  // Branch PCs send their books when there is internet; the owner's PC keeps live copies of
+  // every branch in branchDir, where the group reports already look.
+  const syncService =
+    (shared && shared.syncService) ||
+    createSyncService({
+      db,
+      userData: path.dirname(dbPath),
+      branchDir,
+      appVersion: APP_VERSION,
+      safeStorage: require('electron').safeStorage,
+    });
+  if (shared) shared.syncService = syncService;
+  // Anyone may see whether this PC is sending (no keys, no figures in it).
+  handle('db:syncStatus', () => syncService.status());
+  handle('db:syncSettings', () => {
+    requireOffice();
+    return syncService.settings();
+  });
+  handle('db:saveSyncSettings', (s) => {
+    requireOwner();
+    return syncService.save(s || {});
+  });
+  handle('db:syncNow', () => {
+    requireOffice();
+    return syncService.now();
+  });
+  // Products across branches for a period (owner): high / low runners, not sold, stuck stock.
+  handle('db:groupProducts', (opts) => {
+    requireOffice();
+    return groupProducts.groupProducts(db, branchDir, opts || {});
+  });
+
+  // ---- update from USB (owner only) ----
+  let pendingUpdate = null;
+  handle('db:pickUpdate', async () => {
+    requireOffice();
+    const { canceled, filePaths } = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow(), {
+      title: 'Choose the update file',
+      filters: [{ name: 'Pets Medic update', extensions: ['pmupdate'] }],
+      properties: ['openFile'],
+    });
+    if (canceled || !filePaths.length) return null;
+    pendingUpdate = updater.inspect(filePaths[0], APP_VERSION);
+    return pendingUpdate;
+  });
+  handle('db:applyUpdate', () => {
+    requireOffice();
+    const { app } = require('electron');
+    if (!pendingUpdate) throw new Error('Choose the update file first');
+    if (!app.isPackaged) throw new Error('Updates only work in the installed app');
+    const backup = backupDatabase(db, backupDir, `before_update_${pendingUpdate.version}`);
+    updater.stage(pendingUpdate.file, {
+      resourcesDir: process.resourcesPath,
+      exePath: process.execPath,
+      pid: process.pid,
+    });
+    // The swap script waits for the app to be gone. Closing the windows runs the normal close
+    // (backup on close, database closed, quit); if something keeps the app alive, leave anyway.
+    setTimeout(() => {
+      for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.destroy();
+      app.quit();
+      setTimeout(() => app.exit(0), 3000);
+    }, 800);
+    return { version: pendingUpdate.version, backup: path.basename(backup) };
+  });
+  handle('db:appVersion', () => APP_VERSION);
+
+  // ---- stock transfers between branches ----
+  // The sender saves the transfer file (USB or WhatsApp) and prints the delivery note.
+  handle('db:saveTransferNote', async (id) => {
+    const note = transactions.transferNote(db, Number(id));
+    const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.getFocusedWindow(), {
+      defaultPath: `Transfer ${note.transfer_no} to ${note.to_branch.name}.pmtransfer`,
+      filters: [{ name: 'Transfer file', extensions: ['pmtransfer'] }],
+    });
+    if (canceled || !filePath) return null;
+    fs.writeFileSync(filePath, JSON.stringify(note, null, 2));
+    return path.basename(filePath);
+  });
+  handle('db:printTransferNote', (id) =>
+    printHtml(transferNoteHtml(transactions.transferNote(db, Number(id))), { silent: false }),
+  );
+  // Receiving is two steps: read the file (preview), then confirm. The note stays here in the
+  // main process between the two, so what is posted is exactly what was in the file.
+  let pendingTransfer = null;
+  handle('db:readTransferFile', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow(), {
+      title: 'Open the transfer file',
+      filters: [{ name: 'Transfer file', extensions: ['pmtransfer', 'json'] }],
+      properties: ['openFile'],
+    });
+    if (canceled || !filePaths.length) return null;
+    let note;
+    try {
+      note = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
+    } catch {
+      throw new Error('That file could not be read as a transfer file');
+    }
+    if (note.format !== 'petsmedic-transfer-v1') throw new Error('That is not a transfer file');
+    pendingTransfer = note;
+    const byCode = db.prepare('SELECT id FROM products WHERE code = ? AND business = ?');
+    const received = db
+      .prepare(
+        "SELECT 1 FROM stock_transfers WHERE transfer_no = ? AND direction = 'in' AND reversed_of IS NULL",
+      )
+      .get(note.transfer_no);
+    return {
+      transferNo: note.transfer_no,
+      date: note.date,
+      business: note.business,
+      from: note.from_branch,
+      to: note.to_branch,
+      note: note.note,
+      forThisBranch: note.to_branch.id === ctx().branch_id,
+      alreadyReceived: !!received,
+      lines: note.lines.map((l) => ({
+        code: l.code,
+        name: l.name,
+        unit: l.unit,
+        qty: l.qty,
+        known: !!byCode.get(l.code, note.business),
+      })),
+    };
+  });
+  handle('db:receiveTransfer', (opts = {}) => {
+    if (!pendingTransfer) throw new Error('Open the transfer file first');
+    if (opts.create_missing) requireOffice();
+    const r = transactions.recordTransferIn(db, ctx(), pendingTransfer, opts);
+    pendingTransfer = null;
+    return { id: r.ref_id, short: r.short };
+  });
+
+  // ---- backups ----
+  handle('db:backupStatus', () => autoBackup.status(db, backupDir));
+  handle('db:setBackupFolder', async (clear) => {
+    requireOffice();
+    if (clear) {
+      master.setSetting(db, 'backup_copy_dir', '');
+      return null;
+    }
+    const { canceled, filePaths } = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow(), {
+      title: 'Second backup folder (another drive or a USB stick)',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (canceled || !filePaths.length) return null;
+    master.setSetting(db, 'backup_copy_dir', filePaths[0]);
+    autoBackup.backupNow(db, backupDir, 'manual');
+    return filePaths[0];
+  });
+
+  // Day-close count: staff enter what they counted; they never see the expected figure.
+  handle('db:cashCount', (payload) => transactions.recordCashCount(db, ctx(), payload || {}));
+  // Day summary: only after a count, so the count itself stays blind.
+  handle('db:daySummary', (day) => reports.daySummary(db, ctx().branch_id, String(day || '')));
+  // Statement or day summary saved as a PNG picture (to send on WhatsApp).
+  handle('db:savePicture', (html, opts) => savePicture(String(html || ''), opts || {}));
+  handle('db:savePdf', (html, opts) => savePdf(String(html || ''), opts || {}));
+  // The account ledger in the business's ledger layout (Khosa Traders: logo, QR), saved as PDF.
+  // A statement = the account's old Retail Plus ledger (read-only history) + the entries here.
+  // The counter sees it for customers; a supplier's old ledger (purchase totals) is for the admin.
+  const ledgerOf = (id, opts) =>
+    fullLedger.fullLedger(db, Number(id), {
+      from: (opts || {}).from,
+      to: (opts || {}).to,
+      historyPath,
+      suppliers: !!officeUser,
+    });
+  handle('db:ledgerPdf', (id, opts = {}) => {
+    const st = ledgerOf(id, opts);
+    return savePdf(statementHtml(db, st, opts), { name: opts.name || `Ledger ${st.party.name}` });
+  });
+  // ...and the same page as a picture (to send on WhatsApp): identical to the PDF.
+  handle('db:ledgerPicture', (id, opts = {}) => {
+    const st = ledgerOf(id, opts);
+    return savePicture(statementHtml(db, st, opts), {
+      name: opts.name || `Ledger ${st.party.name}`,
+    });
+  });
+
+  // Receipts: counter may print any saved bill / OPD / return (no cost on it).
+  handle('db:receiptPreview', (table, id) => receiptPreview(db, table, Number(id)));
+  handle('db:printReceipt', (table, id) =>
+    printReceipt(db, table, Number(id), {
+      silent: !!getUi(db).silentPrint,
+      user_id: ctx().user_id,
+    }),
+  );
+
+  // A4 copy on the business letterhead (no cost on it, so the counter may print it too).
+  handle('db:printInvoiceA4', (table, id) =>
+    printInvoiceA4(db, table, Number(id), { user_id: ctx().user_id }),
+  );
+  // An OPD visit written onto the business's own pad (no prices on it).
+  handle('db:printPrescription', (id) =>
+    printHtml(prescriptionHtml(db, Number(id)), { silent: false }),
+  );
+
+  // ---- reports ----
+  handle('db:accounts', (opts) => {
+    requireOffice();
+    return accounts(db, opts || {});
+  });
+  handle('db:exceptions', (opts = {}) => {
+    requireOffice();
+    return reports.exceptions(db, {
+      ...opts,
+      branch_id: ctx().branch_id,
+      cutoff: master.getCutoff(db),
+    });
+  });
+  // Statements carry no cost data, so the counter can look up and print any account.
+  handle('db:partyLedger', (id, opts) => ledgerOf(id, opts));
+  // How an account buys and pays, worked out from that ledger (no cost: counter and office)
+  // What needs attention in one business: dead money, overdue, no payment, waiting orders
+  // ... plus the collections list built on it (who to call, promises, clean-up: src/db/collections.js)
+  handle('db:accountAlerts', (business) => {
+    const A = accountAlerts.accountAlerts(db, {
+      business: String(business),
+      historyPath,
+      suppliers: !!officeUser,
+      rules: getUi(db).accountRules,
+    });
+    return { ...A, collections: collectionsModule.collections(db, A) };
+  });
+  // After a call: what happened (promise, call back, dispute, ...). Counter and office.
+  handle('db:addFollowUp', (f) => collectionsModule.addFollowUp(db, ctx(), f || {}));
+  handle('db:followUps', (partyId) => collectionsModule.followUps(db, partyId));
+  handle('db:partyEvaluation', (id) =>
+    evaluation.evaluate(db, Number(id), {
+      historyPath,
+      suppliers: !!officeUser,
+      rules: accountAlerts.cleanRules(getUi(db).accountRules),
+    }),
+  );
+  handle('db:printStatement', (id, opts = {}) =>
+    printHtml(statementHtml(db, ledgerOf(id, opts), opts), { silent: false }),
+  );
+  handle('db:compare', (periods, business) => {
+    requireOffice();
+    return (periods || []).map((p) => reports.periodSummary(db, { ...p, business }));
+  });
+  // Financial statements (owner only: they carry cost)
+  const bizOpt = (b) => (['pets_medic', 'khosa_traders'].includes(b) ? b : undefined);
+  handle('db:cashFlow', (o = {}) => {
+    requireOffice();
+    if (!isDay(o.from) || !isDay(o.to)) throw new Error('Pick the dates');
+    return statements.cashFlow(db, { business: bizOpt(o.business), from: o.from, to: o.to });
+  });
+  handle('db:trialBalance', (o = {}) => {
+    requireOffice();
+    return statements.trialBalanceAt(db, {
+      business: bizOpt(o.business),
+      to: isDay(o.to) ? o.to : controls.localDay(),
+    });
+  });
+  handle('db:stockValueAt', (o = {}) => {
+    requireOffice();
+    return statements.stockValueAt(db, {
+      business: bizOpt(o.business),
+      to: isDay(o.to) ? o.to : controls.localDay(),
+    });
+  });
+  handle('db:expensesByMonth', (o = {}) => {
+    requireOffice();
+    return statements.expensesByMonth(db, {
+      business: bizOpt(o.business),
+      to: isDay(o.to) ? o.to : controls.localDay(),
+      months: o.months,
+      branch_id: Number(o.branch_id) || null,
+    });
+  });
+  handle('db:monthly', (opts = {}) => {
+    requireOffice();
+    const app = reports.monthlySeries(db, opts);
+    const old = historyModule.monthly(historyPath, opts);
+    return { app, history: old };
+  });
+  // Ageing carries no cost, so the counter may use it on the Recovery screen.
+  handle('db:ageing', (opts = {}) => reports.ageing(db, opts));
+  // Balances on any date and every statement at once (src/db/balances.js): admin only.
+  handle('db:balancesAsOf', (opts = {}) => {
+    requireOffice();
+    return balances.balancesAsOf(db, { ...opts, historyPath });
+  });
+  handle('db:allStatements', (opts = {}) => {
+    requireOffice();
+    return balances.allStatements(db, { ...opts, historyPath });
+  });
+  handle('db:dataHealth', () => {
+    requireOffice();
+    return reports.dataHealth(db, ctx().branch_id, controls.localDay());
+  });
+  handle('db:alerts', () => {
+    requireOffice();
+    return alerts(db, {
+      branch_id: ctx().branch_id,
+      backup: autoBackup.status(db, backupDir),
+      branchFiles: branchFileStatus(),
+    });
+  });
+  handle('db:productLedger', (id, opts) => {
+    requireOffice();
+    return reports.productLedger(db, Number(id), { ...(opts || {}), branch_id: ctx().branch_id });
+  });
+
+  // ---- data ----
+  handle('db:backup', () => {
+    requireOffice();
+    const file = autoBackup.backupNow(db, backupDir, 'manual');
+    shell.showItemInFolder(file);
+    return file;
+  });
+}
+
+module.exports = { registerIpc };

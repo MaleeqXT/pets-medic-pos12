@@ -1,0 +1,5 @@
+node_modules
+dist
+old
+src/renderer/vendor
+src/assets

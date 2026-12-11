@@ -1,0 +1,633 @@
+/* sale.css — Sale screen: search box, results list, receipt-style bill. */
+
+.salegrid {
+  display: grid;
+  /* the bill is about a third of the screen (owner, 2026-12-07: 340px was tight, half too wide) */
+  grid-template-columns: minmax(0, 1fr) clamp(420px, 38%, 720px);
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .salegrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.srch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fff;
+  border: 1.5px solid var(--acc);
+  border-radius: 10px;
+  padding: 0 12px;
+  height: 42px;
+  box-shadow: 0 0 0 3px var(--acc2);
+  color: var(--acc);
+  margin: 0;
+}
+
+.srch input {
+  border: none;
+  outline: none;
+  font-size: 15px;
+  padding: 0;
+  background: transparent;
+  height: 100%;
+}
+
+.srch input:focus {
+  outline: none;
+}
+
+.srch .hk {
+  font-size: 11.5px;
+  color: #6b6f76;
+  white-space: nowrap;
+}
+
+.restable {
+  background: #fff;
+  border: 1px solid #e3e1da;
+  border-radius: 10px;
+  overflow: hidden;
+  margin-top: 10px;
+}
+
+.rth,
+.rtr {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 64px 80px 80px;
+  gap: 10px;
+  align-items: center;
+}
+
+.rth {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #6b6f76;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-bottom: 1px solid #ece9e1;
+  padding: 7px 14px;
+}
+
+.rtr {
+  font-size: 13.5px;
+  border-bottom: 1px solid #f0ede6;
+  cursor: pointer;
+  padding: 7px 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rtr:hover {
+  background: #faf9f6;
+}
+
+.rtr.hot {
+  background: var(--acc2);
+  box-shadow: inset 3px 0 0 var(--acc);
+}
+
+.rtr .cd {
+  font-family: Consolas, monospace;
+  font-size: 12.5px;
+  color: #3c4047;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rtr .nm {
+  font-weight: 600;
+}
+
+.co {
+  color: #5d6168;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rth .n,
+.rtr .n {
+  text-align: right;
+}
+
+/* Khosa Traders also shows the company column. */
+.restable.kt .rth,
+.restable.kt .rtr {
+  grid-template-columns: 84px minmax(0, 1fr) 130px 64px 80px 80px;
+}
+
+.rtr .un {
+  color: #5d6168;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.restable .scroll {
+  max-height: calc(100vh - 270px);
+  overflow: auto;
+}
+
+.restable .empty {
+  padding: 14px;
+}
+
+@media (max-width: 1200px) {
+  .rth,
+  .rtr,
+  .restable.kt .rth,
+  .restable.kt .rtr {
+    grid-template-columns: 76px minmax(0, 1fr) 56px 76px 76px;
+  }
+
+  .rth .co,
+  .rtr .co {
+    display: none;
+  }
+}
+
+.often {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: 11.5px;
+}
+
+.often button {
+  border: 1px solid #d9d6cd;
+  background: #fff;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  cursor: pointer;
+  color: var(--ink);
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.often button:hover {
+  border-color: var(--acc);
+  box-shadow: 0 1px 4px rgba(28, 31, 36, 0.08);
+}
+
+.receipt {
+  background: #fffdf8;
+  border: 1px solid #e3e1da;
+  border-radius: 10px 10px 0 0;
+  padding: 10px 12px 8px;
+  box-shadow: 0 4px 14px rgba(40, 36, 20, 0.05);
+}
+
+.rhead {
+  text-align: center;
+  border-bottom: 1.5px dashed #d9d6cd;
+  padding-bottom: 8px;
+}
+
+.rhead .rt {
+  font-weight: 700;
+  font-size: 12.5px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.rhead .rl {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
+
+.rcust {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+  text-align: left;
+  font-size: 12px;
+}
+
+.rcust .combo {
+  flex: 1;
+}
+
+.rcust input {
+  padding: 5px 8px;
+}
+
+.receipt .billrows {
+  max-height: calc(100vh - 380px);
+  min-height: 120px;
+  overflow: auto;
+}
+
+.rline {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 4px;
+  border-bottom: 1px dotted #e3e1da;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.rline.sel {
+  background: var(--acc2);
+}
+
+.rline .ln {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.rline .sub {
+  font-size: 11.5px;
+  color: #6b6f76;
+}
+
+.rline .am {
+  font-family: Consolas, monospace;
+  font-weight: 700;
+  font-size: 13.5px;
+  text-align: right;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rline .edit {
+  grid-column: 1/-1;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 11.5px;
+  color: #5d6168;
+}
+
+.rline .edit input {
+  width: 72px;
+  padding: 2px 6px;
+  height: 24px;
+  font-size: 12.5px;
+}
+
+.rline .qbox {
+  gap: 2px;
+}
+
+.rline .qbox button {
+  width: 24px;
+  height: 26px;
+  font-size: 15px;
+  border-radius: 5px;
+}
+
+.rline .qbox input {
+  width: 38px;
+  height: 26px;
+  font-size: 13px;
+  padding: 2px;
+}
+
+.rtot {
+  border-top: 1.5px dashed #d9d6cd;
+  margin-top: 6px;
+  padding-top: 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.rtot span:first-child {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.rtot #btot {
+  font-size: 24px;
+  font-weight: 800;
+  font-family: Consolas, monospace;
+}
+
+.rpay {
+  background: #fff;
+  border: 1px solid #e3e1da;
+  border-top: none;
+  border-radius: 0 0 10px 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rpay .pay {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(54px, 1fr));
+  gap: 4px;
+  padding: 0;
+}
+
+.rpay .pay button {
+  min-width: 0;
+  height: 40px;
+  border: 1px solid #d9d6cd;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.1;
+  padding: 2px;
+}
+
+.rpay .pay button small {
+  display: block;
+  font-size: 10px;
+  color: #6b6f76;
+}
+
+.rpay .pay button.on {
+  border: 1.5px solid var(--acc);
+  background: #fff;
+  color: var(--acc);
+  font-weight: 700;
+  box-shadow:
+    0 1px 2px var(--accsh),
+    0 3px 8px var(--accsh2);
+}
+
+/* Khosa Traders: Credit is the big first button; Bank and Cash are small and amber when picked */
+.rpay .pay.creditfirst {
+  grid-template-columns: 1.5fr 1fr 1fr;
+}
+
+.rpay .pay.creditfirst button.main {
+  height: 38px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.rpay .pay.creditfirst button.main.on {
+  background: var(--acc);
+  color: #fff;
+}
+
+.rpay .pay.creditfirst button.main.on small {
+  color: #fff;
+}
+
+.rpay .pay.creditfirst button.other {
+  height: 38px;
+  color: #6b6f76;
+}
+
+.rpay .pay.creditfirst button.other.on {
+  border-color: #b45309;
+  background: #fff7e6;
+  color: #92400e;
+  box-shadow: none;
+}
+
+.rrow {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr);
+  gap: 6px;
+}
+
+.savebig {
+  height: 42px;
+  border: none;
+  border-radius: 9px;
+  background: var(--acc);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(28, 31, 36, 0.15);
+}
+
+/* Khosa Traders: a smaller save button */
+.savebig.slim {
+  height: 36px;
+  font-size: 14px;
+}
+
+.savebig:hover {
+  background: var(--acc3);
+}
+
+@media (max-width: 1200px) {
+  .salegrid {
+    grid-template-columns: minmax(0, 1fr) 380px;
+  }
+
+  .ctabs button {
+    padding: 6px 9px;
+  }
+
+  .chead .clock {
+    display: none;
+  }
+}
+
+.chg {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  background: #eef7ee;
+  border: 1px solid #cfe5cf;
+  border-radius: 8px;
+  padding: 6px 12px;
+  margin: 6px 0;
+}
+
+.chg span {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.chg b {
+  font-size: 30px;
+  font-weight: 800;
+  font-family: Consolas, monospace;
+}
+
+.chg.short {
+  background: #fdf0ee;
+  border-color: #f0cdc6;
+  color: #a1281a;
+}
+
+/* the hidden attribute must win over display:flex (the box showed as an empty green bar) */
+.chg[hidden] {
+  display: none;
+}
+
+.chg.idle {
+  background: #f6f7f6;
+  border-style: dashed;
+  border-color: #d5d9d5;
+}
+
+.chg.idle i {
+  font-size: 12px;
+  color: #7b8088;
+}
+
+/* amount received: one full-width box, large digits */
+.rcvd input {
+  font-size: 20px;
+  font-weight: 700;
+  font-family: Consolas, monospace;
+  padding: 8px 12px;
+}
+
+.rcvd input::placeholder {
+  font-size: 13px;
+  font-weight: 400;
+  font-family: inherit;
+}
+
+/* sold by weight: the amount is a box too (type Rs 500, the grams follow) */
+.rline .am input.amt {
+  width: 74px;
+  text-align: right;
+  font-weight: 700;
+  font-family: Consolas, monospace;
+  padding: 3px 6px;
+  border: 1px solid #cfd4cf;
+  border-radius: 6px;
+}
+
+.rline .am .sub {
+  margin-right: 3px;
+}
+
+.rline .edit label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 10px;
+  white-space: nowrap;
+}
+
+/* ready weights for an item sold by weight */
+.rline .wq {
+  grid-column: 1/-1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.rline .wq button {
+  border: 1px solid #cfd4cf;
+  background: #fff;
+  border-radius: 999px;
+  padding: 3px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rline .wq button:hover,
+.rline .wq button.on {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: #fff;
+}
+
+/* Khosa Traders Orders screen: the second button under Save invoice, and the open orders list */
+.saveord {
+  width: 100%;
+  margin-top: 8px;
+  padding: 9px 12px;
+  border: 1.5px dashed var(--acc);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--acc);
+  font-weight: 600;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.saveord small {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.saveord:hover {
+  background: var(--sel);
+}
+
+.openord {
+  margin-top: 12px;
+}
+
+.openord h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+/* Khosa Traders: the customer is step 1, above the product search */
+.custfirst {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fff;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.custfirst.need {
+  border-color: var(--acc);
+  box-shadow: 0 0 0 3px var(--acc2);
+}
+
+.custfirst .stepn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--acc);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.custfirst .cl {
+  font-weight: 650;
+}
+
+.custfirst .combo {
+  flex: 1;
+  max-width: 460px;
+}
+
+.custfirst .combo input {
+  padding: 7px 10px;
+  font-size: 14px;
+}
+
+.custfirst #bcinfo {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}

@@ -1,0 +1,184 @@
+/* responsive.css — tablets and phones (web version, src/web/server.js).
+   Every rule is inside a width query below 900px. The desktop window can never be narrower than
+   900px (minWidth in src/main/main.js), so the desktop app looks exactly as before. Loaded last,
+   so these rules win over the wider-screen rules in the other files. */
+
+@media (max-width: 899px) {
+  /* nothing may push the page wider than the screen; wide lists scroll inside their card */
+  html,
+  body {
+    overflow-x: hidden;
+  }
+
+  #view {
+    padding: 10px;
+  }
+
+  .card {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  #view table {
+    min-width: max-content;
+  }
+
+  #view .card > table,
+  #view .card .tablewrap > table {
+    min-width: 100%;
+  }
+
+  /* Sale screen: search and results first, then the bill, one under the other */
+  .salegrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Admin: the green menu becomes a bar across the top that scrolls sideways */
+  body.office #shell {
+    flex-direction: column;
+  }
+
+  body.office #side {
+    flex: none;
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 6px 8px;
+    min-height: 0;
+    height: auto;
+    width: 100%;
+    box-sizing: border-box;
+    scrollbar-width: thin;
+  }
+
+  body.office #side > * {
+    flex: none;
+  }
+
+  body.office #side .sbrand {
+    display: none;
+  }
+
+  body.office #side .szt {
+    display: none;
+  }
+
+  body.office #side .szone {
+    display: flex;
+    padding: 2px;
+    margin: 0;
+  }
+
+  body.office #side .bizseg {
+    display: flex;
+    flex-direction: row;
+    margin: 0 6px 0 0;
+  }
+
+  body.office #side .bizseg button {
+    padding: 4px 8px;
+  }
+
+  body.office #side .szone,
+  body.office #side .sgrp,
+  body.office #side .bizseg {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    margin: 0;
+    gap: 2px;
+  }
+
+  body.office #side button {
+    white-space: nowrap;
+  }
+
+  body.office #side .sback {
+    margin-top: 0;
+  }
+
+  /* headers and button rows wrap instead of running off the screen */
+  #bar,
+  .ohead,
+  .chead,
+  .ctabs,
+  .row,
+  .flex,
+  .pbar,
+  .seg,
+  .pills {
+    flex-wrap: wrap;
+  }
+
+  .seg,
+  .pills,
+  .ctabs {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .row > .fld,
+  .row > div {
+    min-width: 0;
+    flex: 1 1 160px;
+  }
+
+  input,
+  select,
+  textarea {
+    max-width: 100%;
+  }
+
+  /* pop-up windows fit the screen */
+  .modal {
+    width: calc(100vw - 16px) !important;
+    max-width: calc(100vw - 16px) !important;
+    max-height: calc(100vh - 16px);
+    overflow: auto;
+    box-sizing: border-box;
+  }
+
+  /* tile and card grids: two across on a tablet */
+  .dash2,
+  .grid2,
+  .grid3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 599px) {
+  /* phones: one column everywhere, bigger touch targets */
+  /* product results on the sale screen: narrower code and number columns so the name has room */
+  .rth,
+  .rtr,
+  .restable.kt .rth,
+  .restable.kt .rtr {
+    grid-template-columns: 52px minmax(0, 1fr) 40px 52px 60px;
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  #view {
+    padding: 8px;
+  }
+
+  [class*='grid']:not(.salegrid) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .btn,
+  button {
+    min-height: 34px;
+  }
+
+  #gsearch,
+  .gsearch {
+    min-width: 0;
+    width: 100%;
+  }
+}

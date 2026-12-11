@@ -1,0 +1,60 @@
+/* Small one-job classes that replace repeated inline style="…" attributes in the screens.
+   !important so they win as the inline style did. The same rules are in docCss (documents.js)
+   for printed and saved documents; test/utilities.test.js keeps the two in step. */
+.u-fs11 {
+  font-size: 11px !important;
+}
+.u-fs12 {
+  font-size: 12px !important;
+}
+.u-m0 {
+  margin: 0 !important;
+}
+.u-mt4 {
+  margin-top: 4px !important;
+}
+.u-mt6 {
+  margin-top: 6px !important;
+}
+.u-mt8 {
+  margin-top: 8px !important;
+}
+.u-mt10 {
+  margin-top: 10px !important;
+}
+.u-mt12 {
+  margin-top: 12px !important;
+}
+.u-mb8 {
+  margin-bottom: 8px !important;
+}
+.u-mb10 {
+  margin-bottom: 10px !important;
+}
+.u-m-0-0-6 {
+  margin: 0 0 6px !important;
+}
+.u-m-0-0-8 {
+  margin: 0 0 8px !important;
+}
+.u-m-6-0 {
+  margin: 6px 0 !important;
+}
+.u-m-6-0-0 {
+  margin: 6px 0 0 !important;
+}
+.u-self-end {
+  align-self: flex-end !important;
+}
+.u-nowrap {
+  white-space: nowrap !important;
+}
+.u-w-auto {
+  width: auto !important;
+}
+.u-danger {
+  color: var(--danger) !important;
+}
+.u-flex1 {
+  flex: 1 !important;
+}

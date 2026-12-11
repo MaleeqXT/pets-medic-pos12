@@ -1,0 +1,147 @@
+/* Web version only (src/web/server.js). In the desktop app Electron's preload has already put
+   window.db on the page, so this file does nothing there.
+
+   In a browser, window.db sends each action to the web server and returns the same
+   { ok, data } / { ok: false, error } answer. What Electron did with dialogs and the printer
+   is done the browser's way:
+     - an action that needs a file first opens the browser's file picker and uploads the file
+     - a file the app saves comes back as a download
+     - a printout opens the browser's print dialog
+     - a link or a saved photo opens in a new tab */
+(function () {
+  if (window.db) return;
+  window.PM_WEB = true;
+  document.documentElement.classList.add("web");
+
+  // Actions that start by picking something on the desktop.
+  const PICKS = {
+    pickReceipt: { accept: "image/*,.pdf" },
+    pickBranchFiles: { accept: ".xlsx,.pmbranch", multiple: true },
+    readTransferFile: { accept: ".pmtransfer,.json" },
+    pickUpdate: { accept: ".pmupdate" },
+    historyImport: { folder: true },
+    setBackupFolder: { typePath: true },
+  };
+
+  function chooseFiles(spec) {
+    return new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      if (spec.accept) input.accept = spec.accept;
+      if (spec.multiple) input.multiple = true;
+      if (spec.folder) input.webkitdirectory = true;
+      input.style.display = "none";
+      let done = false;
+      const finish = (files) => {
+        if (done) return;
+        done = true;
+        input.remove();
+        resolve(files && files.length ? [...files] : null);
+      };
+      input.addEventListener("change", () => finish(input.files));
+      input.addEventListener("cancel", () => finish(null));
+      document.body.appendChild(input);
+      input.click();
+    });
+  }
+
+  async function post(url, body, type) {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: { "x-pm-web": "1", "content-type": type },
+      body,
+      credentials: "same-origin",
+    });
+    if (r.status === 403)
+      throw new Error(
+        "This browser is not allowed: open the link shown on the PC that runs the app",
+      );
+    return r.json();
+  }
+
+  async function upload(files, folder) {
+    let batch = "";
+    const names = [];
+    for (const f of files) {
+      const rel = folder ? f.webkitRelativePath || f.name : f.name;
+      const q = `?path=${encodeURIComponent(rel)}${batch ? `&batch=${batch}` : ""}`;
+      ({ batch } = await post(`/web/upload${q}`, f, "application/octet-stream"));
+      names.push(rel);
+    }
+    if (folder) return { batch, folder: names[0].split("/")[0] };
+    return { batch, files: names };
+  }
+
+  async function picksFor(name, args) {
+    const spec = PICKS[name];
+    if (!spec) return null;
+    if (spec.typePath) {
+      if (args[0]) return null; // clearing the folder
+      const p = window.prompt(
+        "Second backup folder on the PC that runs the app (for example D:\\Pets Medic backups):",
+      );
+      return p ? { path: p.trim() } : null;
+    }
+    const files = await chooseFiles(spec);
+    return files ? upload(files, spec.folder) : null;
+  }
+
+  function afterCall(web) {
+    for (const d of web.downloads || []) {
+      const a = document.createElement("a");
+      a.href = d.url;
+      a.download = d.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+    for (const url of web.prints || []) {
+      const frame = document.createElement("iframe");
+      frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+      frame.src = url;
+      frame.onload = () => {
+        frame.contentWindow.focus();
+        frame.contentWindow.print();
+        setTimeout(() => frame.remove(), 60000);
+      };
+      document.body.appendChild(frame);
+    }
+    for (const url of web.opens || []) window.open(url, "_blank", "noopener");
+  }
+
+  async function call(name, args) {
+    try {
+      const picks = await picksFor(name, args);
+      const r = await post("/web/ipc", JSON.stringify({ name, args, picks }), "application/json");
+      if (r && r.web) {
+        afterCall(r.web);
+        delete r.web;
+      }
+      return r;
+    } catch (e) {
+      return {
+        ok: false,
+        error: e.message || "The app server is not reachable: is it still running?",
+      };
+    }
+  }
+
+  // Retail Plus progress lines come from the server as events.
+  let events = null;
+  function onRetailPlusProgress(cb) {
+    if (events) events.close();
+    events = new EventSource("/web/events");
+    events.addEventListener("rp:progress", (e) => cb(JSON.parse(e.data)));
+  }
+
+  window.db = new Proxy(
+    {},
+    {
+      get: (_, name) => {
+        if (name === "onRetailPlusProgress") return onRetailPlusProgress;
+        if (typeof name !== "string" || name === "then") return undefined;
+        return (...args) => call(name, args);
+      },
+    },
+  );
+})();

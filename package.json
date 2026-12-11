@@ -1,0 +1,72 @@
+{
+  "name": "pets-medic-pos",
+  "productName": "Pets Medic POS",
+  "version": "0.2.78",
+  "description": "Offline POS, inventory and double-entry accounting for The Pets Medic and Khosa Traders",
+  "main": "src/main/main.js",
+  "private": true,
+  "author": "Khosa family",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/reconciliation.test.js test/import.test.js test/returns.test.js test/vouchers.test.js test/history.test.js test/periods.test.js test/branches.test.js test/updater.test.js test/bank.test.js test/daysummary.test.js test/branchcombine.test.js test/phase1.test.js test/phase3.test.js test/pricesheet.test.js test/branding.test.js test/counterreport.test.js test/xlsxformat.test.js test/stockreceipt.test.js test/statements.test.js test/counteracts.test.js test/picture.test.js test/branchxlsx.test.js test/units.test.js test/statementorder.test.js test/custhistory.test.js test/fullledger.test.js test/evaluation.test.js test/accountalerts.test.js test/alerts.test.js test/branchflow.test.js test/collections.test.js test/staff.test.js test/exportscript.test.js test/flush.test.js test/groupproducts.test.js test/utilities.test.js test/sync.test.js test/web.test.js",
+    "smoke": "electron test/ui-smoke.js",
+    "build:win": "electron-builder --win nsis",
+    "make-update": "node scripts/make-update.js",
+    "ui-test": "node test/ui-browser.js",
+    "format": "prettier --write src test scripts",
+    "web": "node src/web/server.js --open",
+    "web:dev": "node --watch-path=src/web --watch-path=src/main --watch-path=src/db src/web/server.js --demo --port 5190",
+    "web:lan": "node src/web/server.js --lan"
+  },
+  "build": {
+    "appId": "pk.petsmedic.pos",
+    "npmRebuild": false,
+    "electronDist": "node_modules/electron/dist",
+    "productName": "Pets Medic POS",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "scripts/export-retailplus.ps1",
+      "!src/assets/brand/source/**"
+    ],
+    "asarUnpack": [
+      "node_modules/better-sqlite3/**"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Pets Medic POS"
+    }
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "jspdf": "^2.5.1",
+    "jspdf-autotable": "^3.8.2",
+    "mysql2": "3.26.6",
+    "qrcode": "^1.5.4",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "bootstrap-icons": "^1.13.2",
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
+    "jsqr": "^1.4.0",
+    "prettier": "^3.10.2"
+  },
+  "allowScripts": {
+    "better-sqlite3@13.2.0": true,
+    "electron-winstaller@5.4.0": true
+  }
+}
