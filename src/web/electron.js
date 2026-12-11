@@ -20,10 +20,14 @@ const id = () => crypto.randomBytes(12).toString('hex');
 
 function makeElectron({ userData, workDir, broadcast }) {
   // Files the browser may fetch once: downloads, pages to print, photos to open.
-  const served = new Map(); // id → { file?, html?, name, inline, expires }
-  const serve = (entry) => {
+  const served = new Map(); // id → { file?, html?, name, inline, expires, sessionId }
+  const serve = (entry, sessionId = context.current()?.sessionId) => {
     const key = id();
-    served.set(key, { ...entry, expires: Date.now() + 30 * 60 * 1000 });
+    served.set(key, {
+      ...entry,
+      expires: Date.now() + 30 * 60 * 1000,
+      sessionId,
+    });
     return key;
   };
   setInterval(() => {
@@ -49,7 +53,7 @@ function makeElectron({ userData, workDir, broadcast }) {
   const mainWindow = {
     isDestroyed: () => false,
     destroy() {},
-    webContents: { send: (channel, data) => broadcast(channel, data) },
+    webContents: { send: (channel, data) => broadcast(channel, data, context.current()?.session) },
   };
   const HeadlessWindow = chromium.makeBrowserWindow({
     onPrint: (html) =>
@@ -152,7 +156,7 @@ function makeElectron({ userData, workDir, broadcast }) {
           const file = path.join(dir, name);
           if (fs.statSync(file).isFile())
             call.effects.downloads.push({
-              url: `/web/file/${serve({ file, name, inline: false })}`,
+              url: `/web/file/${serve({ file, name, inline: false }, call.sessionId)}`,
               name,
             });
         }

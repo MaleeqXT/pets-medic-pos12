@@ -20,7 +20,8 @@
     "format": "prettier --write src test scripts",
     "web": "node src/web/server.js --open",
     "web:dev": "node --watch-path=src/web --watch-path=src/main --watch-path=src/db src/web/server.js --demo --port 5190",
-    "web:lan": "node src/web/server.js --lan"
+    "web:lan": "node src/web/server.js --lan",
+    "laravel": "php artisan serve"
   },
   "build": {
     "appId": "pk.petsmedic.pos",

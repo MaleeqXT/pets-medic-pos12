@@ -245,7 +245,7 @@ async function saveBillAsOrder() {
     return;
   }
   if (bill.orderId) {
-    toast(`This is already order #${bill.orderId}. Save it as the invoice, or Clear bill.`, 3500);
+    toast(`This is already order #${bill.orderId}. Save the invoice or clear the draft.`, 3500);
     return;
   }
   saving = true;

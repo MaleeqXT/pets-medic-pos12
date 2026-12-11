@@ -10,6 +10,10 @@ const call =
     ipcRenderer.invoke(channel, ...args);
 
 contextBridge.exposeInMainWorld('db', {
+  authStatus: call('db:authStatus'),
+  signIn: call('db:signIn'),
+  signOut: call('db:signOut'),
+  setWorkspace: call('db:setWorkspace'),
   info: call('db:info'),
   state: call('db:state'),
   unlock: call('db:unlock'),

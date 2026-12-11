@@ -627,7 +627,7 @@ function saleScreen(v) {
           <div class="rhead">
             <div class="rt">${kt ? "Invoice" : "Bill"} · <span id="bcount">0</span> item(s)${bill.orderId ? " · order #" + bill.orderId : ""}<span id="bbiz" hidden></span>
             </div>
-            <div class="rl"><button class="link" onclick="askReturn()">${icon("arrow-return-left")} Return items</button><button class="link" onclick="bill.lines=[];sel=-1;drawBill()">Clear bill</button>
+            <div class="rl"><button class="link" onclick="askReturn()">${icon("arrow-return-left")} Return items</button><button class="link" onclick="clearBill()">Clear draft</button>
             </div>
             ${
               kt
@@ -715,6 +715,28 @@ function saleScreen(v) {
   setTimeout(() => (kt && !bill?.customerId ? custBox() || q : q)?.focus(), 60);
 }
 const custBox = () => document.querySelector("#custfirst .combo input");
+
+async function clearBill() {
+  if (!bill || saving) return;
+  const draft = bill;
+  if (draft.lines.length) {
+    const message = draft.orderId
+      ? `Order #${draft.orderId} will stay open for invoicing later.`
+      : "The items, customer and payment details will be cleared.";
+    const confirmed = await askConfirm(message, {
+      title: "Clear draft?",
+      ok: "Clear draft",
+      cancel: "Keep draft",
+    });
+    if (!confirmed) return;
+  }
+  if (bill !== draft || saving) return;
+  bill = null;
+  sel = -1;
+  resHi = 0;
+  render();
+}
+
 // Khosa Traders: every invoice and order belongs to an account (there is no walk-in customer).
 function billCustPicked(v) {
   bill.customerId = v;

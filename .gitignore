@@ -5,3 +5,14 @@ dist/
 *.sqlite-shm
 branch-mysql.json
 .claude/settings.local.json
+/.env
+/.env.*
+!/.env.example
+/auth.json
+/vendor/
+/.phpunit.cache/
+/.phpunit.result.cache
+/public/storage
+/storage/*.key
+/storage/pail/
+*.log

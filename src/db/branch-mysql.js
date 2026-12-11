@@ -2,14 +2,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createConnection } = require('mysql2/promise');
 
-function startBranchMySql(db, dataDir) {
-  const configPath = path.join(dataDir, 'branch-mysql.json');
-  if (!fs.existsSync(configPath)) return null;
+function startBranchMySql(db, dataDir, fallbackConfigPath = null) {
+  const dataConfigPath = path.join(dataDir, 'branch-mysql.json');
+  const configPath = fs.existsSync(dataConfigPath) ? dataConfigPath : fallbackConfigPath;
+  if (!configPath || !fs.existsSync(configPath)) return null;
 
-  const { host, port, user, password, database, serverPublicKey } = JSON.parse(
-    fs.readFileSync(configPath, 'utf8'),
-  );
-  const config = { host, port, user, password, database, serverPublicKey, connectTimeout: 3000 };
+  const { host, port, user, password, database, serverPublicKey, laravelUrl, laravelToken } =
+    JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  const mysqlConfig = { host, port, user, password, database, serverPublicKey, connectTimeout: 3000 };
   const readBranches = db.prepare('SELECT id, name, code, business FROM branches ORDER BY id');
   const readRemoved = db.prepare(`SELECT d.id FROM branch_deletions d
     WHERE NOT EXISTS (SELECT 1 FROM branches b WHERE b.id = d.id) ORDER BY d.id`);
@@ -30,7 +30,25 @@ function startBranchMySql(db, dataDir) {
       let connection;
       try {
         if (!force && JSON.stringify(readSnapshot()) === lastSaved) return true;
-        connection = await createConnection(config);
+        if (laravelUrl) {
+          const response = await fetch(new URL('/api/branches/sync', laravelUrl), {
+            method: 'POST',
+            headers: { Accept: 'application/json', Authorization: `Bearer ${laravelToken}` },
+            redirect: 'error',
+            signal: AbortSignal.timeout(12000),
+          });
+          if (!response.ok) {
+            throw Object.assign(new Error('Laravel branch sync failed'), {
+              code: `Laravel HTTP ${response.status}`,
+            });
+          }
+          const { rows, removed } = await response.json();
+          // Laravel reads SQLite after acquiring the MySQL lock. Cache the snapshot it committed.
+          lastSaved = JSON.stringify({ rows, removed });
+          lastError = undefined;
+          return true;
+        }
+        connection = await createConnection(mysqlConfig);
         const query = (sql, values) => connection.query({ sql, timeout: 5000 }, values);
         // Serialize the mirror across the web server and desktop app before reading SQLite.
         const [[{ locked }]] = await query('SELECT GET_LOCK(?, 4) AS locked', [database]);

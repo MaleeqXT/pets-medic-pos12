@@ -156,17 +156,61 @@ There is no separate build step: the web version runs the same source files.
 (The exact script names depend on what Claude Code sets up in `package.json`; ask it to
 confirm them after Prompt 1.)
 
-### Branches in phpMyAdmin
+### Laravel and branches in phpMyAdmin
 
-Import `scripts/branch-mysql.sql` on MySQL to create `pets_medic_pos.branches`. Give the POS
-MySQL account `SELECT`, `INSERT`, `UPDATE`, and `DELETE` permissions on that table. Place a
-`branch-mysql.json` file beside `petsmedic.sqlite` with `host`, `port`, `user`, `password`,
-and `database` (for example `pets_medic_pos`). For MySQL 8 password authentication on a
-local connection, `serverPublicKey` can hold the server's trusted RSA public key in PEM format.
+Laravel 13 requires PHP 8.3 or later, Composer, and the `pdo_mysql` and `pdo_sqlite` PHP
+extensions. From the project root, initialize the Laravel app on a fresh checkout.
 
-Restart the POS. It fills the table with the branches already in the local books and updates
-it when you add, edit, or delete a branch. Changes made while MySQL is unavailable are sent
-when it returns.
+```powershell
+composer install
+if (!(Test-Path .env)) {
+  Copy-Item .env.example .env
+  php artisan key:generate
+}
+if (!(Test-Path database/database.sqlite)) { New-Item database/database.sqlite -ItemType File }
+php artisan migrate --database=sqlite
+```
+
+Import `scripts/branch-mysql.sql` on MySQL to create `pets_medic_pos.branches`. Give the Laravel
+MySQL account `SELECT`, `INSERT`, `UPDATE`, and `DELETE` permissions on that table. In
+`.env`, set the MySQL connection values, a random `POS_BRANCH_TOKEN`, and the absolute
+`POS_SQLITE_PATH` for the POS database. The default Windows POS database is
+`%APPDATA%\Pets Medic POS\petsmedic.sqlite`. Write the path with forward slashes and enclose it
+in quotes because the folder name contains spaces.
+
+If the MySQL account requires TLS, set `MYSQL_ATTR_SSL_CA` to the server's CA certificate.
+Wamp's bundled MySQL certificate may lack the loopback hostname. For that local connection,
+`MYSQL_ATTR_SSL_VERIFY_SERVER_CERT=false` allows TLS with the bundled certificate.
+
+For `npm run web`, create `branch-mysql.json` in the project root with these fields.
+
+```json
+{
+  "laravelUrl": "http://127.0.0.1:8000",
+  "laravelToken": "the same value as POS_BRANCH_TOKEN"
+}
+```
+
+From the project root, run `php artisan serve` or `npm run laravel`. Open
+<http://127.0.0.1:8000> to enter practice mode. Laravel starts the POS practice server on port
+5190 when it is needed. Run `npm run web` in a separate terminal when you want to use the real
+books at <http://127.0.0.1:5180>. Check Laravel at <http://127.0.0.1:8000/up> and open the
+`branches` table in phpMyAdmin to see branch additions,
+edits, and deletions. The POS saves locally and retries sync if Laravel or MySQL is unavailable.
+Practice mode uses a temporary SQLite database and skips branch synchronization.
+
+The browser uses Laravel Fortify with a username and password. After migrations, create the
+first web account with `php artisan pos:user admin`. The command prompts for a password and
+links the login to the existing seeded POS owner (ID 2). For a different staff account, pass its
+POS `users.id` with `--pos-user`. Use `--reset` to set a new web password. Keep Laravel running
+while using `npm run web`. The Admin home opens on Day book and the green **POS** button opens
+Sale. The Electron desktop app uses the existing locally stored PIN.
+
+For the desktop app or `--data`, place `branch-mysql.json` next to the matching SQLite database
+and point Laravel's `POS_SQLITE_PATH` at that database. A config next to the database takes
+precedence over the project-root file. Existing direct MySQL configs using `host`, `port`, `user`,
+`password`, and `database` still work. A direct MySQL config may include the server's trusted RSA
+public key in PEM format as `serverPublicKey`.
 
 ---
 

@@ -249,7 +249,7 @@ test('39/40/49: change due, F8 price boxes, payment names escaped', () => {
 
 // ---------- 44. whole rupees ----------
 function renderHelpers() {
-  const core = src('src/renderer/core.js');
+  const core = src('src/renderer/core.js').replace(/\r\n/g, '\n');
   const pick = (name) => {
     const i = core.indexOf(`function ${name}(`);
     const j = core.indexOf('\n}\n', i);

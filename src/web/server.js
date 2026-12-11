@@ -29,6 +29,7 @@ const { spawn } = require('node:child_process');
 const { makeElectron } = require('./electron');
 const context = require('./context');
 const chromium = require('./chromium');
+const laravelAuth = require('./laravel-auth');
 
 // ---------- options ----------
 function parseArgs(argv) {
@@ -78,9 +79,9 @@ const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-web-work-'));
 
 // ---------- the back end, with the web stand-in for Electron ----------
 const listeners = new Set(); // open /web/events streams
-const broadcast = (channel, data) => {
+const broadcast = (channel, data, session) => {
   const msg = `event: ${channel}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const res of listeners) res.write(msg);
+  for (const res of session?.events || []) res.write(msg);
 };
 const web = makeElectron({ userData, workDir, broadcast });
 const originalLoad = Module._load;
@@ -103,7 +104,9 @@ const safely = (fn) => {
 const dbPath = path.join(userData, 'petsmedic.sqlite');
 const backupDir = path.join(userData, 'backups');
 const db = openDatabase(dbPath, { backupDir });
-const branchMySql = startBranchMySql(db, userData);
+const branchMySql = opts.demo
+  ? null
+  : startBranchMySql(db, userData, opts.data ? null : path.join(ROOT, 'branch-mysql.json'));
 safely(() => autoBackup.onOpen(db, backupDir));
 const hourly = setInterval(() => safely(() => autoBackup.onTimer(db, backupDir)), 60 * 60 * 1000);
 require('../main/preload'); // the list of actions the screens may call (window.db)
@@ -113,18 +116,34 @@ const api = web.exposed.db;
 const shared = {}; // one sync service for all sessions
 const sessions = new Map();
 const newId = () => crypto.randomBytes(18).toString('base64url');
+// Practice and real books can run on the same hostname. Cookies are shared across ports.
+const sessionCookieName = `pmsid_${opts.port}`;
+const sessionCookie = (id) => ({ 'set-cookie': `${sessionCookieName}=${id}; Path=/; HttpOnly; SameSite=Strict` });
+const idleLimit = 12 * 60 * 60 * 1000;
 function newSession() {
-  const handlers = web.registerSession(() =>
-    registerIpc(db, { dbPath, backupDir, shared, branchMySql }),
-  );
-  const s = { id: newId(), handlers, last: Date.now(), uploads: new Map() };
-  sessions.set(s.id, s);
-  return s;
+  const session = { id: newId(), last: Date.now(), uploads: new Map(), events: new Set() };
+  session.handlers = web.registerSession(() => {
+    session.auth = registerIpc(db, { dbPath, backupDir, shared, branchMySql, useLaravelLogin: true });
+  });
+  sessions.set(session.id, session);
+  return session;
+}
+function endSessionId(session) {
+  sessions.delete(session.id);
+  for (const stream of session.events) stream.end();
+  session.events.clear();
+  session.uploads.clear();
+}
+function rotateSessionId(session) {
+  endSessionId(session);
+  session.id = newId();
+  sessions.set(session.id, session);
+  return sessionCookie(session.id);
 }
 setInterval(
   () => {
-    for (const [k, s] of sessions)
-      if (Date.now() - s.last > 12 * 60 * 60 * 1000) sessions.delete(k);
+    for (const session of sessions.values())
+      if (Date.now() - session.last >= idleLimit) endSessionId(session);
   },
   10 * 60 * 1000,
 ).unref();
@@ -272,14 +291,28 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true, version: require('../../package.json').version });
 
     // Which browser is this: its session cookie, or a new session.
-    let session = sessions.get(cookies(req).pmsid);
+    let session = sessions.get(cookies(req)[sessionCookieName]);
     let setCookie = {};
     const needsSession = route.startsWith('/web/');
+    if (session && Date.now() - session.last >= idleLimit) {
+      endSessionId(session);
+      session = null;
+    }
     if (needsSession && !session) {
       session = newSession();
-      setCookie = { 'set-cookie': `pmsid=${session.id}; Path=/; HttpOnly; SameSite=Strict` };
+      setCookie = sessionCookie(session.id);
     }
-    if (session) session.last = Date.now();
+    if (needsSession && session) session.last = Date.now();
+    let identity = null;
+    let unlinkedAccount = false;
+    if (needsSession) {
+      const previousUser = session.auth.userId();
+      identity = await laravelAuth.readIdentity(cookies(req));
+      if (identity) unlinkedAccount = !session.auth.bindLaravelUser(identity.posUserId);
+      else session.auth.clearSession();
+      if (previousUser !== session.auth.userId()) setCookie = rotateSessionId(session);
+    }
+    const requestSessionId = session?.id;
 
     if (req.method === 'POST' && route === '/web/ipc') {
       if (!ownPage(req))
@@ -289,15 +322,26 @@ const server = http.createServer(async (req, res) => {
         args = [],
         picks = null,
       } = JSON.parse((await readBody(req, 20 * 1024 * 1024)).toString('utf8'));
+      if (sessions.get(requestSessionId) !== session) {
+        return json(res, 200, { ok: false, code: 'AUTH_REQUIRED', error: 'Sign in again.' });
+      }
       if (
         typeof name !== 'string' ||
         typeof api[name] !== 'function' ||
         name === 'onRetailPlusProgress'
       )
         return json(res, 200, { ok: false, error: `Unknown action ${name}` }, setCookie);
+      if (name === 'signOut' && identity && !(await laravelAuth.signOut(identity))) {
+        return json(res, 200, { ok: false, error: 'Could not sign out of Laravel. Try again.' }, setCookie);
+      }
       const { out, call } = await context.run(session, resolvePicks(session, picks), () =>
         api[name](...args),
       );
+      if (out?.ok && name === 'signOut') setCookie = rotateSessionId(session);
+      if (out?.ok && name === 'authStatus') {
+        out.data.loginUrl = laravelAuth.loginUrl(req.headers.host, opts.demo, unlinkedAccount);
+        if (unlinkedAccount) out.data.loginError = 'This account is not linked to an active POS user.';
+      }
       web.collectSaved(call);
       const e = call.effects;
       const result = out && typeof out === 'object' ? { ...out } : { ok: true, data: out };
@@ -307,6 +351,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && route === '/web/upload') {
       // One picked file per request; files of one pick share a batch folder.
       if (!ownPage(req)) return json(res, 403, { error: 'Refused: not from the app page' });
+      if (!session.auth.isSignedIn()) {
+        return json(res, 200, { ok: false, code: 'AUTH_REQUIRED', error: 'Sign in to upload a file.' }, setCookie);
+      }
       let batch = url.searchParams.get('batch');
       if (!batch || !session.uploads.has(batch)) {
         batch = newId();
@@ -321,7 +368,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (route.startsWith('/web/file/')) {
       const entry = web.served.get(route.slice('/web/file/'.length));
-      if (!entry) return notFound(res);
+      if (!entry || entry.sessionId !== requestSessionId || !session.auth.isSignedIn()) return notFound(res);
       const type = entry.html
         ? TYPES['.html']
         : TYPES[path.extname(entry.name).toLowerCase()] || 'application/octet-stream';
@@ -334,6 +381,7 @@ const server = http.createServer(async (req, res) => {
       return fs.createReadStream(entry.file).pipe(res);
     }
     if (route === '/web/events') {
+      if (!session.auth.isSignedIn()) return json(res, 401, { error: 'Sign in first.' }, setCookie);
       res.writeHead(200, {
         'content-type': 'text/event-stream',
         'cache-control': 'no-store',
@@ -342,7 +390,11 @@ const server = http.createServer(async (req, res) => {
       });
       res.write(': connected\n\n');
       listeners.add(res);
-      req.on('close', () => listeners.delete(res));
+      session.events.add(res);
+      req.on('close', () => {
+        listeners.delete(res);
+        session.events.delete(res);
+      });
       return;
     }
     if (req.method === 'GET' || req.method === 'HEAD') return sendStatic(req, res, route);

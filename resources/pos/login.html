@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sign in · The Pets Medic</title>
+    <link rel="stylesheet" href="/pos-auth/login.css">
+    <script src="/pos-auth/login.js" defer></script>
+  </head>
+  <body>
+    <main class="login-shell">
+      <section class="brand" aria-labelledby="brand-title">
+        <div class="brand-portrait" aria-hidden="true">
+          <img src="/pos-auth/clinic-pets.webp" alt="" width="1024" height="1536" fetchpriority="high">
+        </div>
+        <div class="brand-content">
+          <img class="brand-logo" src="/pos/logo" width="58" height="58" alt="">
+          <h1 id="brand-title">The Pets Medic</h1>
+          <p>Animal hospital &amp; retail</p>
+        </div>
+      </section>
+      <section class="form-panel" aria-labelledby="sign-in-title">
+        <div class="form-inner">
+          <h2 id="sign-in-title">Sign in</h2>
+          <p class="intro">Use your account to open the POS dashboard.</p>
+          <form id="login" action="/login" method="post">
+            <label for="username">Username</label>
+            <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="48" required>
+            <label for="password">Password</label>
+            <div class="password-field">
+              <input id="password" name="password" type="password" autocomplete="current-password" required>
+              <button id="show-password" type="button" aria-controls="password" aria-pressed="false">Show</button>
+            </div>
+            <p class="error" id="login-error" role="alert" hidden></p>
+            <button class="submit" id="sign-in" type="submit" disabled><span id="submit-label">Sign in</span><span aria-hidden="true">→</span></button>
+          </form>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

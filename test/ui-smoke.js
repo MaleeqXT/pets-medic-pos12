@@ -20,7 +20,7 @@ const steps = [];
 app.whenReady().then(async () => {
   const dbPath = path.join(tmp, 'petsmedic.sqlite');
   const db = openDatabase(dbPath, { backupDir: path.join(tmp, 'backups') });
-  registerIpc(db, { dbPath, backupDir: path.join(tmp, 'backups') });
+  registerIpc(db, { dbPath, backupDir: path.join(tmp, 'backups'), requireLogin: false });
 
   const win = new BrowserWindow({
     width: 1280,

@@ -57,6 +57,7 @@ let appData = null;
 async function refresh() {
   const r = await window.db.state();
   if (!r.ok) {
+    if (r.code === "AUTH_REQUIRED") return startApp();
     alert("Could not load data: " + r.error);
     return;
   }
@@ -73,6 +74,10 @@ async function refresh() {
 async function call(fn, ...args) {
   const r = await window.db[fn](...args);
   if (!r.ok) {
+    if (r.code === "AUTH_REQUIRED") {
+      await startApp();
+      return null;
+    }
     toast("⚠ " + r.error, 4000);
     return null;
   }
@@ -147,7 +152,7 @@ document.addEventListener("keydown", (e) => {
     else if (modalOpen) closeModal();
     return;
   }
-  if (modalOpen || mode !== "counter") return;
+  if (!appData || modalOpen || mode !== "counter") return;
   if (e.key === "F2") {
     e.preventDefault();
     if (cSub !== "sale") {
@@ -969,6 +974,7 @@ function moreMenu(btn) {
   );
 }
 async function toggleMode() {
+  if (authInfo?.required) return mode === "office" ? openPos() : openDashboard();
   if (mode === "office") {
     await call("lock");
     mode = "counter";
@@ -998,12 +1004,14 @@ async function tryPin() {
 // Bumped on every render, so a screen that is still loading can tell it has been replaced.
 let renderSeq = 0;
 function render() {
+  if (!appData) return;
   renderSeq++;
   const side = document.getElementById("side"),
     bar = document.getElementById("bar"),
     v = document.getElementById("view");
   document.body.classList.toggle("office", mode === "office");
   document.body.classList.toggle("kt", isKT());
+  document.body.classList.remove("auth-page");
   side.innerHTML = "";
   bar.innerHTML = "";
   v.innerHTML = "";
@@ -1020,6 +1028,10 @@ function render() {
     const menuSub = counterMenuOf(cSub);
     if (!acts.some((a) => a[0] === menuSub)) cSub = "sale";
     const extra = acts.find((a) => a[0] === menuSub && !a[3]);
+    const counterHome = authInfo?.required && !authInfo.canManage && cSub === "summary";
+    const sessionButtons = authInfo?.required
+      ? `<button type="button" id="modeBtn" class="${counterHome ? "btn pos-shortcut" : "obtn"}" onclick="${counterHome ? "openPos()" : "openDashboard()"}">${counterHome ? `${icon("cart3")} POS` : "Dashboard"}</button><button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button>`
+      : `${personChip()}<button id="modeBtn" class="obtn" onclick="toggleMode()">Admin</button>`;
     bar.appendChild(
       makeElement(`<header class="chead">
         <div class="cbrand"><img class="lg" src="${LETTERHEAD.brand(shownBusiness()).logo}" alt="">
@@ -1036,7 +1048,7 @@ function render() {
         )
         .join("")}
         ${acts.some((a) => !a[3]) ? `<button class="${extra ? "on" : ""}" onclick="event.stopPropagation();moreMenu(this)">${extra ? extra[1] : "More"} ▾</button>` : ""}</nav>
-      <span class="sp"></span><span id="clock" class="clock">${clockNow()}</span>${personChip()}<button id="modeBtn" class="obtn" onclick="toggleMode()">Admin</button></header>`),
+      <span class="sp"></span><span id="clock" class="clock">${clockNow()}</span>${sessionButtons}</header>`),
     );
     // staff logins on and nobody chosen yet: ask who is working first (staff.js)
     if (needLogin()) {
@@ -1088,21 +1100,17 @@ function render() {
           .map(group)
           .join("")}
       </div>
-      <span class="sp"></span><button id="modeBtn" class="sback" onclick="toggleMode()">Back to counter</button>`;
+      ${authInfo?.required ? "" : '<span class="sp"></span><button id="modeBtn" class="sback" onclick="toggleMode()">Back to counter</button>'}`;
     const cur = ONAV.flatMap((g) => g[1]).find(navOn);
     bar.appendChild(
       makeElement(`<header class="ohead">
-        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz">${comparing ? "Both businesses" : escapeHtml(bizName(bizF))}</span><span class="sp"></span><label class="gsbox" title="Find a customer, supplier, product or record number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search customer, product, bill # …" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><span id="clock" class="clock">${clockNow()}</span></header>`),
+        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz">${comparing ? "Both businesses" : escapeHtml(bizName(bizF))}</span><span class="sp"></span>${authInfo?.required ? `<button type="button" id="modeBtn" class="btn pos-shortcut" onclick="openPos()">${icon("cart3")} POS</button>` : ""}<label class="gsbox" title="Find a customer, supplier, product or record number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search customer, product, bill # …" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><span id="clock" class="clock">${clockNow()}</span>${authInfo?.required ? '<button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button>' : ""}</header>`),
     );
     office(v);
   }
 }
 
-window.addEventListener("DOMContentLoaded", async () => {
-  await refresh();
-  if (appData) render();
-  clockWarning();
-});
+window.addEventListener("DOMContentLoaded", () => startApp());
 // At start: a PC clock earlier than the last saved entry would date new entries wrongly.
 async function clockWarning() {
   const r = await window.db.clockCheck?.();

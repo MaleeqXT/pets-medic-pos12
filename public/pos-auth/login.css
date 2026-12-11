@@ -1,0 +1,261 @@
+:root {
+  color-scheme: light;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #17372d;
+  background: #f5f8f4;
+  font-size: 16px;
+  --green: #0f6e56;
+  --green-dark: #0a4f3d;
+  --form-surface: #f5f8f4;
+  --field-surface: #fff;
+  --field-border: #b8cec4;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.login-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.brand {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: #fff;
+  background: #0b372c;
+}
+
+.brand-portrait {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+
+.brand-portrait img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 25%;
+}
+
+.brand-portrait::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #082c23 0%, #082c23e6 22%, #082c2366 45%, #082c2300 70%);
+  content: "";
+}
+
+.brand-content {
+  padding: clamp(38px, 6vw, 94px);
+}
+
+.brand-logo {
+  display: block;
+  width: 68px;
+  height: 68px;
+  margin: 0 0 26px;
+  object-fit: contain;
+}
+
+.brand h1,
+.form-panel h2 {
+  margin: 0;
+  font-weight: 750;
+  line-height: 1.03;
+  letter-spacing: -0.05em;
+}
+
+.brand h1 {
+  max-width: 12ch;
+  font-size: clamp(45px, 5vw, 79px);
+  text-wrap: balance;
+}
+
+.brand p {
+  margin: 13px 0 0;
+  color: #d0e7dc;
+  font-size: clamp(15px, 1.45vw, 19px);
+}
+
+.form-panel {
+  display: grid;
+  place-items: center;
+  padding: 44px clamp(26px, 5.7vw, 90px);
+  background: radial-gradient(ellipse at 100% 0%, #e8f2eb, transparent 54%), var(--form-surface);
+}
+
+.form-inner {
+  width: min(100%, 412px);
+}
+
+.form-panel h2 {
+  font-size: clamp(37px, 4vw, 53px);
+}
+
+.intro {
+  margin: 13px 0 32px;
+  color: #4d665c;
+  line-height: 1.55;
+}
+
+label {
+  display: block;
+  margin: 20px 0 8px;
+  font-size: 14px;
+  font-weight: 675;
+}
+
+input,
+.password-field {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  background: var(--field-surface);
+}
+
+input {
+  height: 53px;
+  padding: 0 14px;
+  font: inherit;
+  color: inherit;
+}
+
+input:-webkit-autofill {
+  -webkit-box-shadow: 0 0 0 1000px var(--field-surface) inset;
+  -webkit-text-fill-color: #17372d;
+}
+
+input:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+.password-field {
+  display: flex;
+  align-items: center;
+}
+
+.password-field:focus-within {
+  border-color: var(--green);
+}
+
+.password-field input {
+  border: none;
+  border-radius: 9px 0 0 9px;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+#show-password {
+  align-self: stretch;
+  flex: 0 0 74px;
+  border: none;
+  border-radius: 0 9px 9px 0;
+  background: transparent;
+  color: var(--green-dark);
+  font-size: 13px;
+  font-weight: 675;
+}
+
+#show-password:hover {
+  background: #eaf4ed;
+}
+
+.submit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 54px;
+  margin-top: 27px;
+  padding: 0 17px;
+  border: 0;
+  border-radius: 10px;
+  color: #fff;
+  background: var(--green);
+  font-weight: 700;
+}
+
+.submit:hover {
+  background: var(--green-dark);
+}
+
+.submit:disabled {
+  opacity: 0.67;
+  cursor: wait;
+}
+
+.error {
+  margin: 12px 0 0;
+  color: #9e222e;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+@media (max-width: 700px) {
+  .login-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+
+  .brand {
+    min-height: 240px;
+  }
+
+  .brand-portrait {
+    left: 34%;
+  }
+
+  .brand-portrait img {
+    object-position: center 66%;
+  }
+
+  .brand-portrait::after {
+    background: linear-gradient(90deg, #0b372c 1%, #0b372c9c 33%, #0b372c00 82%);
+  }
+
+  .brand-content {
+    max-width: 66%;
+    padding: 26px 25px 30px;
+  }
+
+  .brand-logo {
+    width: 45px;
+    height: 45px;
+    margin-bottom: 16px;
+  }
+
+  .brand h1 {
+    font-size: clamp(30px, 7vw, 46px);
+  }
+
+  .brand p {
+    margin-top: 8px;
+    font-size: 14px;
+    line-height: 1.3;
+  }
+
+  .form-panel {
+    place-items: start center;
+    padding: 34px 24px 43px;
+  }
+
+  .intro {
+    margin-bottom: 24px;
+  }
+}

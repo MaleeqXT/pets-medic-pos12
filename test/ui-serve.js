@@ -83,7 +83,7 @@ if (process.env.UI_DB) {
   if (fs.existsSync(hist)) fs.copyFileSync(hist, path.join(tmp, 'retailplus_history.sqlite'));
 }
 const db = openDatabase(dbPath, { backupDir: path.join(tmp, 'backups') });
-registerIpc(db, { dbPath, backupDir: path.join(tmp, 'backups') });
+registerIpc(db, { dbPath, backupDir: path.join(tmp, 'backups'), requireLogin: false });
 require('../src/main/preload');
 const api = fakeElectron.exposed.db;
 

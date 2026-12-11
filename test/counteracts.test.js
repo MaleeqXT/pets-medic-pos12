@@ -108,3 +108,35 @@ test('Khosa Traders: no Recovery tab; Accounts is on the bar, payments are on th
   const stock = fs.readFileSync(path.join(__dirname, '../src/renderer/counter-stock.js'), 'utf8');
   assert.ok(stock.includes('id="stkord"'));
 });
+
+test('clearing an invoice draft leaves its order open and resets the sale form', async () => {
+  const counter = fs.readFileSync(path.join(__dirname, '../src/renderer/counter.js'), 'utf8');
+  const start = counter.indexOf('async function clearBill()');
+  const end = counter.indexOf('\n}', start) + 2;
+  const draft = { orderId: 14, customerId: '2', mop: 'Credit', lines: [{ productId: 3 }] };
+  let confirmed = false;
+  let renders = 0;
+  const state = {
+    bill: draft,
+    saving: false,
+    sel: 1,
+    resHi: 2,
+    askConfirm: async (message) => {
+      assert.match(message, /Order #14 will stay open/);
+      return confirmed;
+    },
+    render: () => {
+      renders++;
+    },
+  };
+  const clear = vm.runInNewContext(counter.slice(start, end) + ';clearBill', state);
+  await clear();
+  assert.equal(state.bill, draft);
+  assert.equal(renders, 0);
+  confirmed = true;
+  await clear();
+  assert.equal(state.bill, null);
+  assert.equal(state.sel, -1);
+  assert.equal(state.resHi, 0);
+  assert.equal(renders, 1);
+});
