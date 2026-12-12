@@ -78,7 +78,7 @@ body.auth-page {
 .auth-form select:focus,
 .auth-submit:focus-visible,
 .pos-shortcut:focus-visible {
-  outline: 2px solid #0f6e56;
+  outline: 2px solid var(--acc, #0f6e56);
   outline-offset: 3px;
 }
 
@@ -92,14 +92,14 @@ body.auth-page {
   gap: 7px;
   padding-inline: 14px;
   min-height: 34px;
-  border-color: #0f6e56;
-  background: #0f6e56;
+  border-color: var(--acc, #0f6e56);
+  background: var(--acc, #0f6e56);
   color: #fff;
   font-weight: 700;
   white-space: nowrap;
 }
 
-.btn.pos-shortcut:hover { background: #0b4f3e; }
+.btn.pos-shortcut:hover { background: var(--acc3, #0b4f3e); }
 
 @media (max-width: 610px) {
   .auth-page #view { padding: 16px; }

@@ -154,68 +154,83 @@
   font-size: 13px;
 }
 
+/* Two levels of tabs (owner, 2026-12-12: "category and sub category"):
+   the category row (.seg.groups) = underlined tabs on a line across the page,
+   the sub-category row (.pills) = small rounded chips under it. */
 .seg.groups {
-  background: #e9edf1;
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  background: none;
   border: none;
-  padding: 3px;
-  border-radius: 10px;
-  gap: 2px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 0;
+  gap: 4px;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .seg.groups button {
+  flex: none;
   background: none;
-  border-radius: 8px;
-  padding: 6px 14px;
-  font-size: 13px;
-  color: #4d5864;
+  border: none;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  margin-bottom: -1px;
+  padding: 9px 14px 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #5b6672;
+  white-space: nowrap;
+  box-shadow: none;
+}
+
+.seg.groups button:hover {
+  color: var(--ink);
+  background: none;
 }
 
 .seg.groups button.on {
-  background: #fff;
-  color: var(--brand);
-  font-weight: 650;
-  box-shadow:
-    0 1px 2px var(--accsh),
-    0 2px 8px var(--accsh2);
+  background: none;
+  color: var(--acc);
+  border-bottom-color: var(--acc);
+  box-shadow: none;
 }
 
 .pills {
   display: flex;
-  gap: 5px;
+  gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-
-.pills {
-  display: inline-flex;
-  gap: 2px;
-  background: #e9edf1;
-  padding: 3px;
-  border-radius: 10px;
+  margin-bottom: 14px;
+  background: none;
+  padding: 0;
+  border-radius: 0;
 }
 
 .pills button {
-  border: none;
-  background: none;
-  border-radius: 8px;
-  padding: 5px 12px;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 999px;
+  padding: 7px 18px;
   font-size: 12.5px;
   cursor: pointer;
   color: #4d5864;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .pills button:hover {
   color: var(--ink);
+  border-color: #c9d1da;
 }
 
 .pills button.on {
-  background: #fff;
-  color: var(--brand);
+  background: var(--acc2);
+  border-color: var(--acc);
+  color: var(--acc3);
   font-weight: 650;
-  box-shadow:
-    0 1px 2px var(--accsh),
-    0 2px 8px var(--accsh2);
+  box-shadow: none;
 }
 
 .acct {
@@ -419,7 +434,7 @@
 
 .insights {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
   gap: 8px;
 }
 
@@ -703,11 +718,161 @@
 /* two rows of tabs: the subject row, then that subject's screens on their own line */
 .seg.groups + .pills {
   display: flex;
-  width: fit-content;
+  width: 100%;
   max-width: 100%;
   flex-wrap: wrap;
-  margin-top: 8px;
+  margin-top: 10px;
 }
 .seg.groups + .pills[hidden] {
   display: none;
+}
+
+/* Date stepper: ‹ date › in one box, Today beside it (Day book, Day-end, Trial balance, Stock value) */
+.dstepw {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dslab {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dstepr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dstep {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.dstep:focus-within {
+  border-color: var(--acc);
+}
+
+.dstep .dsb {
+  border: none;
+  background: #f6f8fa;
+  color: #4d5864;
+  width: 36px;
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+}
+
+.dstep .dsb:hover {
+  background: var(--acc2);
+  color: var(--acc3);
+}
+
+.dstep .dsb:first-child {
+  border-right: 1px solid var(--line);
+}
+
+.dstep .dsb:last-child {
+  border-left: 1px solid var(--line);
+}
+
+.dstep input[type='date'] {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  padding: 6px 10px;
+  width: auto;
+  min-width: 0;
+  font-size: 13px;
+  background: #fff;
+}
+
+.dtoday {
+  flex: none;
+}
+
+/* Day book: the stepper on the left, downloads on the right; on a phone downloads go under it */
+.daynav {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.dexp {
+  display: flex;
+  gap: 6px;
+}
+
+@media (max-width: 599px) {
+  .daynav .dstepw,
+  .daynav .dexp {
+    flex: 1 1 100%;
+  }
+
+  .dstepr .dstep {
+    flex: 1;
+  }
+
+  .dstep input[type='date'] {
+    flex: 1;
+    text-align: center;
+  }
+
+  .dexp .btn {
+    flex: 1;
+    justify-content: center;
+  }
+}
+
+/* a tab row with tabs hidden off the edge shows an arrow there (scrollHints() in core.js
+   sets .more-l / .more-r and --hintbg, the colour behind the row); tapping it slides the row */
+.more-l::before,
+.more-r::after {
+  position: sticky;
+  z-index: 2;
+  flex: none;
+  align-self: stretch;
+  width: 34px;
+  display: flex;
+  align-items: center;
+  padding-bottom: 4px;
+  box-sizing: border-box;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--acc);
+  cursor: pointer;
+  pointer-events: none;
+}
+
+.more-l::before {
+  content: '‹';
+  left: 0;
+  margin-right: -34px;
+  justify-content: flex-start;
+  padding-left: 2px;
+  background: linear-gradient(to left, transparent, var(--hintbg, #fff) 55%);
+}
+
+.more-r::after {
+  content: '›';
+  right: 0;
+  margin-left: -34px;
+  justify-content: flex-end;
+  padding-right: 2px;
+  background: linear-gradient(to right, transparent, var(--hintbg, #fff) 55%);
 }

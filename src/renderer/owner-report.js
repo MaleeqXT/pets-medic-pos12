@@ -2222,4 +2222,19 @@ const OR_CSS = `
 .or svg text{font-family:inherit}
 @media (max-width:1200px){.or-kpis{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:980px){.or-g2{grid-template-columns:1fr}.or-head{grid-template-columns:1fr}}
+@media (max-width:980px){
+.or-head{gap:12px}
+.or-tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 8px;justify-content:stretch;align-items:stretch}
+.or-tools>.or-lab,.or-tools>select,.or-tools>.or-dates,.or-tools>.or-seg{grid-column:1/-1}
+.or-tools>.or-lab{font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;margin-top:2px}
+.or-tools select{width:100%;min-width:0}
+.or-dates{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px}
+.or-dates input{width:100%;min-width:0;box-sizing:border-box}
+.or-tools2{padding:10px}
+.or-sp{display:none}
+.or-seg{display:flex}
+.or-seg button{flex:1;padding:9px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.or-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 8px}
+}
+@media (max-width:599px){.or-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.or-flag{grid-template-columns:1fr;gap:4px}.or-head{padding:12px}.or-head h1{font-size:17px}.or-sub{font-size:12px}.or-kpi .v{font-size:18px}}
 `;

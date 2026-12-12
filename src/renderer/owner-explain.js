@@ -563,14 +563,12 @@ ownerPages.DayBook = async (v) => {
   if (seq !== renderSeq) return;
   v.innerHTML =
     views +
-    `<div id="ntd"></div><div class="card"><div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
-      <button class="btn sec sm" onclick="dbDay=addDays(dbDay,-1);render()">${icon("chevron-left")} Day before</button>
-      <input type="date" value="${dbDay}" max="${today()}" onchange="if(this.value){dbDay=this.value;render()}" style="width:auto">
-      <button class="btn sec sm" onclick="dbDay=addDays(dbDay,1);render()">Day after ${icon("chevron-right")}</button>
-      <button class="btn sec sm" onclick="dbDay=today();render()">Today</button>
-      <span class="sp u-flex1"></span>
-      <button class="btn sec sm" onclick="dbExport('x')">${icon("download")} Excel</button>
-      <button class="btn sec sm" onclick="dbExport('p')">${icon("download")} PDF</button>
+    `<div id="ntd"></div><div class="card"><div class="daynav">
+      ${dateStepper(`value="${dbDay}" onchange="if(this.value){dbDay=this.value;render()}"`, (n) => (n === null ? "dbDay=today();render()" : `dbDay=addDays(dbDay,${n});render()`))}
+      <div class="dexp">
+        <button class="btn sec sm" onclick="dbExport('x')">${icon("download")} Excel</button>
+        <button class="btn sec sm" onclick="dbExport('p')">${icon("download")} PDF</button>
+      </div>
     </div>
     <p class="muted" style="margin:8px 0 0">Everything entered on ${escapeHtml(formatDate(dbDay))} for ${escapeHtml(bizName(bizF))}, in every branch whose file is in. Click any entry to see it in full with its postings.</p></div>
     <div class="card" id="dbBody"><div class="muted">${icon("hourglass-split")} Reading the books…</div></div>`;
@@ -623,6 +621,7 @@ const XP_CSS = `
 .xp-sb{display:flex;align-items:center;gap:8px;justify-content:space-between;margin-bottom:5px}
 .xp-sb input{border:1px solid #e6e8ec;border-radius:6px;padding:4px 8px;font:inherit;width:220px}
 .xp-t,.xp table.xp-t{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums;margin-bottom:8px}
+table.xp-t{white-space:normal;overflow:visible;text-overflow:clip}
 table.xp-t th{position:sticky;top:-8px;background:#f6f7f9;color:#5b6270;font-weight:600;font-size:10px;text-transform:uppercase;letter-spacing:.3px;text-align:left;padding:4px 6px}
 table.xp-t td{padding:3px 6px;border-bottom:1px solid #eef0f3;vertical-align:top;font-size:11.5px;font-weight:400}
 table.xp-t .n{text-align:right;white-space:nowrap}table.xp-t .nw{white-space:nowrap}

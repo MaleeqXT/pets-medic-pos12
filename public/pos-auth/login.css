@@ -259,3 +259,12 @@ button {
     margin-bottom: 24px;
   }
 }
+
+/* No scrollbars (owner, 2026-12-12): the page still scrolls, the bar is not drawn. */
+* {
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+}

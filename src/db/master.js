@@ -104,6 +104,38 @@ function productChanges(db, { product_id, limit = 300 } = {}) {
     .all(product_id ?? null, product_id ?? null, Math.min(Number(limit) || 300, 5000));
 }
 
+/** The next free product code: one more than the highest all-digit code (1001 when there is none). */
+function nextProductCode(db) {
+  const top = db
+    .prepare(
+      "SELECT MAX(CAST(code AS INTEGER)) AS n FROM products WHERE code <> '' AND code NOT GLOB '*[^0-9]*'",
+    )
+    .get().n;
+  let n = Math.max(Number(top) || 0, 1000) + 1;
+  const taken = db.prepare('SELECT 1 FROM products WHERE code = ?');
+  while (taken.get(String(n))) n++;
+  return String(n);
+}
+
+/**
+ * The New / Edit product form (owner, 2026-12-12: "user just come, enter the details and enter the
+ * product, don't give any error"). Only the name is needed. A blank code gets the next free code;
+ * a code another product already uses gets the next free code on a new product, and keeps the old
+ * code on an edit. Returns { id, code } so the screen can say which code was used.
+ */
+function saveProductFromForm(db, ctx, p) {
+  const code = String(p.code ?? '').trim();
+  const dup = code ? db.prepare('SELECT id FROM products WHERE code = ?').get(code) : null;
+  const id = p.id ? Number(p.id) : null;
+  let use = code;
+  if (!code || (dup && dup.id !== id)) {
+    const old = id ? db.prepare('SELECT code FROM products WHERE id = ?').get(id) : null;
+    use = old ? old.code : nextProductCode(db);
+  }
+  const saved = saveProduct(db, ctx, { ...p, code: use });
+  return { id: saved, code: use, codeChanged: use !== code };
+}
+
 /** p: { id?, code, name, urdu_name, company, category, unit, sell_by_weight, sale_price, trade_price,
  *       low_alert, expiry_req, is_service, business, active, opening_qty?, opening_cost? } */
 function saveProduct(db, ctx, p) {
@@ -777,6 +809,8 @@ module.exports = {
   savePet,
   logMessage,
   saveProduct,
+  saveProductFromForm,
+  nextProductCode,
   saveProductSheet,
   productChanges,
   importProducts,

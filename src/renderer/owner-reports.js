@@ -150,12 +150,17 @@ function pbQuick(elm, k) {
   pbGo(elm);
 }
 // One day: Day before · date · Day after · Today (same as Day book).
+// The date stepper: ‹ date › in one box, then Today. `go(n)` is the JavaScript each button runs with
+// n = -1 (day before), 1 (day after), 0 (date typed) or null (today). Shared with the Day book.
+const dateStepper = (inputAttrs, go, label = "") =>
+  `<div class="dstepw">${label ? `<span class="dslab">${label}</span>` : ""}<div class="dstepr"><div class="dstep">
+      <button type="button" class="dsb" title="Day before" aria-label="Day before" onclick="${go(-1)}">${icon("chevron-left")}</button>
+      <input type="date" ${inputAttrs} max="${today()}" aria-label="${label || "Date"}">
+      <button type="button" class="dsb" title="Day after" aria-label="Day after" onclick="${go(1)}">${icon("chevron-right")}</button>
+    </div><button type="button" class="btn sec sm dtoday" onclick="${go(null)}">Today</button></div></div>`;
 const dayBar = (id, fn, label = "Date") =>
   `<div class="pbar day" data-d="${id}" data-fn="${fn}">
-      <button class="btn sec sm" onclick="pbDay(this,-1)">${icon("chevron-left")} Day before</button>
-      <div class="fld sm"><label>${label}</label><input id="${id}" type="date" value="${today()}" max="${today()}" onchange="if(this.value)pbDay(this,0)"></div>
-      <button class="btn sec sm" onclick="pbDay(this,1)">Day after ${icon("chevron-right")}</button>
-      <button class="btn sec sm" onclick="pbDay(this,null)">Today</button>
+      ${dateStepper(`id="${id}" value="${today()}" onchange="if(this.value)pbDay(this,0)"`, (n) => `pbDay(this,${n})`, label)}
     </div>`;
 function pbDay(elm, n) {
   const b = elm.closest(".pbar"),

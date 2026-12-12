@@ -14,9 +14,32 @@
     padding: 10px;
   }
 
-  .card {
+  /* boxes that hold wide tables scroll them sideways instead of pushing the page wider */
+  .card,
+  .xp-day {
     max-width: 100%;
     overflow-x: auto;
+  }
+
+  /* counter screens and Day book lists: the text wraps so the table fits the screen
+     (a counter screen cannot scroll sideways: its type-to-search lists would be cut off) */
+  #view .scr table,
+  #view .xp-day table {
+    min-width: 0;
+    width: 100%;
+  }
+
+  #view .scr td,
+  #view .xp-day td {
+    overflow-wrap: break-word;
+  }
+
+  /* times, amounts and the Credit / Cash tag never split */
+  #view .scr td.n,
+  #view .scr td:first-child,
+  #view .scr td .chip,
+  #view .scr td .pill {
+    white-space: nowrap;
   }
 
   #view table {
@@ -33,73 +56,68 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* Admin: the green menu becomes a bar across the top that scrolls sideways */
-  body.office #shell {
-    flex-direction: column;
-  }
-
+  /* Admin: the green menu is a drawer that slides in from the left (☰ button in the header) */
   body.office #side {
-    flex: none;
-    position: sticky;
+    position: fixed;
+    left: 0;
     top: 0;
-    z-index: 20;
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding: 6px 8px;
-    min-height: 0;
-    height: auto;
-    width: 100%;
+    bottom: 0;
+    z-index: 60;
+    width: min(280px, 85vw);
+    height: 100%;
     box-sizing: border-box;
-    scrollbar-width: thin;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+    overflow-y: auto;
+    box-shadow: none;
   }
 
-  body.office #side > * {
-    flex: none;
+  body.office.side-open #side {
+    transform: none;
+    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.3);
   }
 
-  body.office #side .sbrand {
+  body.office.side-open #sidebg {
+    display: block;
+  }
+
+  body.office .hamb {
+    display: inline-flex;
+  }
+
+  /* admin header: menu button, page name and business on the first line, search on its own line */
+  .ohead {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .ohead .gsbox {
+    order: 10;
+    flex: 1 1 100%;
+    width: auto;
+    max-width: none;
+  }
+
+  .ohead .clock {
     display: none;
   }
 
-  body.office #side .szt {
+  /* one line: ☰, page name (shortened with … if needed), business, then POS / Sign out at the
+     right edge; the search goes on the line under it */
+  .ohead > .sp {
     display: none;
   }
 
-  body.office #side .szone {
-    display: flex;
-    padding: 2px;
-    margin: 0;
-  }
-
-  body.office #side .bizseg {
-    display: flex;
-    flex-direction: row;
-    margin: 0 6px 0 0;
-  }
-
-  body.office #side .bizseg button {
-    padding: 4px 8px;
-  }
-
-  body.office #side .szone,
-  body.office #side .sgrp,
-  body.office #side .bizseg {
-    flex-direction: row;
-    flex-wrap: nowrap;
-    align-items: center;
-    margin: 0;
-    gap: 2px;
-  }
-
-  body.office #side button {
+  .ohead > h1 {
+    flex: 1 1 auto;
+    min-width: 0;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  body.office #side .sback {
-    margin-top: 0;
+  .ohead > .oacts {
+    flex: none;
   }
 
   /* headers and button rows wrap instead of running off the screen */
@@ -153,14 +171,193 @@
 
 @media (max-width: 599px) {
   /* phones: one column everywhere, bigger touch targets */
-  /* product results on the sale screen: narrower code and number columns so the name has room */
-  .rth,
+  /* product results on the sale screen: two lines per product. Name and price on top,
+     code · company · unit · stock in small grey text under it; no column headings */
+  .restable .rth {
+    display: none;
+  }
+
   .rtr,
-  .restable.kt .rth,
   .restable.kt .rtr {
-    grid-template-columns: 52px minmax(0, 1fr) 40px 52px 60px;
-    gap: 6px;
+    grid-template-columns: auto auto auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'nm nm nm nm nm pr'
+      'cd co un st . .';
+    gap: 2px 8px;
+    padding: 9px 12px;
+    align-items: baseline;
+  }
+
+  .rtr .nm {
+    grid-area: nm;
+    font-size: 13.5px;
+  }
+
+  .rtr .n.b {
+    grid-area: pr;
+    font-size: 14px;
+  }
+
+  .rtr .cd,
+  .rtr .co,
+  .rtr .un,
+  .rtr .n:not(.b) {
+    font-size: 11.5px;
+    color: var(--muted);
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .rtr .cd {
+    grid-area: cd;
+  }
+
+  .rtr .co {
+    grid-area: co;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 110px;
+  }
+
+  .rtr .un {
+    grid-area: un;
+  }
+
+  .rtr .n:not(.b) {
+    grid-area: st;
+  }
+
+  .rtr .n:not(.b)::before {
+    content: 'Stock ';
+  }
+
+  /* phones: a counter list that is still too wide after wrapping between words scrolls sideways on its
+     own (the table itself scrolls, so the screen's type-to-search lists are not cut off) */
+  #view .scr table {
+    display: block;
+    overflow-x: auto;
+  }
+
+  /* report cards (Sales & insights and the rest): a card's heading row puts the title, and a
+     period switch, on a line of their own; the buttons and date boxes follow under them */
+  #view .sb {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* a line of words beside buttons (counts, dates) gets its own line above them */
+  #view .sb > span.muted {
+    flex: 1 1 100%;
+  }
+
+  /* Excel / PDF and similar button groups wrap instead of running off the card */
+  #view .exp {
+    flex-wrap: wrap;
+  }
+
+  .card > .sb > h3,
+  .card > .sb > .seg {
+    flex: 1 1 100%;
+  }
+
+  .card > .sb > .seg button {
+    flex: 1;
+    justify-content: center;
+    white-space: nowrap;
+  }
+
+  .card > .sb > .seg button small {
+    display: none;
+  }
+
+  /* counter screen headings (Stock, Branch transfers…): the title on its own line, the
+     buttons under it */
+  .scrh {
+    flex-wrap: wrap;
+  }
+
+  .scrh > h2 {
+    flex: 1 1 100%;
+  }
+
+  .scrh > .flex {
+    flex-wrap: wrap;
+  }
+
+  /* a tick box stays beside its words instead of on a line of its own */
+  label.flex:has(> input[type='checkbox']) {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+
+  label.flex > input[type='checkbox'] {
+    flex: none;
+    margin-top: 2px;
+  }
+
+  /* a small field that only holds a button (+ New account): as wide as its button */
+  .fld.xs:has(> .btn) {
+    max-width: none;
+    flex: 0 0 auto;
+  }
+
+  /* tables: fitPhoneTables() (core.js) marks each column by its longest text. Long text keeps
+     a readable width, short columns and numbers stay on one line; a table still too wide
+     scrolls sideways inside its card */
+  #view td.fitw {
+    min-width: 160px;
+  }
+
+  #view th.fitn,
+  #view td.fitn {
+    white-space: nowrap;
+  }
+
+  #view table th.n,
+  #view table td.n {
+    white-space: nowrap;
+  }
+
+  /* Khosa Traders "1 Customer" box: title and + New on the first line, the customer box
+     across the whole width under them, what the customer owes under that */
+  .custfirst {
+    flex-wrap: wrap;
+  }
+
+  .custfirst > .btn {
+    margin-left: auto;
+  }
+
+  .custfirst .combo {
+    order: 5;
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .custfirst #bcinfo {
+    order: 6;
+    flex: 1 1 100%;
+  }
+
+  .custfirst #bcinfo:empty {
+    display: none;
+  }
+
+  /* "Often sold": one line that slides sideways instead of six lines of buttons */
+  .often {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .often > * {
+    flex: none;
+  }
+
+  .often button {
+    padding: 5px 11px;
     font-size: 12px;
+    max-width: 200px;
   }
 
   #view {
@@ -176,9 +373,82 @@
     min-height: 34px;
   }
 
+  /* counter header on a phone: logo, name and the buttons share the first line; the shop name
+     shortens with … before a button would wrap */
+  .chead {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .chead .cbrand {
+    flex: 1 1 auto;
+    gap: 7px;
+  }
+
+  .chead .cbrand > div {
+    min-width: 0;
+  }
+
+  .chead img.lg {
+    width: 32px;
+    height: 32px;
+  }
+
+  .chead .cbrand .bn,
+  .chead .cbrand .brn {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chead > .sp {
+    display: none;
+  }
+
+  .chead > .obtn,
+  .chead > .btn {
+    flex: none;
+    padding: 6px 10px;
+    font-size: 12.5px;
+  }
+
+  /* phones: the business badge leaves the header (the menu shows which business is open) so the
+     buttons fit beside the page name */
+  .ohead > .obiz {
+    display: none;
+  }
+
+  .ohead .oacts .btn,
+  .ohead .oacts .obtn {
+    padding: 6px 10px;
+  }
+
   #gsearch,
   .gsearch {
     min-width: 0;
     width: 100%;
   }
+}
+
+/* the menu button and the dark cover behind the open drawer: phones and tablets only */
+.hamb {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 20px;
+  cursor: pointer;
+  flex: none;
+}
+
+#sidebg {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  background: rgba(0, 0, 0, 0.35);
 }

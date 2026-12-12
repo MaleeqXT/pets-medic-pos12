@@ -307,7 +307,10 @@ new MutationObserver(() =>
 function openModal(h) {
   const modal = document.getElementById("modal");
   modal.className = "modal"; // drop "wide" left by an earlier pop-up
-  modal.innerHTML = h;
+  // × in the top corner, like a Bootstrap modal (Cancel for a question)
+  modal.innerHTML =
+    `<button type="button" class="modal-x" aria-label="Close" onclick="closeModal()">${icon("x-lg")}</button>` +
+    h;
   document.getElementById("modalbg").classList.add("show");
 }
 function closeModal() {
@@ -1003,8 +1006,109 @@ async function tryPin() {
 }
 // Bumped on every render, so a screen that is still loading can tell it has been replaced.
 let renderSeq = 0;
+// Phones and tablets (below 900px, responsive.css): the admin menu is a drawer opened by ☰.
+function toggleSide(open) {
+  const on = open === undefined ? !document.body.classList.contains("side-open") : !!open;
+  document.body.classList.toggle("side-open", on);
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.body.classList.contains("side-open")) toggleSide(false);
+});
+// A tab row that scrolls sideways (phones, scrollbars hidden) keeps its selected tab in sight.
+// Phones: a table is too narrow for every column, so the browser squeezes long names to one
+// word per line while short columns (time, code) keep spare room. Mark each column by the
+// longest text in it: long ones (.fitw) keep a readable width, short ones (.fitn) stay on one
+// line; the table then scrolls sideways inside its card if it is still too wide.
+function fitPhoneTables() {
+  if (window.innerWidth >= 600) return;
+  document.querySelectorAll("#view table").forEach((t) => {
+    const key = t.rows.length + ":" + (t.rows[1]?.textContent.length || 0);
+    if (t.dataset.fit === key) return;
+    t.dataset.fit = key;
+    const longest = [];
+    for (const r of t.rows)
+      [...r.cells].forEach((c, i) => {
+        if (c.colSpan > 1) return;
+        longest[i] = Math.max(longest[i] || 0, c.textContent.trim().length);
+      });
+    for (const r of t.rows)
+      [...r.cells].forEach((c, i) => {
+        if (c.colSpan > 1 || c.querySelector("input, select, textarea")) return;
+        c.classList.toggle("fitw", longest[i] > 22);
+        c.classList.toggle("fitn", longest[i] <= 16);
+      });
+  });
+}
+let fitTimer = 0;
+new MutationObserver(() => {
+  clearTimeout(fitTimer);
+  fitTimer = setTimeout(() => {
+    fitPhoneTables();
+    scrollHints();
+  }, 60);
+}).observe(document.documentElement, { childList: true, subtree: true });
+window.addEventListener("resize", () => setTimeout(fitPhoneTables, 60));
+
+// Tab rows that slide sideways (phones): an arrow at an edge that has more tabs past it.
+const HINT_ROWS = ".seg.groups, .ctabs, .often";
+function scrollHints() {
+  document.querySelectorAll(HINT_ROWS).forEach((row) => {
+    const more = row.scrollWidth - row.clientWidth > 2;
+    row.classList.toggle("more-l", more && row.scrollLeft > 2);
+    row.classList.toggle("more-r", more && row.scrollLeft + row.clientWidth < row.scrollWidth - 2);
+    if (more && !row.style.getPropertyValue("--hintbg")) {
+      // the arrow's fade uses the colour behind the row
+      let p = row.parentElement,
+        bg = "";
+      while (p && (!bg || bg === "rgba(0, 0, 0, 0)" || bg === "transparent")) {
+        bg = getComputedStyle(p).backgroundColor;
+        p = p.parentElement;
+      }
+      row.style.setProperty("--hintbg", bg || "#fff");
+    }
+  });
+}
+document.addEventListener(
+  "scroll",
+  (e) => {
+    if (e.target.matches?.(HINT_ROWS)) scrollHints();
+  },
+  true,
+);
+// tapping the arrow slides the row about two thirds of its width
+document.addEventListener(
+  "click",
+  (e) => {
+    const row = e.target.closest?.(HINT_ROWS);
+    if (!row) return;
+    const r = row.getBoundingClientRect();
+    let dir = 0;
+    if (row.classList.contains("more-r") && e.clientX > r.right - 34) dir = 1;
+    else if (row.classList.contains("more-l") && e.clientX < r.left + 34) dir = -1;
+    if (!dir) return;
+    e.preventDefault();
+    e.stopPropagation();
+    row.scrollBy({ left: dir * row.clientWidth * 0.66, behavior: "smooth" });
+  },
+  true,
+);
+window.addEventListener("resize", () => setTimeout(scrollHints, 80));
+
+function revealActiveTabs() {
+  document.querySelectorAll(".seg.groups, .pills, .ctabs").forEach((row) => {
+    const on = row.querySelector("button.on");
+    if (!on || row.scrollWidth <= row.clientWidth) return;
+    const left =
+      on.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft;
+    if (left < row.scrollLeft || left + on.offsetWidth > row.scrollLeft + row.clientWidth)
+      row.scrollLeft = Math.max(0, left - 12);
+  });
+  scrollHints();
+}
 function render() {
   if (!appData) return;
+  setTimeout(revealActiveTabs, 60);
+  setTimeout(revealActiveTabs, 500); // owner pages draw after reading the books
   renderSeq++;
   const side = document.getElementById("side"),
     bar = document.getElementById("bar"),
@@ -1012,6 +1116,7 @@ function render() {
   document.body.classList.toggle("office", mode === "office");
   document.body.classList.toggle("kt", isKT());
   document.body.classList.remove("auth-page");
+  toggleSide(false); // picking a page (or anything that redraws) closes the phone menu drawer
   side.innerHTML = "";
   bar.innerHTML = "";
   v.innerHTML = "";
@@ -1104,7 +1209,8 @@ function render() {
     const cur = ONAV.flatMap((g) => g[1]).find(navOn);
     bar.appendChild(
       makeElement(`<header class="ohead">
-        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz">${comparing ? "Both businesses" : escapeHtml(bizName(bizF))}</span><span class="sp"></span>${authInfo?.required ? `<button type="button" id="modeBtn" class="btn pos-shortcut" onclick="openPos()">${icon("cart3")} POS</button>` : ""}<label class="gsbox" title="Find a customer, supplier, product or record number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search customer, product, bill # …" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><span id="clock" class="clock">${clockNow()}</span>${authInfo?.required ? '<button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button>' : ""}</header>`),
+        <button type="button" class="hamb" aria-label="Menu" title="Menu" onclick="toggleSide()">${icon("list")}</button>
+        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz">${comparing ? "Both businesses" : escapeHtml(bizName(bizF))}</span><span class="sp"></span><label class="gsbox" title="Find a customer, supplier, product or record number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search customer, product, bill # …" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><span id="clock" class="clock">${clockNow()}</span>${authInfo?.required ? `<span class="oacts"><button type="button" id="modeBtn" class="btn pos-shortcut" onclick="openPos()">${icon("cart3")} POS</button><button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button></span>` : ""}</header>`),
     );
     office(v);
   }

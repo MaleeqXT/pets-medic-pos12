@@ -134,3 +134,33 @@ test('only the owner can use the sheet; the screen is wired in', () => {
   const html = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
   assert.match(html, /owner-pricesheet\.js/);
 });
+
+test('product form: blank or taken code gets the next free code, nothing refused', () => {
+  const { db, a, row } = seed();
+  const r1 = master.saveProductFromForm(db, now, { name: 'Dog lead', business: 'pets_medic' });
+  assert.equal(r1.code, '1001');
+  assert.equal(r1.codeChanged, true);
+  const r2 = master.saveProductFromForm(db, now, {
+    code: 'F1',
+    name: 'Cat litter',
+    business: 'pets_medic',
+  });
+  assert.equal(r2.code, '1002', 'a new product with a taken code gets a free one');
+  assert.equal(row(a).name, 'Cat food 1kg', 'the existing product is untouched');
+  const r3 = master.saveProductFromForm(db, now, {
+    code: '777',
+    name: 'Bowl',
+    business: 'pets_medic',
+  });
+  assert.deepEqual([r3.code, r3.codeChanged], ['777', false]);
+  const r4 = master.saveProductFromForm(db, now, {
+    ...row(a),
+    id: a,
+    code: '777',
+    company: 'Royal',
+  });
+  assert.equal(r4.code, 'F1', 'an edit to a taken code keeps its own code');
+  assert.equal(master.nextProductCode(db), '1003');
+  // the strict save (price sheet, imports) still refuses
+  assert.throws(() => master.saveProduct(db, now, { code: 'F1', name: 'x' }), /already exists/);
+});

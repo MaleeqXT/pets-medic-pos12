@@ -14,6 +14,12 @@ body.kt {
   --acc3: #1e3a8a;
   --accsh: rgba(29, 78, 216, 0.5);
   --accsh2: rgba(29, 78, 216, 0.32);
+  /* every green of The Pets Medic turns blue for Khosa Traders, counter and admin alike:
+     buttons, selected rows, the Recovery colour */
+  --brand: #1d4ed8;
+  --brand2: #2563eb;
+  --rec: #1d4ed8;
+  --sel: #e6edfd;
 }
 
 body:not(.office) {
@@ -47,6 +53,25 @@ body:not(.office) {
 .cbrand {
   padding-right: 12px;
   border-right: 1px solid #e3e1da;
+}
+
+/* narrower windows (owner, 2026-12-12): logo on the left and the Admin / Dashboard / Sign out
+   buttons on the right of the same line; the tabs take the whole line under them */
+@media (max-width: 1099px) {
+  .chead > .sp {
+    flex: 1;
+  }
+
+  .chead > .ctabs {
+    order: 5;
+    flex: 1 1 100%;
+  }
+
+  .chead .cbrand {
+    border-right: none;
+    padding-right: 0;
+    min-width: 0;
+  }
 }
 
 .lg {
@@ -385,7 +410,7 @@ body.office main {
 
 .cmbcards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
   gap: 12px;
   margin-top: 10px;
 }
@@ -498,4 +523,12 @@ body.office main {
   font-size: 12px;
   color: var(--sec);
   padding: 6px 8px;
+}
+
+/* admin header: POS and Sign out always side by side at the right */
+.oacts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }

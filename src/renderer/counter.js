@@ -615,7 +615,7 @@ function saleScreen(v) {
       <label class="srch"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
         <input id="q" placeholder="Search product name or code" autocomplete="off" aria-label="Search product"><span class="hk">${icon("arrow-up")} ${icon("arrow-down")} move · Enter adds</span></label>
           <div class="restable${kt ? " kt" : ""}">
-            <div class="rth"><span>Code</span><span>Product</span>${kt ? '<span class="co">Company</span>' : ""}<span>Unit</span><span class="n">In stock</span><span class="n">Price</span>
+            <div class="rth"><span>Code</span><span>Product</span>${kt ? '<span class="co">Company</span>' : ""}<span>Unit</span><span class="n" title="In stock">Stock</span><span class="n">Price</span>
             </div>
             <div class="scroll" id="res"></div>
           </div>

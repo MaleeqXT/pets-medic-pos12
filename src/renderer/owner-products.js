@@ -104,11 +104,10 @@ function editProduct(id) {
     p.avgCost > 0 ? Math.round(p.avgCost * (1 + (appData.settings.retailMarkup || 0) / 100)) : 0;
   openModal(`<h3>${id ? "Edit" : "New"} product</h3>
     <div class="row">
-      <div class="fld sm"><label>Code</label><input id="fid" value="${escapeHtml(p.code)}"></div>
+      <div class="fld sm"><label>Code</label><input id="fid" value="${escapeHtml(p.code)}" placeholder="auto"></div>
       <div class="fld"><label>Name</label><input id="fn" value="${escapeHtml(p.name)}"></div>
     </div>
     <div class="row u-mt6">
-      <div class="fld"><label>Company</label><input id="fc" value="${escapeHtml(p.company)}"></div>
       <div class="fld sm"><label>Unit</label><input id="fu" list="fulist" value="${escapeHtml(p.unit || "PCS")}" oninput="unitHint()"><datalist id="fulist">${unitChoices()
         .map((u) => `<option value="${escapeHtml(u)}">`)
         .join("")}</datalist></div>
@@ -124,8 +123,6 @@ function editProduct(id) {
     </div>
     <div class="row u-mt6">
       <div class="fld sm"><label>Price <span class="perunit"></span></label><input id="fr" type="number" value="${p.retail}"></div>
-      <div class="fld sm"><label>Trade price <span class="perunit"></span></label><input id="ftp" type="number" value="${p.tp || 0}"></div>
-      <div class="fld sm"><label>Low alert <span class="inunit"></span></label><input id="fl" type="number" value="${p.lowAlert != null ? p.lowAlert : ""}" placeholder="${appData.settings.lowStock}"></div>
     </div>
   ${
     p.counted || id
@@ -173,25 +170,32 @@ function unitHint() {
 async function saveProduct(id) {
   const g = (x) => document.getElementById(x);
   const base = id ? prod(id) : {};
-  const lv = g("fl").value.trim();
+  // Only the name is needed: point at the box instead of showing an error.
+  const name = g("fn").value.trim();
+  if (!name) {
+    g("fn").focus();
+    g("fn").placeholder = "Type the product name";
+    return;
+  }
+  // Company, trade price and low alert are not on the form (owner, 2026-12-12): an edit keeps
+  // what the product already has, a new product starts without them.
   const payload = productPayload(base, {
     id: id || undefined,
     code: g("fid").value.trim(),
-    name: g("fn").value.trim(),
-    company: g("fc").value.trim(),
+    name,
     unit: g("fu").value.trim() || "PCS",
     business: g("fb").value,
-    sale_price: +g("fr").value || 0,
-    trade_price: +g("ftp").value || 0,
-    low_alert: lv === "" ? null : +lv,
+    sale_price: Math.max(0, +g("fr").value || 0),
     is_service: g("fs").checked,
     active: g("fa").checked,
-    opening_qty: g("foq") ? +g("foq").value || 0 : 0,
-    opening_cost: g("foc") ? +g("foc").value || 0 : 0,
+    opening_qty: g("foq") ? Math.max(0, +g("foq").value || 0) : 0,
+    opening_cost: g("foc") ? Math.max(0, +g("foc").value || 0) : 0,
+    _form: true,
   });
-  if (await call("saveProduct", payload)) {
+  const r = await call("saveProduct", payload);
+  if (r) {
     closeModal();
-    toast("✓ Saved");
+    toast(r.codeChanged ? `✓ Saved as code ${r.code}` : "✓ Saved");
     await refresh();
     render();
   }

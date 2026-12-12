@@ -49,7 +49,17 @@ const COUNTER_USER_ID = 1;
 
 // shared: the web version (src/web/server.js) calls this once per browser session and passes one
 // object, so every session uses the same sync service.
-function registerIpc(db, { dbPath, backupDir, shared = null, branchMySql = null, requireLogin = true, useLaravelLogin = false }) {
+function registerIpc(
+  db,
+  {
+    dbPath,
+    backupDir,
+    shared = null,
+    branchMySql = null,
+    requireLogin = true,
+    useLaravelLogin = false,
+  },
+) {
   // Branch files brought in from the other branches live next to the database.
   const branchDir = path.join(path.dirname(dbPath), 'branches');
   const branchFileStatus = () => branches.fileStatus(branchDir, db);
@@ -63,9 +73,12 @@ function registerIpc(db, { dbPath, backupDir, shared = null, branchMySql = null,
   };
   const isSignedIn = () => {
     if (!signedInUser) return false;
-    const current = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(signedInUser.id);
+    const current = db
+      .prepare('SELECT * FROM users WHERE id = ? AND active = 1')
+      .get(signedInUser.id);
     if (
-      !current || current.pin_hash !== signedInUser.pin_hash ||
+      !current ||
+      current.pin_hash !== signedInUser.pin_hash ||
       staff.roleOf(db, current) !== signedInUser.staffRole ||
       (signedInUser.staffRole !== 'owner' && !staff.loginsOn(db))
     ) {
@@ -83,7 +96,10 @@ function registerIpc(db, { dbPath, backupDir, shared = null, branchMySql = null,
     clearSession();
     const user = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(id);
     const role = staff.roleOf(db, user);
-    if (!user || (role !== 'owner' && (!['manager', 'cashier'].includes(role) || !staff.loginsOn(db)))) {
+    if (
+      !user ||
+      (role !== 'owner' && (!['manager', 'cashier'].includes(role) || !staff.loginsOn(db)))
+    ) {
       return false;
     }
     startSession({ ...user, staffRole: role });
@@ -99,7 +115,9 @@ function registerIpc(db, { dbPath, backupDir, shared = null, branchMySql = null,
     people: !useLaravelLogin && staff.loginsOn(db) ? staff.counterPeople(db) : [],
   });
   const publicChannels = new Set(['db:authStatus', 'db:signIn']);
-  const loginAttempts = shared ? (shared.loginAttempts ??= { count: 0, until: 0 }) : { count: 0, until: 0 };
+  const loginAttempts = shared
+    ? (shared.loginAttempts ??= { count: 0, until: 0 })
+    : { count: 0, until: 0 };
   const actor = () => officeUser || counterUser;
   // Writes that need a person once the owner has switched staff logins on.
   const NEED_PERSON = new Set([
@@ -131,7 +149,8 @@ function registerIpc(db, { dbPath, backupDir, shared = null, branchMySql = null,
     return c;
   };
   const requireOffice = () => {
-    if (!officeUser) throw new Error(useLaravelLogin ? 'Admin access required.' : 'Owner PIN required');
+    if (!officeUser)
+      throw new Error(useLaravelLogin ? 'Admin access required.' : 'Owner PIN required');
   };
   // Staff and salaries: the owner only (a manager may open the other admin pages).
   const requireOwner = () => {
@@ -173,11 +192,13 @@ function registerIpc(db, { dbPath, backupDir, shared = null, branchMySql = null,
       loginAttempts.count = 0;
       loginAttempts.until = now + 60_000;
     }
-    if (loginAttempts.count >= 5) throw new Error('Too many attempts. Wait a minute and try again.');
+    if (loginAttempts.count >= 5)
+      throw new Error('Too many attempts. Wait a minute and try again.');
     let user = null;
     if (typeof pin === 'string' && /^\d{4,8}$/.test(pin)) {
       if (staffId == null) user = staff.verifyAdminPin(db, pin);
-      else if (Number.isSafeInteger(staffId) && staff.loginsOn(db)) user = staff.verifyCounterPin(db, staffId, pin);
+      else if (Number.isSafeInteger(staffId) && staff.loginsOn(db))
+        user = staff.verifyCounterPin(db, staffId, pin);
     }
     if (!user) {
       loginAttempts.count++;
@@ -194,7 +215,8 @@ function registerIpc(db, { dbPath, backupDir, shared = null, branchMySql = null,
   });
   handle('db:setWorkspace', (workspace) => {
     if (!['office', 'counter'].includes(workspace)) throw new Error('Unknown workspace.');
-    if (workspace === 'office' && !adminRole(signedInUser)) throw new Error('Admin access required.');
+    if (workspace === 'office' && !adminRole(signedInUser))
+      throw new Error('Admin access required.');
     officeUser = workspace === 'office' ? signedInUser : null;
     return authInfo();
   });
@@ -425,7 +447,11 @@ function registerIpc(db, { dbPath, backupDir, shared = null, branchMySql = null,
   });
   handle('db:saveProduct', (p) => {
     requireOffice();
-    return master.saveProduct(db, Number(p.opening_qty) > 0 ? openingCtx() : ctx(), p);
+    // Opening stock is dated at the cut-off; before a cut-off is set it is dated now instead of
+    // refusing the product (owner, 2026-12-12: the form must not give errors).
+    const opening = Number(p.opening_qty) > 0 && master.getCutoff(db) ? openingCtx() : ctx();
+    if (p && p._form) return master.saveProductFromForm(db, opening, p);
+    return master.saveProduct(db, opening, p);
   });
   // The in-app price sheet: all edited rows in one go, after a backup (like an Excel import).
   handle('db:saveProductSheet', (list) => {
@@ -1226,7 +1252,12 @@ function registerIpc(db, { dbPath, backupDir, shared = null, branchMySql = null,
     shell.showItemInFolder(file);
     return file;
   });
-  return { isSignedIn, bindLaravelUser, clearSession, userId: () => isSignedIn() ? signedInUser.id : null };
+  return {
+    isSignedIn,
+    bindLaravelUser,
+    clearSession,
+    userId: () => (isSignedIn() ? signedInUser.id : null),
+  };
 }
 
 module.exports = { registerIpc };
