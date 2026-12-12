@@ -7,6 +7,7 @@ const transactions = require('./transactions');
 const { PostingError, assertBusiness } = require('./ledger');
 const { getSetting, setSetting, getUi } = require('./state');
 const { hashPin } = require('./migrations');
+const productFields = require('./productfields');
 const units = require('../units');
 
 const bool = (v) => (v === true || /^(y|yes|true|1)$/i.test(String(v ?? '').trim()) ? 1 : 0);
@@ -63,6 +64,13 @@ function logProductChanges(db, ctx, id, old, row, source) {
       b = txt(row[f]);
     const same = a === b || (a != null && b != null && !isNaN(a) && !isNaN(b) && +a === +b);
     if (!same) ins.run(id, f, a, b, ctx ? ctx.user_id : null, src, at);
+  }
+  const was = JSON.parse(old.extra || '{}'),
+    is = JSON.parse(row.extra || '{}');
+  for (const f of productFields.listFields(db)) {
+    const a = txt(was[f.key]),
+      b = txt(is[f.key]);
+    if (a !== b) ins.run(id, f.name, a, b, ctx ? ctx.user_id : null, src, at);
   }
 }
 
@@ -163,6 +171,8 @@ function saveProduct(db, ctx, p) {
     const dup = db.prepare('SELECT id FROM products WHERE code = ?').get(code);
     let id = p.id ? Number(p.id) : null;
     if (dup && dup.id !== id) throw new PostingError(`Product code "${code}" already exists`);
+    const before = id ? db.prepare('SELECT extra FROM products WHERE id = ?').get(id) : null;
+    row.extra = productFields.mergeValues(productFields.listFields(db), before?.extra, p.extra);
 
     if (id) {
       const old = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
@@ -178,7 +188,7 @@ function saveProduct(db, ctx, p) {
       db.prepare(
         `UPDATE products SET code=@code, name=@name, urdu_name=@urdu_name, company=@company, category=@category,
         unit=@unit, sell_by_weight=@sell_by_weight, sale_price=@sale_price, trade_price=@trade_price, low_alert=@low_alert,
-        expiry_req=@expiry_req, is_service=@is_service, business=@business, active=@active WHERE id=@id`,
+        expiry_req=@expiry_req, is_service=@is_service, business=@business, active=@active, extra=@extra WHERE id=@id`,
       ).run({ ...row, id });
       logProductChanges(db, ctx, id, old, row, p._source);
     } else {
@@ -186,8 +196,8 @@ function saveProduct(db, ctx, p) {
         db
           .prepare(
             `INSERT INTO products (code, name, urdu_name, company, category, unit, sell_by_weight, sale_price,
-        trade_price, low_alert, expiry_req, is_service, business, active) VALUES (@code, @name, @urdu_name, @company, @category,
-        @unit, @sell_by_weight, @sale_price, @trade_price, @low_alert, @expiry_req, @is_service, @business, @active)`,
+        trade_price, low_alert, expiry_req, is_service, business, active, extra) VALUES (@code, @name, @urdu_name, @company, @category,
+        @unit, @sell_by_weight, @sale_price, @trade_price, @low_alert, @expiry_req, @is_service, @business, @active, @extra)`,
           )
           .run(row).lastInsertRowid,
       );
@@ -203,6 +213,61 @@ function saveProduct(db, ctx, p) {
       });
     }
     return id;
+  })();
+}
+
+/** Does any record in any table point at this row? */
+function isReferenced(db, table, id) {
+  return db
+    .prepare(
+      `SELECT m.name AS tbl, f."from" AS col FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+       WHERE m.type = 'table' AND f."table" = ?`,
+    )
+    .all(table)
+    .some((l) => db.prepare(`SELECT 1 FROM "${l.tbl}" WHERE "${l.col}" = ? LIMIT 1`).get(id));
+}
+
+/**
+ * Delete on the Products page. A product nothing was ever recorded for is erased. One that is on
+ * a bill, in stock or in the change log stays in the books (they are never rewritten) and is only
+ * switched off: it leaves the list and every search, and can be put back.
+ */
+function deleteProduct(db, ctx, id) {
+  return db.transaction(() => {
+    const p = db.prepare('SELECT * FROM products WHERE id = ?').get(Number(id));
+    if (!p) throw new PostingError('Product not found');
+    const used = isReferenced(db, 'products', p.id);
+
+    if (!used) db.prepare('DELETE FROM products WHERE id = ?').run(p.id);
+    else if (p.active) {
+      db.prepare('UPDATE products SET active = 0 WHERE id = ?').run(p.id);
+      logProductChanges(db, ctx, p.id, p, { ...p, active: 0 }, 'form');
+    }
+    return { code: p.code, name: p.name, erased: !used };
+  })();
+}
+
+/**
+ * Delete a customer or supplier. Refused while money is owed either way: the account would leave
+ * the lists with the debt on it. One with no record at all is erased; one with any bill, payment,
+ * pet or note stays in the books and is only switched off, and can be put back.
+ */
+function deleteParty(db, id) {
+  return db.transaction(() => {
+    const p = db.prepare('SELECT * FROM parties WHERE id = ?').get(Number(id));
+    if (!p) throw new PostingError('Account not found');
+    const owed = db
+      .prepare('SELECT account, sum(debit) - sum(credit) AS b FROM ledger WHERE party_id = ? GROUP BY account')
+      .all(p.id)
+      .find((r) => Math.abs(r.b) >= 0.5);
+    if (owed)
+      throw new PostingError(
+        `${p.name} still has a balance of Rs ${Math.round(Math.abs(owed.b)).toLocaleString('en-US')}. Settle it first, then delete the account`,
+      );
+    const erased = !isReferenced(db, 'parties', p.id);
+    if (erased) db.prepare('DELETE FROM parties WHERE id = ?').run(p.id);
+    else db.prepare('UPDATE parties SET active = 0 WHERE id = ?').run(p.id);
+    return { name: p.name, type: p.type, erased };
   })();
 }
 
@@ -313,6 +378,7 @@ function importProducts(db, ctx, rows, { dryRun = false, defaultBusiness = null 
     }
 
     const seen = new Set();
+    const ownFields = productFields.listFields(db);
     rows.forEach((raw, i) => {
       const m = normKeys(raw),
         line = i + 2; // +2: header row, 1-based
@@ -397,14 +463,28 @@ function importProducts(db, ctx, rows, { dryRun = false, defaultBusiness = null 
           `already belongs to ${existing.business} with stock history: business cannot change`,
         );
 
+      // the owner's own fields, when the file has their columns
+      const extra = {};
+      for (const f of ownFields) {
+        const column = productFields.fieldKey(f.name);
+        if (!Object.hasOwn(m, column)) continue;
+        try {
+          extra[f.key] = productFields.cleanValue(f, m[column]);
+        } catch (e) {
+          warn(`${e.message}: "${m[column]}" left out`);
+        }
+      }
+
       try {
         const id = saveProduct(db, ctx, {
           _source: 'import',
+          extra,
           id: existing?.id,
           code,
           name,
           urdu_name: m.urdu_name,
-          company: m.company,
+          // the template has no company column (owner, 2026-12-12): a file without it keeps the company
+          company: Object.hasOwn(m, 'company') ? m.company : existing?.company,
           category: m.category,
           unit,
           sale_price: toNum(m.sale_price) || 0,
@@ -810,6 +890,8 @@ module.exports = {
   logMessage,
   saveProduct,
   saveProductFromForm,
+  deleteProduct,
+  deleteParty,
   nextProductCode,
   saveProductSheet,
   productChanges,

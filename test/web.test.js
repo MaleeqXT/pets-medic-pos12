@@ -8,21 +8,30 @@ const path = require('node:path');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
 
+const access = require('../src/main/access');
+const { defaultRoles } = require('../src/access/permissions.json');
+
 const PORT = 5197;
 const BASE = `http://127.0.0.1:${PORT}`;
 
 async function startServer(t) {
-  const sessions = new Map();
+  const sessions = new Map(); // token -> the account as Laravel describes it
+  const requests = []; // user-management calls that reached Laravel
   const laravel = http.createServer((req, res) => {
     const token = (req.headers.cookie || '').split('=')[1];
-    const id = sessions.get(token);
-    if (!id) return res.writeHead(401).end();
+    const account = sessions.get(token);
+    if (!account) return res.writeHead(401).end();
     if (req.url === '/logout' && req.method === 'POST' && req.headers['x-csrf-token'] === token) {
       sessions.delete(token);
       return res.writeHead(204).end();
     }
-    if (req.url !== '/pos/session') return res.writeHead(404).end();
-    return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ posUserId: id, csrfToken: token }));
+    if (req.url !== '/pos/session') {
+      const ok = req.headers['x-csrf-token'] === token && account.permissions.includes('users.view');
+      requests.push(`${req.method} ${req.url}`);
+      const answer = ok ? { name: 'New person', username: 'new' } : { message: 'Not for this role.' };
+      return res.writeHead(ok ? 200 : 403, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+    }
+    return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ...account, csrfToken: token }));
   });
   await new Promise((resolve) => laravel.listen(0, '127.0.0.1', resolve));
   t.after(() => laravel.close());
@@ -48,8 +57,18 @@ async function startServer(t) {
     proc.stderr.on('data', (d) => (out += d));
     proc.on('exit', () => reject(new Error('server stopped: ' + out)));
   });
-  return { sessions };
+  return { sessions, requests };
 }
+
+const ADMIN = { posUserId: 2, name: 'Owner', username: 'admin', role: 'Admin', permissions: access.ALL };
+const CASHIER = {
+  posUserId: null,
+  posKey: '0b0f7a0e-6f0e-4c1c-9b53-3f1f4a1d2c3b',
+  name: 'Test cashier',
+  username: 'till',
+  role: 'Cashier',
+  permissions: defaultRoles.Cashier,
+};
 
 // A browser: keeps its own cookies.
 function browser(initialCookie = '') {
@@ -71,7 +90,7 @@ function browser(initialCookie = '') {
 }
 
 test('the app runs in a browser: pages, sign-in, workspaces and downloads', async (t) => {
-  const { sessions } = await startServer(t);
+  const { sessions, requests } = await startServer(t);
 
   // The address opens the app, and the page carries the web bridge.
   const home = await fetch(`${BASE}/`, { redirect: 'manual' });
@@ -139,13 +158,20 @@ test('the app runs in a browser: pages, sign-in, workspaces and downloads', asyn
   assert.match(beforeLogin, new RegExp(`^pmsid_${PORT}=`));
   assert.equal((await a('state')).code, 'AUTH_REQUIRED');
   assert.equal((await a('signIn', null, '1234')).ok, false);
-  sessions.set('admin-test-session', 2);
+  sessions.set('admin-test-session', ADMIN);
   a.authenticate('admin-test-session');
   const login = await a('authStatus');
   assert.equal(login.data.workspace, 'office');
   assert.notEqual(a.cookie(), beforeLogin);
   assert.equal((await browser(beforeLogin)('state')).code, 'AUTH_REQUIRED');
   const st = await a('state');
+  assert.equal(st.outOfDate, false); // started after the last code change: no restart notice
+  // Excel products need no cut-off date: the opening stock is dated today and the preview says so
+  const sheet = [{ code: 'XL1', name: 'From Excel', business: 'PM', opening_stock: 4, cost: 10, sale_price: 20 }];
+  const preview = await a('importProducts', sheet, { dryRun: true });
+  assert.equal(preview.ok, true, preview.error);
+  assert.equal(preview.data.opened, 1);
+  assert.match(preview.data.warnings[0].msg, /No cut-off date/);
   assert.equal(st.ok, true);
   assert.ok(st.data && typeof st.data === 'object');
 
@@ -191,13 +217,42 @@ test('the app runs in a browser: pages, sign-in, workspaces and downloads', asyn
   assert.equal((await a('trialBalance', {})).ok, false);
   assert.equal((await a('setWorkspace', 'office')).data.workspace, 'office');
 
-  assert.equal((await a('saveStaff', { name: 'Test cashier', role: 'cashier', business: 'pets_medic', pin: '6789' })).ok, true);
-  assert.equal((await a('setLogins', true)).ok, true);
-  sessions.set('cashier-test-session', 3);
+  // A cashier account: its own screens only, and no cost figures.
+  sessions.set('cashier-test-session', CASHIER);
   b.authenticate('cashier-test-session');
-  assert.equal((await b('authStatus')).data.workspace, 'counter');
+  const till = (await b('authStatus')).data;
+  assert.equal(till.workspace, 'counter');
+  assert.deepEqual(till.permissions, CASHIER.permissions);
+  assert.deepEqual(till.account, { name: 'Test cashier', username: 'till', role: 'Cashier' });
   assert.equal((await b('setWorkspace', 'office')).ok, false);
-  assert.equal((await b('trialBalance', {})).ok, false);
+  for (const [name, ...args] of [['trialBalance', {}], ['exportBranchFile', {}], ['saveProduct', {}], ['post', 'purchase', {}]])
+    assert.equal((await b(name, ...args)).code, 'FORBIDDEN', name);
+  const counterState = (await b('state')).data;
+  assert.equal(counterState.meta.office, false);
+  assert.equal(counterState.staff.length, 0);
+  const spent = await b('post', 'expense', { business: 'pets_medic', category: 'Tea', amount: 50, payment_method: 'Cash', note: 'guests' });
+  assert.equal(spent.ok, true, spent.error);
+  const done = (await a('activity', {})).data;
+  assert.ok(done.some((r) => r.who === 'Test cashier' && /^Expense/.test(r.action)), 'saved under the name');
+
+  // User management goes to Laravel as the person signed in; its refusal is passed on.
+  assert.equal((await b('userAccess', 'list')).error, 'Not for this role.');
+  assert.equal((await a('userAccess', 'createUser', null, { name: 'New person' })).ok, true);
+  assert.equal((await a('userAccess', 'deleteUser', 7)).ok, true);
+  assert.equal((await a('userAccess', 'deleteUser', '../../logout')).ok, false);
+  assert.equal((await a('userAccess', 'constructor')).ok, false);
+  assert.deepEqual(requests, ['GET /pos/access', 'POST /pos/users', 'DELETE /pos/users/7']);
+  assert.ok((await a('activity', {})).data.some((r) => r.action === 'User deleted' && r.who === 'Owner'));
+
+  // A changed role counts from the next request; someone who only manages users sees no books.
+  sessions.set('cashier-test-session', { ...CASHIER, role: 'HR', permissions: ['users.view'] });
+  assert.equal((await b('post', 'expense', {})).code, 'FORBIDDEN');
+  const hr = (await b('state')).data;
+  assert.deepEqual([hr.meta.workspace, hr.meta.office], ['office', false]);
+  assert.ok(hr.products.every((p) => p.avgCost === undefined));
+  sessions.set('cashier-test-session', { ...CASHIER, permissions: [] });
+  assert.equal((await b('state')).code, 'AUTH_REQUIRED');
+  assert.match((await b('authStatus')).data.loginError, /no access/);
   assert.equal((await fetch(downloadUrl, { headers: { cookie: b.cookie() } })).status, 404);
 
   const oldCookie = a.cookie();
@@ -210,7 +265,7 @@ test('the app runs in a browser: pages, sign-in, workspaces and downloads', asyn
 test('signed-in users can open the browser printout', async (t) => {
   const { sessions } = await startServer(t);
   const a = browser();
-  sessions.set('admin-print-session', 2);
+  sessions.set('admin-print-session', ADMIN);
   a.authenticate('admin-print-session');
 
   // A printout comes back as a page for the browser to print.

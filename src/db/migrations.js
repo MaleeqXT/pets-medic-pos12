@@ -995,6 +995,10 @@ const MIGRATIONS = [
   (db) => {
     db.exec('CREATE TABLE branch_deletions (id INTEGER PRIMARY KEY)');
   },
+  // v19: values of the owner's own product fields (src/db/productfields.js), JSON by field key.
+  (db) => {
+    db.exec("ALTER TABLE products ADD COLUMN extra TEXT NOT NULL DEFAULT '{}'");
+  },
 ];
 
 module.exports = { MIGRATIONS, APPEND_ONLY, hashPin };

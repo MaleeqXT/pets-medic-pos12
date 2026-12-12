@@ -54,7 +54,13 @@ function profileModal(id, init = {}) {
       <div class="fld"><label>Notes</label><input id="pf_notes" value="${val("notes")}"></div>
       ${creditLimitField(p)}
     </div>
-    ${p ? "" : `<p class="muted u-fs11">An old balance (from Retail Plus or a notebook) is entered by the owner as an opening balance, not here.</p>`}
+    ${
+      p
+        ? ""
+        : mode === "office"
+          ? `<div class="row u-mt6"><div class="fld"><label for="pf_open">Opening balance (${prof.type === "supplier" ? "what we owe them" : "what they owe us"}; minus = advance)</label><input id="pf_open" type="number" step="any" value="" placeholder="0"></div></div>`
+          : `<p class="muted u-fs11">An old balance (from Retail Plus or a notebook) is entered by the owner as an opening balance, not here.</p>`
+    }
     ${pets ? `<div id="pf_pets" class="u-mt8"></div>` : prof.type !== "supplier" && prof.business === "pets_medic" ? `<p class="muted u-fs11">Pets can be added after the customer is saved (optional).</p>` : ""}
     <div class="sb u-mt12"><span class="muted u-fs11">${full ? "* needed for every Khosa Traders customer" : ""}</span>
       <div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveProfile()">Save</button>
@@ -116,6 +122,7 @@ async function saveProfile() {
     notes: g("pf_notes"),
   };
   const limitBox = document.getElementById("pf_limit");
+  const opening = +g("pf_open") || 0; // read before a question replaces the form
   if (limitBox && limitBox.value.trim() !== "" && !(+limitBox.value.replace(/,/g, "") >= 0)) {
     toast("Credit limit must be an amount, or blank for none");
     return;
@@ -148,10 +155,13 @@ async function saveProfile() {
     const dup = appData.parties.find(
       (p) => p.business === prof.business && p.name.trim().toLowerCase() === f.name.toLowerCase(),
     );
+    // askConfirm takes over the window, so a "no" leaves the form: nothing is saved
     if (
       dup &&
       !(await askConfirm(
-        `"${dup.name}" already has an account. Open a second one with the same name?`,
+        dup.active
+          ? `"${dup.name}" already has an account. Open a second one with the same name?`
+          : `"${dup.name}" was deleted earlier and can be put back from "Removed", with all its records. Open a new account with the same name instead?`,
       ))
     )
       return;
@@ -169,6 +179,7 @@ async function saveProfile() {
     farm_name: f.farmName,
     notes: f.notes,
     contacts,
+    ...(prof.id ? {} : { opening }),
     // only the owner's form has the box; the counter leaves the limit as it is
     ...(limitBox ? { credit_limit: limitBox.value.replace(/,/g, "").trim() } : {}),
   });

@@ -3,12 +3,14 @@
 namespace App\Console\Commands;
 
 use App\Models\User;
+use App\Support\PosAccess;
 use Illuminate\Console\Command;
 use Illuminate\Support\Str;
+use Spatie\Permission\Models\Role;
 
 class CreatePosLogin extends Command
 {
-    protected $signature = 'pos:user {username=admin} {--pos-user=2 : ID of the existing POS user} {--generate : Generate and display an initial password} {--reset : Replace the password for an existing username}';
+    protected $signature = 'pos:user {username=admin} {--pos-user=2 : ID of the existing POS user} {--role= : Role for a new login (POS user 2 becomes Admin, others Cashier)} {--generate : Generate and display an initial password} {--reset : Replace the password for an existing username}';
 
     protected $description = 'Create a web login linked to an existing POS user';
 
@@ -37,6 +39,13 @@ class CreatePosLogin extends Command
             return self::FAILURE;
         }
 
+        $role = $this->option('role') ?: ($posUserId === 2 ? PosAccess::ADMIN : 'Cashier');
+        if (! $user->exists && ! Role::query()->where('name', $role)->exists()) {
+            $this->error("There is no role \"{$role}\".");
+
+            return self::FAILURE;
+        }
+
         $generated = $this->option('generate');
         $password = $generated ? Str::random(24) : $this->secret('Password (at least 12 characters)');
         if (! is_string($password) || Str::length($password) < 12 || strlen($password) > 72) {
@@ -51,6 +60,9 @@ class CreatePosLogin extends Command
             'pos_user_id' => $posUserId,
             'password' => $password,
         ])->save();
+        if ($user->wasRecentlyCreated) {
+            $user->assignRole($role);
+        }
 
         $this->info("POS login ready for {$username}.");
         if ($generated) {

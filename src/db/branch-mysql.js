@@ -2,13 +2,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createConnection } = require('mysql2/promise');
 
-function startBranchMySql(db, dataDir, fallbackConfigPath = null) {
+// branch-mysql.json next to the books, else the project's own; null when there is none.
+function readMySqlConfig(dataDir, fallbackConfigPath = null) {
   const dataConfigPath = path.join(dataDir, 'branch-mysql.json');
   const configPath = fs.existsSync(dataConfigPath) ? dataConfigPath : fallbackConfigPath;
   if (!configPath || !fs.existsSync(configPath)) return null;
+  return JSON.parse(fs.readFileSync(configPath, 'utf8'));
+}
 
-  const { host, port, user, password, database, serverPublicKey, laravelUrl, laravelToken } =
-    JSON.parse(fs.readFileSync(configPath, 'utf8'));
+function startBranchMySql(db, dataDir, fallbackConfigPath = null) {
+  const config = readMySqlConfig(dataDir, fallbackConfigPath);
+  if (!config) return null;
+
+  const { host, port, user, password, database, serverPublicKey, laravelUrl, laravelToken } = config;
   const mysqlConfig = { host, port, user, password, database, serverPublicKey, connectTimeout: 3000 };
   const readBranches = db.prepare('SELECT id, name, code, business FROM branches ORDER BY id');
   const readRemoved = db.prepare(`SELECT d.id FROM branch_deletions d
@@ -92,4 +98,4 @@ function startBranchMySql(db, dataDir, fallbackConfigPath = null) {
   };
 }
 
-module.exports = { startBranchMySql };
+module.exports = { readMySqlConfig, startBranchMySql };

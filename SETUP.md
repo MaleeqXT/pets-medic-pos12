@@ -202,7 +202,9 @@ Practice mode uses a temporary SQLite database and skips branch synchronization.
 The browser uses Laravel Fortify with a username and password. After migrations, create the
 first web account with `php artisan pos:user admin`. The command prompts for a password and
 links the login to the existing seeded POS owner (ID 2). For a different staff account, pass its
-POS `users.id` with `--pos-user`. Use `--reset` to set a new web password. Keep Laravel running
+POS `users.id` with `--pos-user`. Use `--reset` to set a new web password. The first account is an
+Admin; add everyone else in the app under Admin, **User management**. After an update, run
+`php artisan migrate` and restart both servers. Keep Laravel running
 while using `npm run web`. The Admin home opens on Day book and the green **POS** button opens
 Sale. The Electron desktop app uses the existing locally stored PIN.
 

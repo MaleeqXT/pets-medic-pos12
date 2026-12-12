@@ -395,7 +395,118 @@ const STEPS = [
       if (!document.getElementById('skb').innerHTML.trim()) throw new Error('empty ' + g);
     }
     skTab = 'in';
-    return document.querySelectorAll('#skg button').length === 4 && n === 9;`,
+    return document.querySelectorAll('#skg button').length === 3 && n === 8;`,
+  ],
+  [
+    'products page: add, edit, delete; a used product is removed and can be put back',
+    `
+    const click = async (text) => { const b = [...document.querySelectorAll('#modal button')]; const hit = b.find((x) => x.textContent.trim().startsWith(text)); if (!hit) throw new Error('no ' + text + ' in: ' + b.map((x) => x.textContent.trim()).join('|')); hit.click(); await sleep(500); };
+    const row = (name) => [...document.querySelectorAll('#prtable tbody tr')].find((r) => r.textContent.includes(name));
+    const stub = window.askConfirm; window.askConfirm = __ask.askConfirm; // the real question
+    openOwnerPage('Products', ''); await sleep(200);
+    for (const [name, stock] of [['Delete me', 0], ['Used item', 4]]) {
+      document.getElementById('prnew').click(); document.getElementById('fn').value = name;
+      document.getElementById('fr').value = 100; document.getElementById('foq').value = stock;
+      await click('Save');
+      if (!row(name)) throw new Error('not added: ' + name);
+    }
+    row('Used item').querySelector('.umedit').click(); document.getElementById('fr').value = 130; await click('Update');
+    if (!/130/.test(row('Used item').querySelector('[data-l=Price]').textContent)) throw new Error('price not updated');
+    const id = appData.products.find((p) => p.name === 'Delete me').id;
+    row('Delete me').querySelector('.umdel').click(); await sleep(100); await click('Delete');
+    if (row('Delete me') || appData.products.some((p) => p.id === id)) throw new Error('unused product not erased');
+    row('Used item').querySelector('.umdel').click(); await sleep(100); await click('Delete');
+    const kept = appData.products.find((p) => p.name === 'Used item');
+    if (row('Used item') || !kept || kept.active || kept.qty !== 4) throw new Error('used product not kept in the books');
+    window.askConfirm = stub;
+    document.getElementById('prremoved').click(); await sleep(200);
+    row('Used item').querySelector('.umedit').click(); await sleep(500);
+    return appData.products.find((p) => p.name === 'Used item').active && !prRemoved && !!row('Used item');`,
+  ],
+  [
+    'products: add a new category in the form, no company or cost box, own fields, filters and sorting',
+    `
+    const g = (id) => document.getElementById(id);
+    const names = () => [...document.querySelectorAll('#prtable tbody td:first-child')].map((c) => c.textContent.trim().split(' no stock')[0]);
+    openOwnerPage('Products', ''); prView = 'fields'; render(); await sleep(150);
+    g('pfadd').click(); g('pf_name').value = 'Flavour'; g('pf_type').value = 'list'; fieldTypeChanged(); g('pf_options').value = 'Beef\\nFish';
+    g('pfform').requestSubmit(); await sleep(600);
+    if (!/Flavour/.test(g('pftable').textContent)) throw new Error('field not added');
+    prView = 'list'; render(); await sleep(150);
+    const pick = (id, text) => { g(id + '_s').value = '+new'; g(id + '_s').dispatchEvent(new Event('change')); if (g(id).hidden) throw new Error('no box for ' + id); g(id).value = text; };
+    for (const [name, co, fl, price] of [['ZZ treat', 'Zeta Foods', 'Fish', 900], ['ZZ chew', 'zeta foods', 'Beef', 1000]]) {
+      editProduct(); g('fn').value = name; if (g('fco') || g('foc')) throw new Error('company / cost still on the form'); pick('fca', co.startsWith('Z') ? 'ZZ snacks' : 'zz SNACKS'); g('own_0').value = fl; g('fr').value = price;
+      await saveProduct(0); await sleep(300);
+    }
+    if (appData.products.filter((p) => p.category === 'ZZ snacks').length !== 2) throw new Error('category not matched to the one already there');
+    for (const p of appData.products.filter((p) => p.category === 'ZZ snacks')) await call('saveProduct', productPayload(p, { company: 'Zeta Foods' }));
+    await refresh(); render();
+    const filter = (f, v) => { const s = document.querySelector('#prfilters select[data-f="' + f + '"]'); s.value = v; s.dispatchEvent(new Event('change')); };
+    if (document.querySelector('#prfilters [data-f="company"], #prtable [data-k="company"]')) throw new Error('company still in the list');
+    filter('category', 'ZZ snacks');
+    if (names().join() !== 'ZZ chew,ZZ treat') throw new Error('category filter: ' + names());
+    const head = (k) => document.querySelector('#prtable .thsort[data-k="' + k + '"]').click();
+    head('price'); if (names().join() !== 'ZZ treat,ZZ chew') throw new Error('sort up: ' + names());
+    head('price'); if (names().join() !== 'ZZ chew,ZZ treat') throw new Error('sort down: ' + names());
+    filter('x:flavour', 'Fish'); if (names().join() !== 'ZZ treat') throw new Error('own field filter: ' + names());
+    g('prclear').click(); await sleep(150); head('name'); if (prSort.dir < 0) head('name');
+    const p = appData.products.find((x) => x.name === 'ZZ treat'); editProduct(p.id);
+    if (g('fca_s').value !== 'ZZ snacks' || g('own_0').value !== 'Fish') throw new Error('edit form not filled');
+    await saveProduct(p.id); await sleep(300); if (prod(p.id).company !== 'Zeta Foods') throw new Error('an edit lost the company');
+    closeModal();
+    // own fields are columns of the price sheet too
+    await call('saveProductField', { name: 'Net weight', type: 'number' }); await call('saveProductField', { name: 'Best before', type: 'date' }); await refresh();
+    prView = 'sheet'; psEdits = {}; render(); await sleep(200);
+    const at = (f) => document.querySelector('#psGrid [data-id="' + p.id + '"][data-f="x:' + f + '"]');
+    const paste = (cell, text) => { const d = new DataTransfer(); d.setData('text', text); const ev = new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }); cell.dispatchEvent(ev); };
+    paste(at('flavour'), 'beef\\t2.5\\t31/01/2027');
+    if (at('flavour').value !== 'Beef' || at('best_before').value !== '2027-01-31') throw new Error('paste: ' + at('flavour').value + ' ' + at('best_before').value);
+    paste(at('flavour'), 'Mango\\t2.5');
+    if (at('flavour').value !== 'Beef') throw new Error('a wrong choice wiped the cell');
+    if (!at('flavour').closest('td').classList.contains('chg')) throw new Error('own cell not marked');
+    await psSave(); await sleep(300);
+    const x = prod(p.id).extra;
+    if (x.flavour !== 'Beef' || x.net_weight !== 2.5 || x.best_before !== '2027-01-31') throw new Error('sheet saved ' + JSON.stringify(x));
+    at('net_weight').value = ''; at('net_weight').dispatchEvent(new Event('input', { bubbles: true })); await psSave(); await sleep(300);
+    const y = prod(p.id).extra;
+    if ('net_weight' in y || y.flavour !== 'Beef') throw new Error('clearing one cell: ' + JSON.stringify(y));
+    prView = 'list';
+    for (const k of ['net_weight', 'best_before']) await call('deleteProductField', k);
+    await call('deleteProductField', 'flavour'); await refresh(); render();
+    return names().length > 2 && !appData.productFields.length;`,
+  ],
+  [
+    'customers and suppliers: add, edit, delete, put back; one with a balance cannot be deleted',
+    `
+    const g = (id) => document.getElementById(id);
+    const row = (n) => [...document.querySelectorAll('#pttable tbody tr')].find((r) => r.cells[0].textContent.includes(n));
+    const btn = (n, label) => [...row(n).querySelectorAll('button')].find((b) => b.textContent.trim() === label).click();
+    const own = window.askConfirm; window.askConfirm = async () => true;
+    const was = bizF; bizF = 'pets_medic'; ptSub = 'customer'; ptSearch = ''; openOwnerPage('Parties', ''); await sleep(200);
+    const add = async (name, phone, open) => { g('ptnew').click(); g('pf_name').value = name; g('pf_phone').value = phone; if (open) g('pf_open').value = open; await saveProfile(); await sleep(300); };
+    await add('ZZ Fresh', '03001234567');
+    if (!row('ZZ Fresh')) throw new Error('not added');
+    btn('ZZ Fresh', 'Edit'); g('pf_addr').value = 'Block 9'; await saveProfile(); await sleep(300);
+    if (!/Block 9/.test(row('ZZ Fresh').textContent)) throw new Error('edit not saved');
+    btn('ZZ Fresh', 'Delete'); await sleep(500);
+    if (row('ZZ Fresh') || appData.parties.some((p) => p.name === 'ZZ Fresh')) throw new Error('an unused account is erased');
+    document.querySelector('#pt [data-t="supplier"]').click(); await sleep(100);
+    await add('ZZ Vendor', '03007654321');
+    const v = appData.parties.find((p) => p.name === 'ZZ Vendor');
+    if (v.type !== 'supplier') throw new Error('type');
+    const pay = async (amount) => window.db.post('payment', { party_id: v.id, direction: 'out', amount, payment_method: 'Cash', business: 'pets_medic' });
+    const paid = await pay(500); if (!paid.ok) throw new Error(paid.error); await refresh(); render();
+    btn('ZZ Vendor', 'Delete'); await sleep(500);
+    if (!row('ZZ Vendor')) throw new Error('deleted with a balance');
+    const last = appData.payments.filter((x) => x.partyId === v.id).pop();
+    const back = await window.db.reverse('payments', last.id, 'test'); if (!back.ok) throw new Error(back.error); await refresh(); render();
+    btn('ZZ Vendor', 'Delete'); await sleep(500);
+    if (row('ZZ Vendor') || !appData.parties.some((p) => p.id === v.id && !p.active)) throw new Error('a used account is switched off');
+    g('ptremoved').click(); btn('ZZ Vendor', 'Put back'); await sleep(500);
+    ptRemoved = false; render();
+    const ok = !!row('ZZ Vendor') && party(v.id).phone === '03007654321';
+    window.askConfirm = own; ptSub = 'customer'; bizF = was; oTab = 'DayBook'; render(); await sleep(200);
+    return ok;`,
   ],
   [
     'every office tab opens',
@@ -431,8 +542,8 @@ const STEPS = [
     const zb = document.getElementById('zoneBiz'), za = document.getElementById('zoneAll');
     if (!zb || !za || !zb.querySelector('.bizseg')) throw new Error('menu zones');
     const names = (z) => [...z.querySelectorAll('.sgrp button')].map((b) => b.querySelector('span').textContent).join();
-    if (names(zb) !== 'Day book,Owner report,Sales & insights,Financial statements,Stock management,Settings') throw new Error('business zone: ' + names(zb));
-    if (names(za) !== 'Branches & group') throw new Error('group zone: ' + names(za));
+    if (names(zb) !== 'User management,Customers & suppliers,Staff & salaries,Branches & group,Day book,Owner report,Sales & insights,Financial statements,Products,Stock management,Settings') throw new Error('business zone: ' + names(zb));
+    if (names(za) !== 'User management,Customers & suppliers,Staff & salaries,Branches & group') throw new Error('group zone: ' + names(za));
     if (document.getElementById('obiz').textContent !== 'Khosa Traders') throw new Error('header badge');
     const on = () => (document.querySelector('#side .sgrp button.on span') || {}).textContent;
     // Day book holds day-end, vouchers and exceptions
@@ -454,15 +565,21 @@ const STEPS = [
     if (ktAlertsFor !== 'khosa_traders' || /Receive|Make invoice/.test(document.getElementById('allist').textContent)) throw new Error('alerts rows');
     openOwnerPage('Reports', 'owed'); await sleep(300);
     if (rTab !== 'ageing' || on() !== 'Sales & insights') throw new Error('old money-owed link');
-    // Stock management holds products & prices
+    // Products is its own page
     openOwnerPage('Products', ''); await sleep(400);
-    if (oTab !== 'Stock' || skTab !== 'products' || on() !== 'Stock management' || !document.getElementById('ptb')) throw new Error('products inside stock');
-    if (document.querySelector('#skg button.on').textContent !== 'Products & prices' || !document.getElementById('skt').hidden) throw new Error('stock tabs');
+    if (oTab !== 'Products' || on() !== 'Products' || !document.getElementById('ptb')) throw new Error('products page');
     prView = 'sheet'; render(); await sleep(400); prView = 'list'; skTab = 'in';
-    // Settings holds customers & suppliers
-    openOwnerPage('Parties', ''); await sleep(400);
-    if (oTab !== 'Settings' || sTab !== 'parties' || on() !== 'Settings' || !/Customers & Suppliers/.test(document.getElementById('view').textContent)) throw new Error('parties inside settings');
-    sTab = 'shop';
+    // User management is a dropdown holding customers & suppliers and staff & salaries
+    const menu = () => document.querySelector('#side .navmenu'), sub = () => document.querySelector('#side .navsub');
+    navMenuOpen = null; render(); await sleep(300); // as after signing in
+    if (!sub().hidden) throw new Error('dropdown should start closed');
+    menu().click(); if (sub().hidden || oTab !== 'Products') throw new Error('dropdown did not open');
+    sub().querySelector('button').click(); await sleep(400);
+    if (oTab !== 'Parties' || on() !== 'Customers & suppliers' || sub().hidden || !document.getElementById('ptnew')) throw new Error('customers page');
+    openOwnerPage('Staff', ''); await sleep(300);
+    if (on() !== 'Staff & salaries' || !document.getElementById('stseg')) throw new Error('staff page');
+    menu().click(); if (!sub().hidden || !menu().classList.contains('has')) throw new Error('dropdown did not close');
+    if (SETTINGS_TABS.some((x) => ['parties', 'staff'].includes(x[0]))) throw new Error('still in settings');
     // "Needs you today" on Day book
     openOwnerPage('DayBook', ''); dbView = 'day'; render();
     for (let i = 0; i < 80 && !document.querySelector('#ntd .ntd'); i++) await sleep(100);
@@ -945,12 +1062,24 @@ const STEPS = [
     return pills.includes('Customer history') && chosen && /No bills for History Test Customer/.test(text);`,
   ],
   [
+    'counter keys: F-keys and Alt+number open the tabs; a pop-up keeps F5 from reloading; Ctrl+F5 is left alone',
+    `
+    const was = [mode, cSub, bizF]; mode = 'counter'; cSub = 'sale'; bill = null; render();
+    const press = (key, more = {}) => { const e = new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true, ...more }); document.body.dispatchEvent(e); return e.defaultPrevented; };
+    press('F5'); if (cSub !== 'expense') throw new Error('F5: ' + cSub);
+    press('1', { code: 'Digit1', altKey: true }); if (cSub !== 'sale') throw new Error('Alt+1: ' + cSub);
+    if (press('F5', { ctrlKey: true }) || cSub !== 'sale') throw new Error('Ctrl+F5 was taken');
+    openModal('<h3>Test</h3>');
+    const kept = press('F5') && cSub === 'sale'; closeModal();
+    [mode, cSub, bizF] = was; render(); await sleep(200);
+    return kept;`,
+  ],  [
     'staff: add a cashier, advance, salary sheet pays with the cut; logins on asks who is working; off again',
     `
     await window.db.unlock('1234'); mode = 'office'; bizF = 'khosa_traders'; await refresh();
     const was = window.askConfirm; askConfirm = async () => true;
     try {
-      oTab = 'Settings'; sTab = 'staff'; stView = 'people'; render(); await sleep(200);
+      oTab = 'Staff'; stView = 'people'; render(); await sleep(200);
       if (!/OFF/.test(document.getElementById('logincard').textContent)) throw new Error('logins should start off');
       const r = await window.db.saveStaff({ name: 'Imran Test', role: 'cashier', business: 'khosa_traders', salary: 30000, pin: '2468' });
       if (!r.ok) throw new Error(r.error);

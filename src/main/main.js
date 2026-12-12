@@ -5,7 +5,9 @@
 const path = require('node:path');
 const { app, BrowserWindow } = require('electron');
 const { openDatabase, closeDatabase } = require('../db/connection');
-const { startBranchMySql } = require('../db/branch-mysql');
+const { readMySqlConfig, startBranchMySql } = require('../db/branch-mysql');
+const { startProductMySql } = require('../db/product-mysql');
+const { startBooksMySql } = require('../db/books-mysql');
 const { registerIpc } = require('./ipc');
 const autoBackup = require('../db/autobackup');
 
@@ -15,6 +17,8 @@ app.commandLine.appendSwitch('lang', 'en-GB');
 let db = null;
 let backupDir = null;
 let branchMySql = null;
+let productMySql = null;
+let booksMySql = null;
 
 // A backup problem is logged, never allowed to stop the shop from working.
 function safely(fn) {
@@ -71,14 +75,18 @@ if (!app.requestSingleInstanceLock()) {
     backupDir = path.join(app.getPath('userData'), 'backups');
     db = openDatabase(dbPath, { backupDir });
     branchMySql = startBranchMySql(db, path.dirname(dbPath));
+    productMySql = startProductMySql(db, path.dirname(dbPath));
+    booksMySql = startBooksMySql(db, readMySqlConfig(path.dirname(dbPath)) || {});
     safely(() => autoBackup.onOpen(db, backupDir));
     setInterval(() => safely(() => autoBackup.onTimer(db, backupDir)), 60 * 60 * 1000);
-    registerIpc(db, { dbPath, backupDir, branchMySql });
+    registerIpc(db, { dbPath, backupDir, branchMySql, productMySql });
     createWindow();
   });
 
   app.on('window-all-closed', () => {
     branchMySql?.stop();
+    productMySql?.stop();
+    booksMySql?.stop();
     if (db) {
       safely(() => autoBackup.onClose(db, backupDir));
       closeDatabase(db);
@@ -88,6 +96,8 @@ if (!app.requestSingleInstanceLock()) {
   // Any other way out (an update, Windows shutting down): still flush and close the database.
   app.on('will-quit', () => {
     branchMySql?.stop();
+    productMySql?.stop();
+    booksMySql?.stop();
     safely(() => closeDatabase(db));
   });
 }

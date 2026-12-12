@@ -25,7 +25,7 @@ class ServePos extends ServeCommand
         }
 
         $practice = new Process(
-            ['node', 'src/web/server.js', '--demo', '--port', (string) $port],
+            ['node', 'src/web/practice.js', '--port', (string) $port],
             base_path(),
             ['POS_LARAVEL_URL' => 'http://127.0.0.1:'.$this->port(), 'POS_SESSION_COOKIE' => config('session.cookie')],
             timeout: 20,

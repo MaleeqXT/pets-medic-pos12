@@ -72,7 +72,7 @@ const defaultData = () =>
       ? path.join(os.homedir(), 'Library', 'Application Support', 'Pets Medic POS')
       : path.join(os.homedir(), '.config', 'Pets Medic POS');
 const userData = opts.demo
-  ? fs.mkdtempSync(path.join(os.tmpdir(), 'pm-web-demo-'))
+  ? process.env.PM_PRACTICE_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'pm-web-demo-'))
   : path.resolve(opts.data || defaultData());
 fs.mkdirSync(userData, { recursive: true });
 const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-web-work-'));
@@ -90,7 +90,9 @@ Module._load = function load(request, ...rest) {
 };
 
 const { openDatabase, closeDatabase } = require('../db/connection');
-const { startBranchMySql } = require('../db/branch-mysql');
+const { readMySqlConfig, startBranchMySql } = require('../db/branch-mysql');
+const { startProductMySql } = require('../db/product-mysql');
+const { startBooksMySql } = require('../db/books-mysql');
 const { registerIpc } = require('../main/ipc');
 const autoBackup = require('../db/autobackup');
 
@@ -107,10 +109,35 @@ const db = openDatabase(dbPath, { backupDir });
 const branchMySql = opts.demo
   ? null
   : startBranchMySql(db, userData, opts.data ? null : path.join(ROOT, 'branch-mysql.json'));
+const productMySql = opts.demo
+  ? null
+  : startProductMySql(db, userData, opts.data ? null : path.join(ROOT, 'branch-mysql.json'));
+// Practice books are copied only when Laravel started this server (php artisan serve).
+const projectConfig = path.join(ROOT, 'branch-mysql.json');
+const booksMySql = opts.demo
+  ? process.env.POS_LARAVEL_URL && process.env.PM_PRACTICE_DIR
+    ? startBooksMySql(
+        db,
+        { ...readMySqlConfig(userData, projectConfig), laravelUrl: process.env.POS_LARAVEL_URL },
+        { practice: dbPath },
+      )
+    : null
+  : startBooksMySql(db, readMySqlConfig(userData, opts.data ? null : projectConfig) || {});
 safely(() => autoBackup.onOpen(db, backupDir));
 const hourly = setInterval(() => safely(() => autoBackup.onTimer(db, backupDir)), 60 * 60 * 1000);
 require('../main/preload'); // the list of actions the screens may call (window.db)
 const api = web.exposed.db;
+
+// The browser always gets the screens as they are on disk, but this program keeps the back-end
+// code it started with. When that code has changed since, the screens ask for a restart.
+const startedAt = Date.now();
+const ownCode = path.join(ROOT, 'src') + path.sep;
+const outOfDate = () =>
+  Object.keys(require.cache).some((file) => {
+    if (!file.startsWith(ownCode)) return false;
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    return !stat || stat.mtimeMs > startedAt;
+  });
 
 // ---------- sessions: one per browser ----------
 const shared = {}; // one sync service for all sessions
@@ -123,7 +150,15 @@ const idleLimit = 12 * 60 * 60 * 1000;
 function newSession() {
   const session = { id: newId(), last: Date.now(), uploads: new Map(), events: new Set() };
   session.handlers = web.registerSession(() => {
-    session.auth = registerIpc(db, { dbPath, backupDir, shared, branchMySql, useLaravelLogin: true });
+    session.auth = registerIpc(db, {
+      dbPath,
+      backupDir,
+      shared,
+      branchMySql,
+      productMySql,
+      useLaravelLogin: true,
+      accessApi: (...request) => laravelAuth.request(context.current().identity, ...request),
+    });
   });
   sessions.set(session.id, session);
   return session;
@@ -308,7 +343,7 @@ const server = http.createServer(async (req, res) => {
     if (needsSession) {
       const previousUser = session.auth.userId();
       identity = await laravelAuth.readIdentity(cookies(req));
-      if (identity) unlinkedAccount = !session.auth.bindLaravelUser(identity.posUserId);
+      if (identity) unlinkedAccount = !session.auth.bindLaravelUser(identity);
       else session.auth.clearSession();
       if (previousUser !== session.auth.userId()) setCookie = rotateSessionId(session);
     }
@@ -334,17 +369,21 @@ const server = http.createServer(async (req, res) => {
       if (name === 'signOut' && identity && !(await laravelAuth.signOut(identity))) {
         return json(res, 200, { ok: false, error: 'Could not sign out of Laravel. Try again.' }, setCookie);
       }
-      const { out, call } = await context.run(session, resolvePicks(session, picks), () =>
-        api[name](...args),
+      const { out, call } = await context.run(
+        session,
+        resolvePicks(session, picks),
+        () => api[name](...args),
+        identity,
       );
       if (out?.ok && name === 'signOut') setCookie = rotateSessionId(session);
       if (out?.ok && name === 'authStatus') {
         out.data.loginUrl = laravelAuth.loginUrl(req.headers.host, opts.demo, unlinkedAccount);
-        if (unlinkedAccount) out.data.loginError = 'This account is not linked to an active POS user.';
+        if (unlinkedAccount) out.data.loginError = 'This account has no access to the POS. Ask an Admin to check its role.';
       }
       web.collectSaved(call);
       const e = call.effects;
       const result = out && typeof out === 'object' ? { ...out } : { ok: true, data: out };
+      if (name === 'state') result.outOfDate = outOfDate();
       if (e.downloads.length || e.prints.length || e.opens.length) result.web = e;
       return json(res, 200, result, setCookie);
     }
@@ -428,6 +467,7 @@ server.on('error', (err) => {
 server.listen(opts.port, opts.lan ? '0.0.0.0' : '127.0.0.1', () => {
   const link = `http://localhost:${opts.port}`;
   console.log('Pets Medic POS is running in the browser.');
+  if (process.send) process.send('ready');
   console.log(`  Open:   ${link}`);
   if (opts.lan)
     for (const ip of lanAddresses())
@@ -455,6 +495,8 @@ function shutdown() {
   stopping = true;
   clearInterval(hourly);
   branchMySql?.stop();
+  productMySql?.stop();
+  booksMySql?.stop();
   if (shared.syncService) shared.syncService.stop();
   for (const res of listeners) res.end();
   server.close();
@@ -462,8 +504,13 @@ function shutdown() {
   closeDatabase(db);
   chromium.stop();
   fs.rm(workDir, { recursive: true, force: true }, () => {});
-  if (opts.demo) fs.rmSync(userData, { recursive: true, force: true });
+  if (opts.demo && !process.env.PM_PRACTICE_DIR) fs.rmSync(userData, { recursive: true, force: true });
   console.log('Stopped. The books are closed.');
   setTimeout(() => process.exit(0), 300);
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, shutdown);
+// Run by practice.js: stop when it says so, and never outlive it.
+if (process.env.PM_PRACTICE_DIR && process.send) {
+  process.on('message', (m) => m === 'stop' && shutdown());
+  process.on('disconnect', shutdown);
+}

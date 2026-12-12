@@ -32,6 +32,7 @@
      owner-settings.js       settings
      owner-combined.js       both businesses side by side, account alerts page
      owner-search.js         the search box in the admin header
+     owner-users.js          user management: accounts, roles and permissions (web version)
    Styles are in styles/ (small one-job classes in styles/utilities.css). Icons are Bootstrap Icons:
    use icon("name").
 
@@ -50,7 +51,8 @@
      escapeHtml(text)        makes text safe to put inside HTML
      money(n), formatNumber(n), formatQty(n), formatDate(day)
                              "Rs 1,234", "1,234", "2.5", "05/12/2026"
-     prod(id), party(id)     look up a product / a customer or supplier */
+     prod(id), party(id)     look up a product / a customer or supplier
+     can(permission)         may the signed-in account do this (always true in the desktop app) */
 
 let appData = null;
 
@@ -61,7 +63,15 @@ async function refresh() {
     alert("Could not load data: " + r.error);
     return;
   }
+  // the admin changed this account's role meanwhile: draw the menus again for what it may do now
+  const meta = r.data.meta;
+  if (
+    authInfo?.permissions &&
+    (meta.workspace !== mode || String(meta.permissions) !== String(authInfo.permissions))
+  )
+    return startApp();
   appData = r.data;
+  appData.productFields ||= []; // a server not yet restarted after an update does not send them
   if (typeof ktAlerts !== "undefined") {
     ktAlerts = null; // figures may have changed
     if (ktAlertsBusy) ktAlertsAgain = true; // a load already running would bring the old figures
@@ -77,6 +87,10 @@ async function call(fn, ...args) {
     if (r.code === "AUTH_REQUIRED") {
       await startApp();
       return null;
+    }
+    if (r.code === "FORBIDDEN" && authInfo?.permissions) {
+      const now = await window.db.authStatus();
+      if (now.ok && String(now.data.permissions) !== String(authInfo.permissions)) await startApp();
     }
     toast("⚠ " + r.error, 4000);
     return null;
@@ -152,8 +166,22 @@ document.addEventListener("keydown", (e) => {
     else if (modalOpen) closeModal();
     return;
   }
-  if (!appData || modalOpen || mode !== "counter") return;
-  if (e.key === "F2") {
+  if (!appData || mode !== "counter") return;
+  // Alt+1, Alt+2… = the tabs from left to right, for laptops whose F-keys change sound or brightness
+  if (e.altKey && !e.ctrlKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+    const tab = counterActs().filter((a) => a[3])[+e.code.slice(5) - 1];
+    if (!tab) return;
+    e.preventDefault();
+    if (!modalOpen) openCounter(tab[0]);
+    return;
+  }
+  if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return; // Ctrl+F5 stays the browser's refresh
+  if (modalOpen) {
+    // the browser's own F5 (reload) or F3 (find) would throw away what is typed in the pop-up
+    if (Object.values(FKEYS).includes(e.key)) e.preventDefault();
+    return;
+  }
+  if (e.key === "F2" && canScreen("sale")) {
     e.preventDefault();
     if (cSub !== "sale") {
       cSub = "sale";
@@ -170,7 +198,7 @@ document.addEventListener("keydown", (e) => {
       go = "accounts"; // F6 = Accounts, on Customers
       acKind = "customer";
     }
-    if (go && counterHas(counterMenuOf(go))) {
+    if (go && counterHas(counterMenuOf(go)) && canScreen(go)) {
       cSub = go;
       render();
     }
@@ -880,6 +908,28 @@ const COUNTER_SUB_OF = { suppay: "accounts", recovery: "accounts", orders: "stoc
 const counterHas = (id) => COUNTER_ACTS[shownBusiness()].some((a) => a[0] === id);
 // the menu entry a screen belongs to (its own, or the screen it is opened from)
 const counterMenuOf = (id) => (counterHas(id) ? id : COUNTER_SUB_OF[id] || id);
+// What the signed-in account may do (web version: src/access/permissions.json). The back end checks
+// the same permissions; here they only decide what is shown. Null = a PIN login: everything.
+const can = (...any) =>
+  !authInfo?.permissions || any.some((p) => authInfo.permissions.includes(p));
+const COUNTER_NEEDS = {
+  sale: ["counter.sale"],
+  opd: ["counter.opd"],
+  expense: ["counter.expense"],
+  recovery: ["counter.recovery", "counter.accounts"],
+  summary: ["counter.today"],
+  stock: ["counter.stock"],
+  accounts: ["counter.accounts"],
+  suppay: ["counter.accounts"],
+  orders: ["counter.stock", "counter.accounts"],
+  reminders: ["counter.reminders"],
+  transfers: ["counter.transfers"],
+};
+const canScreen = (id) =>
+  can(...(COUNTER_NEEDS[id] || [])) ||
+  // Khosa Traders has no Recovery tab: payments are received inside Accounts
+  (id === "accounts" && recoveryInAccounts() && can("counter.recovery"));
+const counterActs = () => COUNTER_ACTS[shownBusiness()].filter((a) => canScreen(a[0]));
 const ordersOnSale = () => shownBusiness() === "khosa_traders";
 const recoveryInAccounts = () => !counterHas("recovery");
 // what a tab opens: where Recovery is merged, Accounts starts on Receive payment
@@ -902,10 +952,11 @@ const FKEYS = {
 };
 // Owner side: one sidebar in three groups. [label, office tab, report group (Reports pages only)]
 // The admin menu (owner, 2026-12-08, "too much tabs, too much data"): six pages about the ONE
-// business being shown, under its switch; then the branch list and group comparison.
+// business being shown, under its switch. Directly above Day book (owner, 2026-12-12): user
+// management, then the branch list and group comparison.
 // Pages that used to have their own menu line now live inside these:
 // day-end, vouchers and exceptions in Day book; money owed, bank receipts and account alerts in
-// Sales & insights; products & prices in Stock management; customers & suppliers in Settings.
+// Sales & insights. Customers, suppliers, staff and salaries are under User management.
 const ONAV = [
   [
     "",
@@ -914,24 +965,68 @@ const ONAV = [
       ["Owner report", "OwnerReport"],
       ["Sales & insights", "Reports", "sales"],
       ["Financial statements", "Reports", "profit"],
+      ["Products", "Products"],
       ["Stock management", "Stock"],
       ["Settings", "Settings"],
     ],
     "biz",
   ],
-  ["", [["Branches & group", "Group"]], "all"],
+  [
+    "",
+    [
+      // the last word: the dropdown this line sits in (owner, 2026-12-12)
+      ["Users & roles", "Users", "", "User management"],
+      ["Customers & suppliers", "Parties", "", "User management"],
+      ["Staff & salaries", "Staff", "", "User management"],
+      ["Branches & group", "Group"],
+    ],
+    "all",
+  ],
 ];
+const USER_PERMISSIONS = [
+  "users.view",
+  "users.create",
+  "users.update",
+  "users.delete",
+  "roles.manage",
+];
+// May this account open the admin page (and, for Reports, the group of reports)?
+function canPage(tab, grp) {
+  if (tab === "Users") return !!authInfo?.permissions && can(...USER_PERMISSIONS);
+  if (tab === "Reports") return can(grp === "profit" ? "admin.statements" : "admin.sales");
+  if (tab === "Staff") return can("admin.settings", "admin.staff");
+  const needs = {
+    DayBook: "admin.daybook",
+    OwnerReport: "admin.ownerreport",
+    Products: "admin.stock",
+    Stock: "admin.stock",
+    Group: "admin.group",
+    Parties: "admin.settings",
+    Settings: "admin.settings",
+  }[tab];
+  return needs ? can(needs) : can();
+}
+const navItems = (zone) =>
+  ONAV.filter((g) => g[2] === zone)
+    .map(([label, items, z]) => [label, items.filter((it) => canPage(it[1], it[2])), z])
+    .filter((g) => g[1].length);
 // Old page names still used by links and buttons: where each one lives now.
 const OMOVED = {
   Dashboard: () => (oTab = "DayBook"),
-  Products: () => ((oTab = "Stock"), (skTab = "products")),
-  Parties: () => ((oTab = "Settings"), (sTab = "parties")),
   Alerts: () => ((oTab = "Reports"), (rTab = "alerts")),
   Branches: () => ((oTab = "Group"), (grpTab = "branches")),
   Combined: () => ((oTab = "Group"), (grpTab = "all")),
 };
 const reportGroup = () => (REPORT_GROUPS.find((g) => g[2].some((t) => t[0] === rTab)) || [])[0];
 const navOn = (it) => it[1] === oTab && (!it[2] || reportGroup() === it[2]);
+// The User management dropdown: open while one of its pages is shown, else as the person left it.
+let navMenuOpen = null;
+const navMenuShown = (items) => navMenuOpen ?? items.some(navOn);
+function toggleNavMenu(btn) {
+  navMenuOpen = btn.getAttribute("aria-expanded") !== "true";
+  btn.setAttribute("aria-expanded", navMenuOpen);
+  btn.nextElementSibling.hidden = !navMenuOpen;
+}
 function openOwnerPage(tab, grp) {
   oTab = tab;
   if (OMOVED[tab]) OMOVED[tab]();
@@ -944,6 +1039,7 @@ function openOwnerPage(tab, grp) {
     const g = REPORT_GROUPS.find((x) => x[0] === grp);
     if (g && !g[2].some((t) => t[0] === rTab)) rTab = g[2][0][0];
   }
+  if (ONAV.some((g) => g[1].some((it) => it[1] === oTab && it[3]))) navMenuOpen = true;
   render();
 }
 function moreMenu(btn) {
@@ -954,9 +1050,7 @@ function moreMenu(btn) {
   }
   const r = btn.getBoundingClientRect();
   const menu = makeElement(
-    `<div id="moremenu" class="moremenu" style="top:${r.bottom + 4}px;left:${Math.min(r.left, innerWidth - 230)}px">${COUNTER_ACTS[
-      shownBusiness()
-    ]
+    `<div id="moremenu" class="moremenu" style="top:${r.bottom + 4}px;left:${Math.min(r.left, innerWidth - 230)}px">${counterActs()
       .filter((a) => !a[3])
       .map(
         (a) =>
@@ -1128,14 +1222,15 @@ function render() {
       month: "short",
     });
   if (mode === "counter") {
-    const acts = COUNTER_ACTS[shownBusiness()];
+    const acts = counterActs();
     // a screen opened from inside another one (Supplier payment, from Accounts) counts as its parent
+    if (!canScreen(cSub) || !acts.some((a) => a[0] === counterMenuOf(cSub)))
+      cSub = acts[0]?.[0] || "";
     const menuSub = counterMenuOf(cSub);
-    if (!acts.some((a) => a[0] === menuSub)) cSub = "sale";
     const extra = acts.find((a) => a[0] === menuSub && !a[3]);
-    const counterHome = authInfo?.required && !authInfo.canManage && cSub === "summary";
+    // a cashier has the tabs only: POS and Dashboard would open two of those same tabs (owner, 2026-12-12)
     const sessionButtons = authInfo?.required
-      ? `<button type="button" id="modeBtn" class="${counterHome ? "btn pos-shortcut" : "obtn"}" onclick="${counterHome ? "openPos()" : "openDashboard()"}">${counterHome ? `${icon("cart3")} POS` : "Dashboard"}</button><button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button>`
+      ? `${authInfo.canManage ? '<button type="button" id="modeBtn" class="obtn" onclick="openDashboard()">Dashboard</button>' : ""}${accountButton()}<button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button>`
       : `${personChip()}<button id="modeBtn" class="obtn" onclick="toggleMode()">Admin</button>`;
     bar.appendChild(
       makeElement(`<header class="chead">
@@ -1148,8 +1243,8 @@ function render() {
       <nav class="ctabs" aria-label="Counter screens">${acts
         .filter((a) => a[3])
         .map(
-          (a) =>
-            `<button class="${menuSub === a[0] ? "on" : ""}" onclick="openCounter('${a[0]}')">${a[0] === "reminders" ? icon("bell") + " " : ""}${a[1]}${a[0] === "reminders" ? '<span class="belln" id="bellN" hidden></span>' : ""}${fkeyOf(a[0]) ? `<span class="fk">${fkeyOf(a[0])}</span>` : ""}</button>`,
+          (a, i) =>
+            `<button class="${menuSub === a[0] ? "on" : ""}" title="${fkeyOf(a[0]) ? fkeyOf(a[0]) + " or " : ""}Alt+${i + 1}" onclick="openCounter('${a[0]}')">${a[0] === "reminders" ? icon("bell") + " " : ""}${a[1]}${a[0] === "reminders" ? '<span class="belln" id="bellN" hidden></span>' : ""}${fkeyOf(a[0]) ? `<span class="fk">${fkeyOf(a[0])}</span>` : ""}</button>`,
         )
         .join("")}
         ${acts.some((a) => !a[3]) ? `<button class="${extra ? "on" : ""}" onclick="event.stopPropagation();moreMenu(this)">${extra ? extra[1] : "More"} ▾</button>` : ""}</nav>
@@ -1160,6 +1255,14 @@ function render() {
       loginScreen(v);
       return;
     }
+    if (!cSub) {
+      v.appendChild(
+        makeElement(
+          '<div class="scr"><div class="empty">Your role has no screens for this business. Ask an Admin.</div></div>',
+        ),
+      );
+      return;
+    }
     counter(v);
     // the Reminders bell (Khosa Traders): worked out in the background, again after a posting
     if (acts.some((a) => a[0] === "reminders" && a[3])) {
@@ -1167,6 +1270,13 @@ function render() {
       if (!alertsReady()) setTimeout(loadAlerts, 300);
     }
   } else {
+    // a link or button can point at a page this account may not open: show its first page instead
+    if (!canPage(oTab, reportGroup())) {
+      const first = [...navItems("biz"), ...navItems("all")].flatMap((g) => g[1])[0];
+      if (!first) return showSignIn("This account has no pages. Ask an Admin to check its role.");
+      oTab = first[1];
+      if (first[2]) rTab = REPORT_GROUPS.find((g) => g[0] === first[2])[2][0][0];
+    }
     const stockP = appData.products.filter((p) => !p.isService && p.active && inBiz(p)),
       lowN = stockP.filter((p) => p.qty <= lowOf(p)).length;
     const badge = (it) =>
@@ -1184,8 +1294,21 @@ function render() {
       )
       .join("")}</div>`;
     const comparing = oTab === "Group" && grpTab === "all";
+    const line = (it) =>
+      `<button class="${navOn(it) ? "on" : ""}" onclick="openOwnerPage('${it[1]}','${it[2] || ""}')"><span>${it[0]}</span>${badge(it)}</button>`;
+    // lines with the same dropdown name sit together under one button that opens and closes them
+    const lines = (items) =>
+      items
+        .map((it, i) => {
+          if (!it[3]) return line(it);
+          if (items[i - 1]?.[3] === it[3]) return "";
+          const sub = items.filter((x) => x[3] === it[3]);
+          const open = navMenuShown(sub);
+          return `<button type="button" class="navmenu${sub.some(navOn) ? " has" : ""}" aria-expanded="${open}" onclick="toggleNavMenu(this)"><span>${it[3]}</span>${icon("chevron-down")}</button><div class="navsub"${open ? "" : " hidden"}>${sub.map(line).join("")}</div>`;
+        })
+        .join("");
     const group = ([g, items]) => `<div class="sgrp">
-          ${g ? `<div class="sgt">${g}</div>` : ""}${items.map((it) => `<button class="${navOn(it) ? "on" : ""}" onclick="openOwnerPage('${it[1]}','${it[2] || ""}')"><span>${it[0]}</span>${badge(it)}</button>`).join("")}
+          ${g ? `<div class="sgt">${g}</div>` : ""}${lines(items)}
         </div>`;
     side.innerHTML = `<div class="sbrand"><img class="lg" src="${LETTERHEAD.brand(shownBusiness()).logo}" alt="">
         <div>
@@ -1196,21 +1319,15 @@ function render() {
       <div class="szone biz${comparing ? " dim" : ""}" id="zoneBiz">
         <div class="szt">You are in</div>
         ${bizSwitch}
-        ${ONAV.filter((g) => g[2] === "biz")
-          .map(group)
-          .join("")}
-      </div>
-      <div class="szone all" id="zoneAll">
-        ${ONAV.filter((g) => g[2] === "all")
-          .map(group)
-          .join("")}
+        <div id="zoneAll">${navItems("all").map(group).join("")}</div>
+        ${navItems("biz").map(group).join("")}
       </div>
       ${authInfo?.required ? "" : '<span class="sp"></span><button id="modeBtn" class="sback" onclick="toggleMode()">Back to counter</button>'}`;
     const cur = ONAV.flatMap((g) => g[1]).find(navOn);
     bar.appendChild(
       makeElement(`<header class="ohead">
         <button type="button" class="hamb" aria-label="Menu" title="Menu" onclick="toggleSide()">${icon("list")}</button>
-        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz">${comparing ? "Both businesses" : escapeHtml(bizName(bizF))}</span><span class="sp"></span><label class="gsbox" title="Find a customer, supplier, product or record number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search customer, product, bill # …" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><span id="clock" class="clock">${clockNow()}</span>${authInfo?.required ? `<span class="oacts"><button type="button" id="modeBtn" class="btn pos-shortcut" onclick="openPos()">${icon("cart3")} POS</button><button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button></span>` : ""}</header>`),
+        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz"${oTab === "Users" ? " hidden" : ""}>${comparing ? "Both businesses" : escapeHtml(bizName(bizF))}</span><span class="sp"></span><label class="gsbox"${appData.meta.office ? "" : " hidden"} title="Find a customer, supplier, product or record number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search customer, product, bill # …" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><span id="clock" class="clock">${clockNow()}</span>${authInfo?.required ? `<span class="oacts">${authInfo.canCounter ? `<button type="button" id="modeBtn" class="btn pos-shortcut" onclick="openPos()">${icon("cart3")} POS</button>` : ""}${accountButton()}<button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button></span>` : ""}</header>`),
     );
     office(v);
   }

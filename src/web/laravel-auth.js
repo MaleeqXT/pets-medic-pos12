@@ -25,13 +25,52 @@ async function readIdentity(cookies) {
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) return null;
-    const { posUserId, csrfToken } = await response.json();
-    return Number.isSafeInteger(posUserId) && posUserId > 0 && typeof csrfToken === 'string'
-      ? { posUserId, csrfToken, headers }
+    const { posUserId, posKey, name, username, role, permissions, csrfToken } =
+      await response.json();
+    const linked = Number.isSafeInteger(posUserId) && posUserId > 0;
+    return (linked || posKey) && typeof csrfToken === 'string'
+      ? {
+          posUserId: linked ? posUserId : null,
+          posKey,
+          name,
+          username,
+          role,
+          permissions,
+          csrfToken,
+          headers,
+        }
       : null;
   } catch {
     return null;
   }
+}
+
+// User management, as the person signed in. Laravel decides what they may do.
+async function request(identity, method, path, body) {
+  let response;
+  try {
+    response = await fetch(new URL(path, origin), {
+      method,
+      headers: {
+        ...identity.headers,
+        'Content-Type': 'application/json',
+        'X-CSRF-TOKEN': identity.csrfToken,
+      },
+      body: method === 'GET' ? undefined : JSON.stringify(body || {}),
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    throw new Error('The sign-in service did not answer. Try again.');
+  }
+  const data = await response.json().catch(() => null);
+  if (response.ok && data) return data;
+  if (response.status === 401 || response.status === 419)
+    throw new Error('Your sign-in has ended. Sign in again.');
+  if (response.status === 404) throw new Error('That user or role no longer exists.');
+  if (response.status === 429) throw new Error('Too many attempts. Wait a minute and try again.');
+  if ([403, 422].includes(response.status) && data?.message) throw new Error(data.message);
+  throw new Error('The sign-in service could not do this. Try again.');
 }
 
 async function signOut(identity) {
@@ -48,4 +87,4 @@ async function signOut(identity) {
   }
 }
 
-module.exports = { loginUrl, readIdentity, signOut };
+module.exports = { loginUrl, readIdentity, request, signOut };

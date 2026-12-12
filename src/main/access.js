@@ -1,0 +1,226 @@
+// What a signed-in web account may do. Accounts, roles and permissions live in Laravel
+// (spatie/laravel-permission); the list of permissions is src/access/permissions.json, shared by
+// both sides. Every window.db action is listed here with the permissions that allow it (any one is
+// enough). An action that is not listed is refused, so a new one cannot be forgotten.
+//
+// The desktop app signs in with PINs and does not use this file.
+
+const { groups } = require('../access/permissions.json');
+
+const names = (key) => groups.find((g) => g.key === key).permissions.map((p) => p.name);
+const ALL = groups.flatMap((g) => g.permissions.map((p) => p.name));
+const BOOKS = names('admin'); // pages that show cost and profit
+
+const ANY = true; // anyone signed in
+const c = (...list) => list.map((x) => `counter.${x}`);
+const a = (...list) => list.map((x) => `admin.${x}`);
+
+const customers = [...c('sale', 'opd', 'recovery', 'accounts', 'reminders'), ...BOOKS];
+const receipts = [...c('sale', 'opd', 'recovery', 'accounts', 'today'), ...BOOKS];
+const trail = a('daybook', 'ownerreport', 'sales', 'statements', 'group');
+
+const POST = {
+  sale: c('sale'),
+  opd: c('opd'),
+  expense: c('expense'),
+  saleReturn: [...c('sale', 'today'), ...a('daybook', 'sales')],
+  voucher: a('daybook'),
+  transferOut: [...c('transfers'), ...a('stock')],
+  purchase: a('stock'),
+  adjustment: a('stock'),
+  purchaseReturn: a('stock'),
+  opening: a('settings', 'stock'),
+};
+const REVERSE = {
+  sales: [...c('sale'), ...a('daybook', 'sales')],
+  sale_returns: [...c('sale'), ...a('daybook', 'sales')],
+  opd: [...c('opd'), ...a('daybook', 'sales')],
+  expenses: [...c('expense'), ...a('daybook', 'statements')],
+  staff_advances: [...c('expense'), ...a('staff')],
+  salary_payments: a('staff'),
+  payments: [...c('recovery', 'accounts'), ...a('daybook', 'sales')],
+  vouchers: a('daybook'),
+  purchases: a('stock'),
+  purchase_returns: a('stock'),
+  adjustments: a('stock'),
+  stock_transfers: [...c('transfers'), ...a('stock')],
+  opening_entries: a('settings'),
+};
+
+const RULES = {
+  // signing in, and things that carry no figures of their own
+  authStatus: ANY,
+  signIn: ANY,
+  signOut: ANY,
+  setWorkspace: ANY,
+  state: ANY,
+  clockCheck: ANY,
+  appVersion: ANY,
+  syncStatus: ANY,
+  unlock: ANY,
+  lock: ANY,
+  counterLogin: ANY,
+  counterLogout: ANY,
+  userAccess: ANY, // Laravel checks each user-management action itself
+  printDoc: ANY, // these three only draw a page the screen already shows
+  savePdf: ANY,
+  savePicture: ANY,
+
+  post: (kind, payload) =>
+    kind === 'payment'
+      ? [...(payload?.direction === 'out' ? c('accounts') : c('recovery', 'accounts')), ...a('settings')]
+      : Object.hasOwn(POST, kind)
+        ? POST[kind]
+        : [],
+  reverse: (table) => (Object.hasOwn(REVERSE, table) ? REVERSE[table] : []),
+
+  // customers, suppliers and pets
+  saveParty: [...c('sale', 'opd', 'recovery', 'accounts', 'reminders'), ...a('settings', 'sales')],
+  deleteParty: a('settings'),
+  savePet: [...c('opd', 'accounts', 'reminders'), ...a('settings')],
+  partyLedger: customers,
+  ledgerPdf: customers,
+  ledgerPicture: customers,
+  printStatement: customers,
+  partyEvaluation: customers,
+  accountAlerts: customers,
+  ageing: customers,
+  followUps: customers,
+  addFollowUp: customers,
+  logMessage: customers,
+  openWhatsApp: customers,
+
+  // bills, orders, day close
+  printReceipt: receipts,
+  receiptPreview: receipts,
+  printInvoiceA4: receipts,
+  printPrescription: receipts,
+  saveOrder: [...c('sale', 'accounts', 'stock'), ...a('stock')],
+  orderStatus: [...c('sale', 'accounts', 'stock'), ...a('stock')],
+  cashCount: c('today'),
+  daySummary: [...c('today'), ...a('daybook')],
+  closeDay: [...c('today'), ...a('daybook')],
+  reopenDay: [...c('today'), ...a('daybook')],
+  periods: [...c('today'), ...a('daybook', 'settings')],
+
+  // stock
+  saveStockReceipt: c('stock'),
+  pickReceipt: [...c('stock', 'recovery', 'accounts'), ...a('stock')],
+  openReceipt: [...c('recovery', 'accounts', 'today'), ...BOOKS],
+  openStockBill: [...c('stock'), ...a('stock')],
+  approveStockReceipt: a('stock'),
+  rejectStockReceipt: a('stock'),
+  saveTransferNote: [...c('transfers'), ...a('stock')],
+  printTransferNote: [...c('transfers'), ...a('stock')],
+  readTransferFile: [...c('transfers'), ...a('stock')],
+  receiveTransfer: [...c('transfers'), ...a('stock')],
+  saveProduct: a('stock'),
+  deleteProduct: a('stock'),
+  saveProductField: a('stock'),
+  deleteProductField: a('stock'),
+  saveProductSheet: a('stock'),
+  productChanges: a('stock'),
+  importProducts: a('stock'),
+  productLedger: BOOKS,
+
+  // admin reports
+  dayBook: trail,
+  trace: trail,
+  traceLines: trail,
+  traceParties: trail,
+  statementOf: trail,
+  entry: BOOKS,
+  ownerLatestDay: trail,
+  alerts: BOOKS,
+  dataHealth: a('daybook'),
+  exceptions: a('daybook', 'sales'),
+  accounts: trail,
+  ownerReport: a('ownerreport'),
+  compare: a('sales', 'statements'),
+  monthly: a('sales', 'statements'),
+  bankReceipts: a('sales'),
+  balancesAsOf: a('sales'),
+  allStatements: a('sales'),
+  customerPurchases: a('sales'),
+  historyQuery: trail,
+  cashFlow: a('statements'),
+  trialBalance: a('statements'),
+  stockValueAt: a('statements', 'stock'),
+  expensesByMonth: a('statements'),
+
+  // branches
+  combined: a('group'),
+  groupProducts: a('group', 'sales'),
+  pickBranchFiles: a('group'),
+  importBranchFile: a('group'),
+  createBranch: a('group'),
+  updateBranch: a('group'),
+  deleteBranch: a('group'),
+  branchFiles: a('group', 'settings'),
+  syncNow: a('group', 'settings'),
+  exportBranchFile: [...c('dayfiles'), ...a('group')], // holds the complete books
+  exportBranchExcel: [...c('dayfiles'), ...a('group')],
+
+  // settings
+  info: a('settings'),
+  saveUi: a('settings'),
+  setPin: a('settings'),
+  setCutoff: a('settings'),
+  setCounterBusiness: a('settings'),
+  setThisBranch: a('settings'),
+  importParties: a('settings'),
+  historyImport: a('settings'),
+  retailPlusRead: a('settings'),
+  closeMonth: a('settings'),
+  reopenMonth: a('settings'),
+  pickUpdate: a('settings'),
+  applyUpdate: a('settings'),
+  backup: a('settings'),
+  backupStatus: a('settings'),
+  setBackupFolder: a('settings'),
+  syncSettings: a('settings'),
+  saveSyncSettings: a('settings'),
+
+  // staff and salaries
+  staffList: a('staff', 'settings'),
+  recordAdvance: [...c('expense'), ...a('staff', 'settings')],
+  saveStaff: a('staff'),
+  setStaffPin: a('staff'),
+  setLogins: a('staff'),
+  salarySheet: a('staff'),
+  paySalary: a('staff'),
+  staffLedger: a('staff'),
+  activity: a('staff'),
+};
+// The channel has another name than the window.db action.
+const CHANNEL_NAMES = { latestDay: 'ownerLatestDay' };
+
+const isCounter = (p) => p.startsWith('counter.');
+
+/** Keeps only permissions this app knows. */
+const clean = (list) => (Array.isArray(list) ? ALL.filter((p) => list.includes(p)) : []);
+
+/** The screens' side of it: which workspaces may this account open, and as whom. */
+function profile(permissions) {
+  const has = (p) => permissions.includes(p);
+  return {
+    canCounter: permissions.some(isCounter),
+    canOffice: permissions.some((p) => !isCounter(p)),
+    seesBooks: BOOKS.some(has),
+    // "owner" in the back end = may see salaries and change the staff
+    staffRole: has('admin.staff') ? 'owner' : BOOKS.some(has) ? 'manager' : 'cashier',
+  };
+}
+
+/** May this account run the action here? At the counter only counter permissions count and in
+ *  admin only admin ones, so nobody uses one side's rights to get round the other side's limits. */
+function allowed(channel, args, { permissions, office }) {
+  const action = channel.replace(/^db:/, '');
+  const name = CHANNEL_NAMES[action] || action;
+  let rule = Object.hasOwn(RULES, name) ? RULES[name] : [];
+  if (typeof rule === 'function') rule = rule(...args);
+  if (rule === ANY) return true;
+  return rule.some((p) => isCounter(p) !== office && permissions.includes(p));
+}
+
+module.exports = { ALL, RULES, CHANNEL_NAMES, clean, profile, allowed };

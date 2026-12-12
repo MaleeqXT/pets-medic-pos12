@@ -8,6 +8,8 @@ const staffDb = require('./staff');
 const { closedNow } = require('./periods');
 const { stockReceiptsState } = require('./receiving');
 
+const { listFields } = require('./productfields');
+
 function getSetting(db, key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
   return row ? row.value : fallback;
@@ -84,6 +86,7 @@ function loadState(db, { office, role = null, person = null }) {
       isService: !!p.is_service,
       business: p.business,
       active: !!p.active,
+      extra: office ? JSON.parse(p.extra) : undefined, // the owner's own fields
     }));
 
   const partyRows = new Map(
@@ -524,6 +527,7 @@ function loadState(db, { office, role = null, person = null }) {
       people: staffDb.counterPeople(db).map((p) => ({ id: p.id, name: p.name, role: p.role })),
     },
     // the staff list for the admin pages; salaries only for the owner
+    productFields: office ? listFields(db) : [],
     staff: office ? staffDb.listStaff(db, { salaries: (role || 'owner') === 'owner' }) : [],
     // who can be given an advance at the counter (names only; no salaries)
     advStaff: db

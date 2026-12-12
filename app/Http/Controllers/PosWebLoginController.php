@@ -33,18 +33,21 @@ class PosWebLoginController extends Controller
 
     public function session(Request $request): JsonResponse
     {
-        $posUserId = $request->user()->pos_user_id;
-        abort_unless($posUserId > 0, 403, 'This login is not linked to a POS account.');
+        $user = $request->user();
 
         return response()->json([
-            'posUserId' => $posUserId,
+            'posUserId' => $user->pos_user_id,
+            'posKey' => $user->pos_key,
+            'name' => $user->name,
+            'username' => $user->username,
+            'role' => $user->getRoleNames()->first(),
+            'permissions' => $user->posPermissions(),
             'csrfToken' => $request->session()->token(),
         ])->header('Cache-Control', 'no-store');
     }
 
     public function open(Request $request): RedirectResponse
     {
-        abort_unless($request->user()->pos_user_id > 0, 403, 'This login is not linked to a POS account.');
         $port = config($request->query('desk') === 'live' ? 'pos.live_port' : 'pos.practice_port');
         $host = $request->getHost();
         abort_unless($host === 'localhost' || filter_var($host, FILTER_VALIDATE_IP), 400);

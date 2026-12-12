@@ -3,7 +3,7 @@
    src/db/staff.js. Counter: when the owner has switched staff logins on, the counter asks
    "Who is working?" (name, then PIN) before anything is entered, and the header shows the person
    with a Switch button. Off: the counter works as before ("Counter").
-   Admin → Settings → Staff & salaries: People (owner adds and edits; a manager sees the list
+   Admin → User management → Staff & salaries: People (owner adds and edits; a manager sees the list
    without salaries and may hand out an advance), Salary sheet and Activity (owner only).
    Owner's money rules: salary is an expense when paid; an advance is cut from the next salary. */
 
@@ -68,7 +68,7 @@ const personChip = () =>
     ? `<button class="obtn" id="personBtn" title="Switch person" onclick="switchPerson()">${icon("person")} ${escapeHtml(appData.meta.person.name)}</button>`
     : "";
 
-/* ---- admin: Settings → Staff & salaries ---- */
+/* ---- admin: User management → Staff & salaries ---- */
 let stView = "people",
   stMonth = "",
   actFrom = "",
@@ -115,11 +115,11 @@ function peopleView(box, owner) {
       <div class="hint">Roles: <b>Owner</b> everything · <b>Manager</b> counter, admin pages and staff advances (not salaries or staff setup) · <b>Cashier</b> the counter · <b>Staff</b> no login (e.g. delivery). Salary is booked as an expense when it is paid; an advance is cut from the next salary.</div>
       ${
         list.length
-          ? `<div class="tablewrap u-mt6"><table id="sttable"><thead><tr><th>Name</th><th>Role</th><th>Job</th><th>Business</th>${owner ? "<th class='n'>Salary / month</th>" : ""}<th class="n">Advance owed</th><th>Login</th><th></th></tr></thead><tbody>${list
+          ? `<div class="tablewrap u-mt6"><table id="sttable" class="umtable"><thead><tr><th>Name</th><th>Role</th><th>Job</th><th>Business</th>${owner ? "<th class='n'>Salary / month</th>" : ""}<th class="n">Advance owed</th><th>Login</th><th></th></tr></thead><tbody>${list
               .map(
                 (s) =>
-                  `<tr${s.active ? "" : ' class="muted"'}><td class="b">${escapeHtml(s.name)}${s.active ? "" : ` <span class="chip">left ${escapeHtml(formatDate(s.left_on))}</span>`}${s.phone ? `<div class="muted" style="font-size:11px;font-weight:400">${escapeHtml(s.phone)}</div>` : ""}</td><td>${escapeHtml(ROLE_TXT[s.role])}</td><td>${escapeHtml(s.job)}</td><td>${s.business ? escapeHtml(bizName(s.business)) : '<span class="muted">—</span>'}</td>${owner ? `<td class="n">${s.salary ? formatNumber(s.salary) : "—"}</td>` : ""}<td class="n">${s.advance ? `<b>${formatNumber(s.advance)}</b>` : "—"}</td><td>${s.login ? (s.hasPin ? '<span class="chip ok">PIN set</span>' : '<span class="chip warn">no PIN yet</span>') : '<span class="muted">—</span>'}</td>
-                  <td class="u-nowrap">${owner ? `<button class="link" onclick="editStaff(${s.id})">edit</button> ` : ""}${s.active && s.business ? `<button class="link" onclick="advanceModal(${s.id})">advance</button> ` : ""}${owner ? `<button class="link" onclick="staffLedgerModal(${s.id})">statement</button>` : ""}</td></tr>`,
+                  `<tr${s.active ? "" : ' class="muted"'}><td class="b">${escapeHtml(s.name)}${s.active ? "" : ` <span class="chip">left ${escapeHtml(formatDate(s.left_on))}</span>`}${s.phone ? `<div class="muted" style="font-size:11px;font-weight:400">${escapeHtml(s.phone)}</div>` : ""}</td><td data-l="Role">${escapeHtml(ROLE_TXT[s.role])}</td><td data-l="Job">${escapeHtml(s.job)}</td><td data-l="Business">${s.business ? escapeHtml(bizName(s.business)) : '<span class="muted">—</span>'}</td>${owner ? `<td data-l="Salary / month" class="n">${s.salary ? formatNumber(s.salary) : "—"}</td>` : ""}<td data-l="Advance owed" class="n">${s.advance ? `<b>${formatNumber(s.advance)}</b>` : "—"}</td><td data-l="Login">${s.login ? (s.hasPin ? '<span class="chip ok">PIN set</span>' : '<span class="chip warn">no PIN yet</span>') : '<span class="muted">—</span>'}</td>
+                  <td><div class="umacts">${owner ? `<button type="button" class="btn sm sec" onclick="staffLedgerModal(${s.id})">${icon("card-list")} Statement</button>` : ""}${s.active && s.business ? `<button type="button" class="btn sm sec" onclick="advanceModal(${s.id})">${icon("cash")} Advance</button>` : ""}${owner ? `<button type="button" class="btn sm sec umedit" onclick="editStaff(${s.id})">${icon("pencil")} Edit</button>` : ""}</div></td></tr>`,
               )
               .join("")}</tbody></table></div>`
           : '<div class="empty">Nobody yet.</div>'

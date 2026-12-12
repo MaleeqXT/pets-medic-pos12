@@ -9,9 +9,8 @@ ownerPages.Stock = (v) => {
     (r) => r.status === "pending" && inBiz(r),
   ).length;
   const nb = waitingN ? ` <span class="nb">${waitingN}</span>` : "";
-  // four subjects; the second row shows the screens of the subject that is open
+  // three subjects (products have their own page); the second row shows the screens of the subject that is open
   const groups = [
-    ["products", "Products & prices", [["products", "Products & prices"]]],
     [
       "move",
       `Stock in & out${nb}`,
@@ -33,7 +32,7 @@ ownerPages.Stock = (v) => {
     ],
     ["reorder", "Reorder", [["reorder", "Reorder"]]],
   ];
-  const grp = groups.find((g) => g[2].some((t) => t[0] === skTab)) || groups[1];
+  const grp = groups.find((g) => g[2].some((t) => t[0] === skTab)) || groups[0];
   if (!grp[2].some((t) => t[0] === skTab)) skTab = grp[2][0][0];
   v.appendChild(
     makeElement(
@@ -57,11 +56,7 @@ ownerPages.Stock = (v) => {
   stockPages[skTab](box);
 };
 const stockPages = {};
-// The product list, price sheet and change log (once their own menu line).
-stockPages.products = (box) => {
-  box.innerHTML = "";
-  ownerPages.Products(box);
-};
+
 
 /* ---- Stock received at the counter: waits here until the owner adds the costs and approves ---- */
 // Last cost paid for a product (for the approval form); falls back to the average cost.

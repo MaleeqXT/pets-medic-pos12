@@ -109,10 +109,29 @@
     for (const url of web.opens || []) window.open(url, "_blank", "noopener");
   }
 
+  // The server runs older code than these screens (it was not restarted after an update). A server
+  // from before this check sends no answer at all, which means the same.
+  function restartNotice(show) {
+    const old = document.getElementById("restartbar");
+    if (!show) return old?.remove();
+    if (old) return;
+    const bar = document.createElement("div");
+    bar.id = "restartbar";
+    bar.setAttribute("role", "alert");
+    bar.textContent =
+      "The app was updated, but its server is still running the old version. Stop the server (Ctrl+C), start it again, then reload this page. Until then, new features may not work.";
+    document.body.prepend(bar);
+  }
+
   async function call(name, args) {
     try {
       const picks = await picksFor(name, args);
       const r = await post("/web/ipc", JSON.stringify({ name, args, picks }), "application/json");
+      if (name === "state" && r?.ok) restartNotice(r.outOfDate !== false);
+      if (/^Unknown action /.test(r?.error)) {
+        restartNotice(true);
+        r.error = "Not saved: the server is still running the old version. Restart it, then try again.";
+      }
       if (r && r.web) {
         afterCall(r.web);
         delete r.web;

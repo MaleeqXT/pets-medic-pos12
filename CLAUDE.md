@@ -784,6 +784,66 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   phones (<600px) one column grids. Owner-report bar labels that would run off the chart sit inside the bar.
   Checked: 40 screens × both businesses at 375 and 768 px, nothing cut off, no page errors; real Google Chrome
   opens it. Test `test/web.test.js`. Tests 169, UI 46 ok.
+- **Restart notice (web)**: the screens come fresh from disk but the server keeps the code it started with, so after a
+  back-end change `state` answers `outOfDate: true` and web-bridge.js shows `#restartbar`. A new field in `appData` needs
+  a default in `refresh()` or the page goes blank on a server that was not restarted (happened 2026-12-12, Products).
+  The practice server (`php artisan serve`, `npm run web:dev`) runs under `src/web/practice.js`: it restarts server.js by
+  itself when back-end code changes and keeps the practice books until it is stopped. `npm run web` does not.
+- **User management, web version only** (2026-12-12; the desktop app keeps its PINs and does not show the page).
+  Laravel (Fortify sign-in) owns accounts, roles and permissions through `spatie/laravel-permission`:
+  `app/Support/PosAccess.php`, `PosAccessController` (`/pos/access|users|roles|password`),
+  `RequireActiveAccount`, `users.active` / `users.pos_key`. **One permission list for PHP and Node:
+  `src/access/permissions.json`**; a new permission goes there.
+  - `src/main/access.js` maps every IPC action to the permission it needs. **An action that is not in RULES is refused
+    for web accounts, so every new `db:` handler needs a line there** (`test/access.test.js`). Menus hide what a role
+    lacks (`can`, `canScreen`, `canPage` in core.js), but the server is what refuses.
+  - The POS server asks Laravel who is signed in on every request, so a changed role, a switched-off or a deleted
+    account takes effect at once. Default roles: Admin (everything, cannot be changed), Manager (counter + admin pages,
+    no salaries / users), Cashier (Sale, OPD, Expense, Recovery, Today). Nobody can grant what they do not have, and the
+    last active Admin cannot be deleted, switched off or demoted.
+  - Each account's entries are saved under its own POS `users` row (setting `web_user:<pos_key>`); deleting an account
+    only stops the sign-in. No SQLite schema change. "Save day files" is its own permission: the file holds the costs.
+  - **User management is a dropdown in the sidebar** (owner, 2026-12-12; `ONAV` 4th word = the dropdown's name,
+    `toggleNavMenu`): Users & roles (web only), **Customers & suppliers** (`ownerPages.Parties`, needs `admin.settings`) and
+    **Staff & salaries** (`ownerPages.Staff`, `admin.staff` or `admin.settings`). Both left Settings. Customers have Statement /
+    Payment / Edit / Delete buttons; new and edit use one form, `profileModal` (admin also gets Opening balance).
+    `master.deleteParty` (`db:deleteParty`): refused while there is a balance either way; an unused account is erased, a used
+    one is switched off and listed under "Removed". Staff are still never deleted: set "Left on". Test `test/parties.test.js`.
+  - Sidebar order (owner, 2026-12-12): inside the business box, under the switch: User management, Branches & group
+    (`#zoneAll`), Day book, … The Roles tab lists who has each role and leaves Admin out (it always has everything);
+    Admin can still be picked as a user's role. The user form's type dropdown ends with "+ Add user type…": it opens the
+    role form and comes back to the half-filled user with the new type chosen (`umBack`). Phones: one card per row.
+  - Screens `src/renderer/owner-users.js`; My account → change password in auth.js. Tests `test/access.test.js`,
+    `test/web.test.js`, `tests/Feature/PosAccessTest.php` (`php artisan test`).
+- **Counter for a web cashier** (owner, 2026-12-12): no POS / Dashboard button in the header (they opened the Sale and Today
+  tabs); only accounts with admin pages (`authInfo.canManage`) see it. Keys: F-keys as on the tabs, plus **Alt+1…9** = the tabs
+  left to right (laptops whose F-keys change sound / brightness). Ctrl+F5 is left to the browser; with a pop-up open the
+  F-keys do nothing (F5 used to reload the page).
+- **Everything is also in MySQL** (owner, 2026-12-12: "har cheez ko DB SQL ma store krna yaad rakhna"). SQLite stays the
+  original (offline); MySQL is a one-way copy for phpMyAdmin, never read back, so never edit it there.
+  `src/db/books-mysql.js` checks for changes every 3 s and tells Laravel (`POST /api/books/sync`);
+  `app/Support/BooksCopy.php` makes the tables from the books' own schema, so **a new table or column needs no Laravel
+  migration**. Rows are keyed by `pc_branch` (the PC's branch) + id; POS `users` is `pos_users` (no `pin_hash`). Locked
+  tables send only new rows; each start compares everything. `branches` and `products` keep their own sync.
+  Real books → `pets_medic_pos`; practice books (only under `php artisan serve`) → `pets_medic_pos_practice`
+  (`POS_PRACTICE_DATABASE`), emptied with them at the next start. Changing a PC's branch leaves its old rows under the old `pc_branch`.
+  Retail Plus history is not copied. Tests `tests/Feature/BooksSyncTest.php`, `test/booksmysql.test.js`.
+- **Products page** (owner, 2026-12-12; replaces "Products & prices" inside Stock management): its own sidebar line
+  (`ownerPages.Products`, permission `admin.stock`) with Card / Edit / Delete buttons. `master.deleteProduct`
+  (`db:deleteProduct`) erases a product nothing refers to; one with any record is only switched off (`active = 0`, in the
+  change log) and listed under "Removed", where it can be put back. The list, price sheet and template show active ones.
+  - **Nothing on the page is a fixed list** (owner, 2026-12-12): `src/renderer/owner-productfields.js`. Unit and Category
+    are dropdowns of the values in use, ending with "+ Add new…" (`pickBox`). **Company and Cost are not on the form**
+    (owner, later the same day): cost comes from Stock in or the Excel template (opening stock typed on the form has cost 0 and pulls the average down), company is on no product screen any more: not the form, list, price sheet or Excel template. Saved companies stay (the KT sales-by-company report uses them); an uploaded file that has a `company` column is still read, one without it keeps them. Filters (`prFilter`) and sortable headings (`prSort`) come from the data too.
+  - **Own fields** (Size, Flavour, Barcode…; tab "Own fields"): schema **v19** `products.extra` (JSON by field key), the
+    field list is setting `product_fields`, rules in `src/db/productfields.js`. Kinds: text, number, date, list. They are on
+    the form, in the list, the price sheet (`psCols`, columns `x:<key>`), search, filters (list kind), Excel template + import, change log and the MySQL copy. A save that
+    does not send `extra`, or sends only some fields (price sheet), keeps the others; deleting a field only hides them. The counter does not get them.
+    Both businesses share the fields. Test `test/productfields.test.js`.
+  - **MySQL copy**: `src/db/product-mysql.js` tells Laravel when the list changed (after a save, else every 15 s);
+    `ProductController@sync` reads `POS_SQLITE_PATH` and makes MySQL `products` match, keyed by `branch_id` + `id`.
+    SQLite stays the original and works with Laravel off. Needs `laravelUrl` in `branch-mysql.json`. Practice mode
+    (`--demo`) is not sent here (see "Everything is also in MySQL"). Tests `test/pricesheet.test.js`, `tests/Feature/ProductSyncTest.php`.
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test
   without Electron: `npm run ui-test` (headless Edge over CDP against `test/ui-serve.js`).
 

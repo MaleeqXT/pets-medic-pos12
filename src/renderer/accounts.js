@@ -32,7 +32,7 @@ function accountsTabs(active) {
   if (!recoveryInAccounts()) return "";
   const tab = (k, label) =>
     `<button data-k="${k}" class="${active === k ? "on" : ""}" onclick="accountsGo('${k}')">${label}</button>`;
-  return `<div class="seg actabs u-mb8" id="actabs">${tab("customer", "Customers")}${tab("supplier", "Suppliers")}</div>`;
+  return `<div class="seg actabs u-mb8" id="actabs">${tab("customer", "Customers")}${can("counter.accounts") ? tab("supplier", "Suppliers") : ""}</div>`;
 }
 function accountsGo(k) {
   acKind = k;

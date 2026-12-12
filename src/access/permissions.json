@@ -1,0 +1,78 @@
+{
+  "groups": [
+    {
+      "key": "counter",
+      "label": "Counter",
+      "permissions": [
+        { "name": "counter.sale", "label": "Sale / Orders" },
+        { "name": "counter.opd", "label": "OPD (clinic visits)" },
+        { "name": "counter.expense", "label": "Expenses and staff advances" },
+        { "name": "counter.recovery", "label": "Recovery (payments from customers)" },
+        { "name": "counter.today", "label": "Today, cash count and day close" },
+        { "name": "counter.stock", "label": "Stock and new deliveries" },
+        { "name": "counter.accounts", "label": "Accounts and supplier payments" },
+        { "name": "counter.reminders", "label": "Reminders" },
+        { "name": "counter.transfers", "label": "Stock transfers" },
+        {
+          "name": "counter.dayfiles",
+          "label": "Save day files",
+          "hint": "The file holds the complete books of this branch, costs included"
+        }
+      ]
+    },
+    {
+      "key": "admin",
+      "label": "Admin pages",
+      "hint": "Admin pages show cost and profit figures",
+      "permissions": [
+        { "name": "admin.daybook", "label": "Day book, vouchers and exceptions" },
+        { "name": "admin.ownerreport", "label": "Owner report" },
+        { "name": "admin.sales", "label": "Sales & insights" },
+        { "name": "admin.statements", "label": "Financial statements" },
+        { "name": "admin.stock", "label": "Products, prices and stock management" },
+        { "name": "admin.settings", "label": "Settings" },
+        { "name": "admin.staff", "label": "Salaries, staff setup and activity" },
+        { "name": "admin.group", "label": "Branches & group" }
+      ]
+    },
+    {
+      "key": "users",
+      "label": "User management",
+      "permissions": [
+        { "name": "users.view", "label": "View users and roles" },
+        { "name": "users.create", "label": "Create users" },
+        { "name": "users.update", "label": "Edit users and reset passwords" },
+        { "name": "users.delete", "label": "Delete users" },
+        { "name": "roles.manage", "label": "Create, edit and delete roles" }
+      ]
+    }
+  ],
+  "defaultRoles": {
+    "Manager": [
+      "counter.sale",
+      "counter.opd",
+      "counter.expense",
+      "counter.recovery",
+      "counter.today",
+      "counter.stock",
+      "counter.accounts",
+      "counter.reminders",
+      "counter.transfers",
+      "counter.dayfiles",
+      "admin.daybook",
+      "admin.ownerreport",
+      "admin.sales",
+      "admin.statements",
+      "admin.stock",
+      "admin.settings",
+      "admin.group"
+    ],
+    "Cashier": [
+      "counter.sale",
+      "counter.opd",
+      "counter.expense",
+      "counter.recovery",
+      "counter.today"
+    ]
+  }
+}

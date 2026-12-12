@@ -57,7 +57,7 @@ async function startApp() {
       return;
     }
     mode = authInfo.workspace;
-    cSub = authInfo.canManage ? "sale" : "summary";
+    cSub = authInfo.canManage ? "sale" : "summary"; // render() moves on if the role has no such screen
     oTab = "DayBook";
   }
   await refresh();
@@ -88,6 +88,40 @@ async function signInToApp(event) {
   await startApp();
 }
 
+/* ---- my account (web version): who is signed in, and a new password ---- */
+const accountButton = () =>
+  authInfo?.account
+    ? `<button type="button" class="obtn" id="accountBtn" title="${escapeHtml(`${authInfo.account.username} (${authInfo.account.role})`)}" onclick="myAccount()">${icon("person-circle")} ${escapeHtml(authInfo.account.name)}</button>`
+    : "";
+function myAccount() {
+  const a = authInfo.account;
+  openModal(`<h3>My account</h3>
+    <p class="muted u-m0">${escapeHtml(a.name)} &middot; username <b>${escapeHtml(a.username)}</b> &middot; ${escapeHtml(a.role)}</p>
+    <form id="passwordForm" onsubmit="saveMyPassword(event)">
+      <input type="text" autocomplete="username" value="${escapeHtml(a.username)}" hidden>
+      <div class="fld u-mt10"><label for="pwNow">Current password</label><input id="pwNow" type="password" autocomplete="current-password" required></div>
+      <div class="fld u-mt10"><label for="pwNew">New password (at least 8 characters)</label><input id="pwNew" type="password" autocomplete="new-password" minlength="8" required></div>
+      <div class="fld u-mt10"><label for="pwAgain">New password again</label><input id="pwAgain" type="password" autocomplete="new-password" minlength="8" required></div>
+      <div class="sb u-mt12"><span></span><div class="flex"><button type="button" class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" type="submit">Change password</button></div></div>
+    </form>`);
+  setTimeout(() => document.getElementById("pwNow")?.focus(), 50);
+}
+async function saveMyPassword(event) {
+  event.preventDefault();
+  const value = (id) => document.getElementById(id).value;
+  if (value("pwNew") !== value("pwAgain")) return toast("The two new passwords are not the same", 3000);
+  const button = event.currentTarget.querySelector("button[type=submit]");
+  button.disabled = true;
+  const done = await call("userAccess", "changePassword", null, {
+    currentPassword: value("pwNow"),
+    password: value("pwNew"),
+  });
+  button.disabled = false;
+  if (!done) return;
+  closeModal();
+  toast("Password changed. Other devices signed in as you were signed out.", 4000);
+}
+
 async function openPos() {
   if (authInfo?.required) {
     const changed = await call("setWorkspace", "counter");
@@ -109,8 +143,6 @@ async function openDashboard() {
     oTab = "DayBook";
     await refresh();
     render();
-  } else {
-    openCounter("summary");
   }
 }
 

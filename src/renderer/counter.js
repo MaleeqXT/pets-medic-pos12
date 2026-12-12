@@ -337,10 +337,10 @@ async function daySummaryModal(day, justClosed = false) {
   const body = daySummaryDoc(day, sum);
   openModal(`<div class="sb u-mb8">
       <h3 class="u-m0">Day summary — ${escapeHtml(formatDate(day))}</h3>
-      <div class="flex"><button class="btn" id="dsSave">${icon("image")} Save as picture</button><button class="btn ${justClosed ? "" : "sec"}" onclick="sendBranchFile('${day}')" title="One Excel file: the day for people to read, and the full books inside for any other PC to bring in">${icon("file-earmark-spreadsheet")} Save day files</button><button class="btn sec" onclick="closeModal()">Close</button>
+      <div class="flex"><button class="btn" id="dsSave">${icon("image")} Save as picture</button><button class="btn ${justClosed ? "" : "sec"}" ${can("counter.dayfiles", "admin.group") ? "" : "hidden"} onclick="sendBranchFile('${day}')" title="One Excel file: the day for people to read, and the full books inside for any other PC to bring in">${icon("file-earmark-spreadsheet")} Save day files</button><button class="btn sec" onclick="closeModal()">Close</button>
       </div>
     </div>
-    ${justClosed ? `<div class="hint u-mb8">${icon("check-circle")} Day closed. Press <b>Save day files</b> and send the Excel file to the owner or the other branches (USB or WhatsApp). It opens in Excel, and any PC can bring it in under All branches.</div>` : ""}
+    ${justClosed && can("counter.dayfiles", "admin.group") ? `<div class="hint u-mb8">${icon("check-circle")} Day closed. Press <b>Save day files</b> and send the Excel file to the owner or the other branches (USB or WhatsApp). It opens in Excel, and any PC can bring it in under All branches.</div>` : ""}
     <div class="stmtdoc" id="dsDoc"></div>`);
   document.getElementById("modal").classList.add("wide");
   showDoc(document.getElementById("dsDoc"), body);
@@ -1742,7 +1742,7 @@ function advanceScreen(v) {
           <div class="fld"><label>Note</label><input id="avn" placeholder="e.g. owner agreed on phone"></div>
           <div class="fld xs u-self-end"><button class="btn e" onclick="saveCounterAdvance()">${icon("floppy")} Save</button></div>
         </div>`
-            : `<div class="empty">Nobody is on the staff list for ${escapeHtml(bizName(shownBusiness()))} yet. The owner adds workers in Admin → Settings → Staff & salaries.</div>`
+            : `<div class="empty">Nobody is on the staff list for ${escapeHtml(bizName(shownBusiness()))} yet. The owner adds workers in Admin → User management → Staff & salaries.</div>`
         }
         <div id="atoday" class="u-mt10"></div>
       </div>`),

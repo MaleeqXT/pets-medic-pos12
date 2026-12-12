@@ -508,7 +508,8 @@ body.kt .bizseg button.on {
   padding: 1px 3px;
 }
 
-.pstable input {
+.pstable input,
+.pstable select {
   border: 1px solid transparent;
   background: transparent;
   padding: 4px 5px;
@@ -516,11 +517,13 @@ body.kt .bizseg button.on {
   border-radius: 4px;
 }
 
-.pstable input:hover {
+.pstable input:hover,
+.pstable select:hover {
   border-color: #dcdfe4;
 }
 
-.pstable input:focus {
+.pstable input:focus,
+.pstable select:focus {
   border-color: var(--acc);
   background: #fff;
   outline: none;
@@ -531,7 +534,8 @@ body.kt .bizseg button.on {
 }
 
 .pstable td.chg,
-.pstable td.chg input {
+.pstable td.chg input,
+.pstable td.chg select {
   background: #fff4c2;
 }
 
@@ -648,4 +652,192 @@ body.kt .bizseg button.on {
   display: block;
   color: var(--sec);
   font-size: 12px;
+}
+
+/* User management: what a role may do */
+.permh {
+  margin: 14px 0 6px;
+}
+.permgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+.permgrp {
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #dfe5ea);
+  border-radius: 9px;
+}
+.permgrp legend {
+  padding: 0 4px;
+  font-weight: 700;
+}
+.permgrp ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.permgrp li {
+  padding: 2px 0;
+}
+.permline {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 4px 0;
+  font-size: inherit;
+  font-weight: 400;
+  cursor: pointer;
+}
+.permline input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+}
+.permline small {
+  display: block;
+  color: var(--muted, #6b7780);
+}
+
+.flex.wrap {
+  flex-wrap: wrap;
+}
+
+/* User management and Products: row buttons, and one card per row on a phone */
+.umacts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.umacts .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.umacts .btn.umedit {
+  color: var(--acc, #0f6e56);
+  border-color: var(--acc, #0f6e56);
+}
+.umacts .btn.umdel {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.umacts .btn.umedit:hover {
+  background: var(--acc, #0f6e56);
+  color: #fff;
+}
+.umacts .btn.umdel:hover {
+  background: var(--danger);
+  color: #fff;
+}
+.umtable td .link {
+  padding: 0;
+}
+@media (max-width: 700px) {
+  #view .card .tablewrap > table.umtable,
+  .umtable tbody,
+  .umtable tr {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .umtable thead {
+    display: none;
+  }
+  .umtable tr {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .umtable tr:last-child {
+    border-bottom: none;
+  }
+  .umtable tbody td {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 0;
+    border: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .umtable td:first-child {
+    justify-content: flex-start;
+    font-size: 14px;
+  }
+  .umtable td[data-l]::before {
+    content: attr(data-l);
+    color: var(--muted, #6b7780);
+    flex: none;
+  }
+  .umacts {
+    flex: 1;
+    flex-wrap: wrap;
+    margin-top: 4px;
+  }
+  .umacts .btn {
+    flex: 1;
+    justify-content: center;
+    min-height: 38px;
+  }
+}
+
+/* Products: filter bar, sortable headings, own fields */
+.prfilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.prfilters > input {
+  flex: 1 1 240px;
+  width: auto;
+}
+.prfilters > select {
+  flex: 0 1 160px;
+  width: auto;
+  min-width: 0;
+}
+.prfilters > .prsortbox {
+  display: none;
+}
+.prfilters > [hidden],
+.fld > .picknew[hidden],
+.fld[hidden] {
+  display: none;
+}
+.row:has(> .fld > .picknew) {
+  align-items: flex-start;
+}
+.thsort {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.thsort:hover,
+.thsort.on {
+  color: var(--acc, #0f6e56);
+}
+.ownfields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+@media (max-width: 700px) {
+  .prfilters > select,
+  .prfilters > .prsortbox {
+    display: block;
+    flex: 1 1 45%;
+  }
 }

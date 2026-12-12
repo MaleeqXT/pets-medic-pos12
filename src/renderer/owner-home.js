@@ -14,6 +14,7 @@ const OTABS = [
   "Stock",
   "Products",
   "Parties",
+  "Staff",
   "Settings",
 ];
 function office(v) {

@@ -31,6 +31,7 @@ const evaluation = require('../db/evaluation');
 const accountAlerts = require('../db/accountalerts');
 const collectionsModule = require('../db/collections');
 const staff = require('../db/staff');
+const productFields = require('../db/productfields');
 const periodsModule = require('../db/periods');
 const autoBackup = require('../db/autobackup');
 const { alerts } = require('../db/alerts');
@@ -44,6 +45,7 @@ const { savePicture } = require('./picture');
 const { savePdf } = require('./pdf');
 const { friendly } = require('../db/errors');
 const controls = require('../db/controls');
+const access = require('./access');
 
 const COUNTER_USER_ID = 1;
 
@@ -56,8 +58,10 @@ function registerIpc(
     backupDir,
     shared = null,
     branchMySql = null,
+    productMySql = null,
     requireLogin = true,
     useLaravelLogin = false,
+    accessApi = null, // web version: (method, path, body) → Laravel, as the person signed in
   },
 ) {
   // Branch files brought in from the other branches live next to the database.
@@ -67,7 +71,9 @@ function registerIpc(
   // The person working at the counter when staff logins are on (src/db/staff.js). Off: "Counter".
   let counterUser = null;
   let signedInUser = null;
-  const adminRole = (user) => ['owner', 'manager'].includes(user?.staffRole);
+  // Web accounts carry their permissions (.web); PIN logins go by their staff role.
+  const adminRole = (user) =>
+    user?.web ? user.web.canOffice : ['owner', 'manager'].includes(user?.staffRole);
   const clearSession = () => {
     signedInUser = officeUser = counterUser = null;
   };
@@ -76,6 +82,7 @@ function registerIpc(
     const current = db
       .prepare('SELECT * FROM users WHERE id = ? AND active = 1')
       .get(signedInUser.id);
+    if (current && signedInUser.web) return true; // Laravel answers for the rest on every request
     if (
       !current ||
       current.pin_hash !== signedInUser.pin_hash ||
@@ -91,19 +98,31 @@ function registerIpc(
     signedInUser = counterUser = user;
     officeUser = adminRole(user) ? user : null;
   };
-  const bindLaravelUser = (id) => {
-    if (signedInUser?.id === id && isSignedIn()) return true;
-    clearSession();
-    const user = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(id);
-    const role = staff.roleOf(db, user);
-    if (
-      !user ||
-      (role !== 'owner' && (!['manager', 'cashier'].includes(role) || !staff.loginsOn(db)))
-    ) {
+  // Called on every web request with what Laravel says about the account right now, so a changed
+  // role, a deleted account or one that is switched off takes effect at once.
+  const bindLaravelUser = (identity) => {
+    const permissions = access.clean(identity.permissions);
+    const user = permissions.length ? staff.webUser(db, identity) : null;
+    if (!user) {
+      clearSession();
       return false;
     }
-    startSession({ ...user, staffRole: role });
-    staff.logActivity(db, user.id, 'Web login', role);
+    const same = isSignedIn() && signedInUser.id === user.id;
+    const before = same && signedInUser.web;
+    const wasOffice = !!officeUser;
+    const profile = access.profile(permissions);
+    const web = {
+      ...profile,
+      permissions,
+      role: identity.role || '',
+      name: identity.name || user.name,
+      username: identity.username || '',
+    };
+    startSession({ ...user, staffRole: profile.staffRole, staffName: user.name, web });
+    if (before) {
+      // keep the side (counter or admin) the person is on while the account may still use it
+      if (!wasOffice && web.canCounter) officeUser = null;
+    } else staff.logActivity(db, user.id, 'Web login', web.role);
     return true;
   };
   const authInfo = () => ({
@@ -113,6 +132,16 @@ function registerIpc(
     canManage: adminRole(signedInUser),
     branch: branches.thisBranch(db).name,
     people: !useLaravelLogin && staff.loginsOn(db) ? staff.counterPeople(db) : [],
+    // web accounts: what the screens may show (null = a PIN login, which goes by its role)
+    permissions: signedInUser?.web?.permissions ?? null,
+    canCounter: signedInUser?.web ? signedInUser.web.canCounter : true,
+    account: signedInUser?.web
+      ? {
+          name: signedInUser.web.name,
+          username: signedInUser.web.username,
+          role: signedInUser.web.role,
+        }
+      : null,
   });
   const publicChannels = new Set(['db:authStatus', 'db:signIn']);
   const loginAttempts = shared
@@ -175,6 +204,14 @@ function registerIpc(
         if (requireLogin && !publicChannels.has(channel) && !isSignedIn()) {
           return { ok: false, code: 'AUTH_REQUIRED', error: 'Sign in to Pets Medic POS first.' };
         }
+        if (
+          signedInUser?.web &&
+          !access.allowed(channel, args, {
+            permissions: signedInUser.web.permissions,
+            office: !!officeUser,
+          })
+        )
+          return { ok: false, code: 'FORBIDDEN', error: 'Your role does not allow this.' };
         if (NEED_PERSON.has(channel) && !actor() && staff.loginsOn(db))
           throw new Error('Choose your name and type your PIN first');
         return { ok: true, data: await fn(...args) };
@@ -217,6 +254,8 @@ function registerIpc(
     if (!['office', 'counter'].includes(workspace)) throw new Error('Unknown workspace.');
     if (workspace === 'office' && !adminRole(signedInUser))
       throw new Error('Admin access required.');
+    if (workspace === 'counter' && signedInUser?.web && !signedInUser.web.canCounter)
+      throw new Error('Your role has no counter screens.');
     officeUser = workspace === 'office' ? signedInUser : null;
     return authInfo();
   });
@@ -244,11 +283,50 @@ function registerIpc(
   newDayCheck();
   handle('db:state', () => {
     newDayCheck();
-    return loadState(db, {
-      office: !!officeUser,
+    const state = loadState(db, {
+      // an account that only manages users gets no cost figures
+      office: !!officeUser && (!officeUser.web || officeUser.web.seesBooks),
       role: actor() ? actor().staffRole || (officeUser ? 'owner' : null) : null,
       person: actor() ? { name: actor().staffName || actor().name, role: actor().staffRole } : null,
     });
+    // the screens compare these with what they were drawn for (core.js refresh)
+    if (signedInUser?.web) {
+      state.meta.workspace = officeUser ? 'office' : 'counter';
+      state.meta.permissions = signedInUser.web.permissions;
+    }
+    return state;
+  });
+
+  // ---- web accounts, roles and permissions (kept in Laravel, which checks every action) ----
+  const USER_ACTIONS = {
+    list: ['GET', '/pos/access'],
+    createUser: ['POST', '/pos/users', 'User added'],
+    updateUser: ['PUT', '/pos/users/:id', 'User changed'],
+    deleteUser: ['DELETE', '/pos/users/:id', 'User deleted'],
+    createRole: ['POST', '/pos/roles', 'Role added'],
+    updateRole: ['PUT', '/pos/roles/:id', 'Role changed'],
+    deleteRole: ['DELETE', '/pos/roles/:id', 'Role deleted'],
+    changePassword: ['PUT', '/pos/password', 'Own password changed'],
+  };
+  handle('db:userAccess', async (action, id, body) => {
+    if (!accessApi) throw new Error('User accounts are managed in the web version of the app.');
+    const spec = Object.hasOwn(USER_ACTIONS, action) ? USER_ACTIONS[action] : null;
+    if (!spec) throw new Error('Unknown action');
+    const [method, route, logged] = spec;
+    if (route.includes(':id') && !(Number.isSafeInteger(id) && id > 0))
+      throw new Error('Choose the user or role again');
+    const by = signedInUser.id;
+    const data = await accessApi(method, route.replace(':id', String(id)), body || undefined);
+    if (logged)
+      staff.logActivity(
+        db,
+        by,
+        logged,
+        [data.name, data.username && `(${data.username})`, data.role, body?.password && 'new password']
+          .filter(Boolean)
+          .join(' '),
+      );
+    return data;
   });
   handle('db:unlock', (pin) => {
     if (requireLogin) return false;
@@ -445,13 +523,50 @@ function registerIpc(
     }
     return master.saveParty(db, Number(p.opening) ? openingCtx() : ctx(), p);
   });
+  handle('db:deleteParty', (id) => {
+    requireOffice();
+    const done = master.deleteParty(db, id);
+    const what = done.type === 'supplier' ? 'Supplier' : 'Customer';
+    staff.logActivity(
+      db,
+      actor()?.id,
+      done.erased ? `${what} deleted` : `${what} removed from the list`,
+      done.name,
+    );
+    return done;
+  });
   handle('db:saveProduct', (p) => {
     requireOffice();
     // Opening stock is dated at the cut-off; before a cut-off is set it is dated now instead of
     // refusing the product (owner, 2026-12-12: the form must not give errors).
     const opening = Number(p.opening_qty) > 0 && master.getCutoff(db) ? openingCtx() : ctx();
-    if (p && p._form) return master.saveProductFromForm(db, opening, p);
-    return master.saveProduct(db, opening, p);
+    const saved =
+      p && p._form
+        ? master.saveProductFromForm(db, opening, p)
+        : master.saveProduct(db, opening, p);
+    void productMySql?.flush(); // the MySQL copy; the 15-second check catches every other change
+    return saved;
+  });
+  // The owner's own product fields (Size, Flavour...).
+  handle('db:saveProductField', (field) => {
+    requireOffice();
+    return productFields.saveField(db, field || {});
+  });
+  handle('db:deleteProductField', (key) => {
+    requireOffice();
+    return productFields.deleteField(db, key);
+  });
+  handle('db:deleteProduct', (id) => {
+    requireOffice();
+    const done = master.deleteProduct(db, ctx(), id);
+    staff.logActivity(
+      db,
+      actor()?.id,
+      done.erased ? 'Product deleted' : 'Product removed from the list',
+      `${done.code} ${done.name}`,
+    );
+    void productMySql?.flush();
+    return done;
   });
   // The in-app price sheet: all edited rows in one go, after a backup (like an Excel import).
   handle('db:saveProductSheet', (list) => {
@@ -465,15 +580,33 @@ function registerIpc(
   });
   // Imports: { dryRun: true } previews without saving; a real import backs the database up first.
   const importer =
-    (fn, label) =>
+    (fn, label, dated = openingCtx) =>
     (rows, opts = {}) => {
       requireOffice();
       const options = { defaultBusiness: opts.defaultBusiness || null };
-      if (opts.dryRun) return fn(db, openingCtx(), rows, { ...options, dryRun: true });
+      if (opts.dryRun) return fn(db, dated(), rows, { ...options, dryRun: true });
       const backup = backupDatabase(db, backupDir, `before_${label}_import`);
-      return { ...fn(db, openingCtx(), rows, options), backup };
+      return { ...fn(db, dated(), rows, options), backup };
     };
-  handle('db:importProducts', importer(master.importProducts, 'product'));
+  // Products need no cut-off date (same rule as the product form): without one, opening stock is
+  // dated now and the preview says so. Party balances still wait for the cut-off.
+  handle(
+    'db:importProducts',
+    importer(
+      (...args) => {
+        const result = master.importProducts(...args);
+        if (result.opened && !master.getCutoff(db))
+          result.warnings.unshift({
+            line: '',
+            name: 'Opening stock',
+            msg: 'No cut-off date is set, so the opening stock is dated today. To date it earlier, cancel and set the date first (Settings → Opening balances)',
+          });
+        return result;
+      },
+      'product',
+      () => (master.getCutoff(db) ? openingCtx() : ctx()),
+    ),
+  );
   handle('db:importParties', importer(master.importParties, 'party'));
   handle('db:setCutoff', (date) => {
     requireOffice();

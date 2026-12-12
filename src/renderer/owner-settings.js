@@ -7,20 +7,18 @@
 let sTab = "shop";
 const SETTINGS_TABS = [
   ["shop", "Shop"],
-  ["parties", "Customers & suppliers"],
-  ["staff", "Staff & salaries"],
   ["pc", "This PC"],
   ["books", "Books"],
   ["data", "Retail Plus history"],
 ];
 ownerPages.Settings = (v) => {
+  const tabs = SETTINGS_TABS;
+  if (!tabs.some((t) => t[0] === sTab)) sTab = tabs[0][0];
   v.appendChild(
     makeElement(
-      `<div class="seg groups u-mb10">${SETTINGS_TABS.map(([k, n]) => `<button class="${k === sTab ? "on" : ""}" onclick="sTab='${k}';render()">${n}</button>`).join("")}</div>`,
+      `<div class="seg groups u-mb10">${tabs.map(([k, n]) => `<button class="${k === sTab ? "on" : ""}" onclick="sTab='${k}';render()">${n}</button>`).join("")}</div>`,
     ),
   );
-  if (sTab === "parties") return ownerPages.Parties(v);
-  if (sTab === "staff") return ownerPages.Staff(v);
   const st = appData.settings,
     seq = renderSeq;
   const later = (...cards) =>

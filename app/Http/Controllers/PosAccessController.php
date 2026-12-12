@@ -1,0 +1,300 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\User;
+use App\Support\PosAccess;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\ValidationException;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
+
+/**
+ * User management for the POS (roles and permissions by spatie/laravel-permission).
+ *
+ * Besides the permission for each action, nobody can hand out or take over more access than
+ * they have: an account may only manage users and roles whose permissions it holds itself.
+ */
+class PosAccessController extends Controller
+{
+    public function index(Request $request): JsonResponse
+    {
+        $actor = $this->allow($request, 'users.view', 'users.create', 'users.update', 'users.delete', 'roles.manage');
+
+        return response()->json([
+            'me' => $actor->id,
+            'users' => User::query()->with('roles.permissions', 'permissions')->orderBy('name')->get()
+                ->map(fn (User $user): array => $this->userData($actor, $user)),
+            'roles' => Role::query()->where('guard_name', 'web')->with('permissions')->withCount('users')->orderBy('id')->get()
+                ->map(fn (Role $role): array => $this->roleData($actor, $role)),
+            'groups' => PosAccess::catalog()['groups'],
+        ])->header('Cache-Control', 'no-store');
+    }
+
+    public function storeUser(Request $request): JsonResponse
+    {
+        $actor = $this->allow($request, 'users.create');
+        $data = $this->userInput($request);
+        $role = $this->grantableRole($actor, $data['role']);
+
+        $user = DB::transaction(function () use ($data, $role): User {
+            $user = User::query()->create([
+                'name' => $data['name'],
+                'username' => $data['username'],
+                'email' => Str::uuid().'@petsmedic.local',
+                'password' => $data['password'],
+                'active' => $data['active'] ?? true,
+            ]);
+
+            return $user->assignRole($role);
+        });
+
+        return response()->json($this->userData($actor, $user), 201);
+    }
+
+    public function updateUser(Request $request, User $user): JsonResponse
+    {
+        $actor = $this->allow($request, 'users.update');
+        $this->assertManages($actor, $user);
+        $data = $this->userInput($request, $user);
+        $role = $this->grantableRole($actor, $data['role']);
+        $active = $data['active'] ?? $user->active;
+        if ($actor->is($user) && (! $active || ! $user->hasRole($role))) {
+            $this->refuse('You cannot switch off your own account or change your own role.');
+        }
+
+        // The signed-in account is the same object, so its session keeps working after a new password.
+        $target = $actor->is($user) ? $actor : $user;
+        DB::transaction(function () use ($target, $data, $role, $active): void {
+            if (! $active || $role->name !== PosAccess::ADMIN) {
+                $this->assertAnotherAdmin($target);
+            }
+            $target->fill(['name' => $data['name'], 'username' => $data['username'], 'active' => $active]);
+            if (filled($data['password'] ?? null)) {
+                $target->password = $data['password'];
+            }
+            $target->save();
+            $target->syncRoles([$role]);
+        });
+
+        return response()->json($this->userData($actor, $target));
+    }
+
+    public function destroyUser(Request $request, User $user): JsonResponse
+    {
+        $actor = $this->allow($request, 'users.delete');
+        if ($actor->is($user)) {
+            $this->refuse('You cannot delete your own account.');
+        }
+        $this->assertManages($actor, $user);
+        DB::transaction(function () use ($user): void {
+            $this->assertAnotherAdmin($user);
+            $user->delete();
+        });
+
+        return response()->json(['name' => $user->name, 'username' => $user->username]);
+    }
+
+    public function storeRole(Request $request): JsonResponse
+    {
+        $actor = $this->allow($request, 'roles.manage');
+        $data = $this->roleInput($request, $actor);
+        $role = DB::transaction(function () use ($data): Role {
+            $role = Role::create(['name' => $data['name'], 'guard_name' => 'web']);
+
+            return $role->syncPermissions($this->permissions($data['permissions']));
+        });
+
+        return response()->json($this->roleData($actor, $role), 201);
+    }
+
+    public function updateRole(Request $request, Role $role): JsonResponse
+    {
+        $actor = $this->allow($request, 'roles.manage');
+        $this->assertManagesRole($actor, $role);
+        $data = $this->roleInput($request, $actor, $role);
+        DB::transaction(function () use ($role, $data): void {
+            $role->update(['name' => $data['name']]);
+            $role->syncPermissions($this->permissions($data['permissions']));
+        });
+
+        return response()->json($this->roleData($actor, $role));
+    }
+
+    public function destroyRole(Request $request, Role $role): JsonResponse
+    {
+        $actor = $this->allow($request, 'roles.manage');
+        $this->assertManagesRole($actor, $role);
+        DB::transaction(function () use ($role): void {
+            Role::query()->whereKey($role->id)->lockForUpdate()->first();
+            if ($role->users()->exists()) {
+                $this->refuse('People still have this role. Give them another role first.');
+            }
+            $role->delete();
+        });
+
+        return response()->json(['name' => $role->name]);
+    }
+
+    /** Any signed-in account may change its own password. */
+    public function changePassword(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'currentPassword' => ['required', 'string', 'current_password:web'],
+            'password' => $this->passwordRules(true),
+        ], ['currentPassword.current_password' => 'The current password is not correct.']);
+        $request->user()->update(['password' => $data['password']]);
+
+        return response()->json(['name' => $request->user()->name]);
+    }
+
+    private function allow(Request $request, string ...$permissions): User
+    {
+        $actor = $request->user();
+        abort_unless(array_intersect($permissions, $actor->posPermissions()) !== [], 403, 'Your role does not allow this.');
+
+        return $actor;
+    }
+
+    private function refuse(string $message): never
+    {
+        throw ValidationException::withMessages(['access' => $message]);
+    }
+
+    private function userInput(Request $request, ?User $user = null): array
+    {
+        if (is_string($request->input('username'))) {
+            $request->merge(['username' => Str::lower(trim($request->input('username')))]);
+        }
+
+        return $request->validate([
+            'name' => ['required', 'string', 'max:80'],
+            'username' => ['required', 'string', 'regex:/\A[a-z0-9][a-z0-9._-]{2,47}\z/', Rule::unique('users', 'username')->ignore($user)],
+            'password' => $this->passwordRules($user === null),
+            'role' => ['required', 'integer'],
+            'active' => ['sometimes', 'boolean'],
+        ], [
+            'username.regex' => 'Username: 3 to 48 letters, numbers, dots, dashes or underscores, no spaces.',
+            'username.unique' => 'That username is already taken.',
+            'role.required' => 'Choose the role.',
+        ]);
+    }
+
+    private function passwordRules(bool $required): array
+    {
+        // bcrypt reads only the first 72 bytes
+        $bytes = function (string $attribute, mixed $value, \Closure $fail): void {
+            if (is_string($value) && strlen($value) > 72) {
+                $fail('The password is too long.');
+            }
+        };
+
+        return [$required ? 'required' : 'nullable', 'string', Password::min(8), $bytes];
+    }
+
+    private function roleInput(Request $request, User $actor, ?Role $role = null): array
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:48', Rule::unique('roles', 'name')->where('guard_name', 'web')->ignore($role)],
+            'permissions' => ['required', 'array', 'min:1'],
+            'permissions.*' => ['string', 'distinct', Rule::in(PosAccess::names())],
+        ], [
+            'name.unique' => 'There is already a role with that name.',
+            'permissions.required' => 'Tick at least one thing this role may do.',
+        ]);
+        if (array_diff($data['permissions'], $actor->posPermissions()) !== []) {
+            $this->refuse('You can only give permissions you have yourself.');
+        }
+
+        return $data;
+    }
+
+    private function permissions(array $names): array
+    {
+        return array_map(fn (string $name) => Permission::findOrCreate($name, 'web'), $names);
+    }
+
+    private function grantableRole(User $actor, int $id): Role
+    {
+        $role = Role::query()->where('guard_name', 'web')->find($id) ?? $this->refuse('That role no longer exists.');
+        if (! $this->covers($actor, $role)) {
+            $this->refuse('You cannot give a role with more access than your own.');
+        }
+
+        return $role;
+    }
+
+    private function covers(User $actor, Role $role): bool
+    {
+        return $actor->isPosAdmin()
+            || ($role->name !== PosAccess::ADMIN && $role->permissions->pluck('name')->diff($actor->posPermissions())->isEmpty());
+    }
+
+    private function manages(User $actor, User $user): bool
+    {
+        return $actor->isPosAdmin()
+            || (! $user->isPosAdmin() && array_diff($user->posPermissions(), $actor->posPermissions()) === []);
+    }
+
+    private function assertManages(User $actor, User $user): void
+    {
+        abort_unless($this->manages($actor, $user), 403, 'This person has more access than you: ask an Admin.');
+    }
+
+    private function assertManagesRole(User $actor, Role $role): void
+    {
+        abort_if($role->guard_name !== 'web', 404);
+        if ($role->name === PosAccess::ADMIN) {
+            $this->refuse('The Admin role always has full access and cannot be changed.');
+        }
+        abort_unless($this->covers($actor, $role), 403, 'This role has more access than you: ask an Admin.');
+    }
+
+    /** There must always be an active Admin. Call inside a transaction: the role row is the lock. */
+    private function assertAnotherAdmin(User $user): void
+    {
+        if (! $user->isPosAdmin()) {
+            return;
+        }
+        Role::query()->where('name', PosAccess::ADMIN)->lockForUpdate()->first();
+        if (! User::role(PosAccess::ADMIN)->where('active', true)->whereKeyNot($user->id)->exists()) {
+            $this->refuse('There must always be at least one active Admin.');
+        }
+    }
+
+    private function userData(User $actor, User $user): array
+    {
+        $role = $user->roles->first();
+
+        return [
+            'id' => $user->id,
+            'name' => $user->name,
+            'username' => $user->username,
+            'roleId' => $role?->id,
+            'role' => $role?->name,
+            'active' => $user->active,
+            'permissions' => $user->posPermissions(),
+            'created' => $user->created_at?->toDateString(),
+            'manageable' => $this->manages($actor, $user),
+        ];
+    }
+
+    private function roleData(User $actor, Role $role): array
+    {
+        $admin = $role->name === PosAccess::ADMIN;
+
+        return [
+            'id' => $role->id,
+            'name' => $role->name,
+            'locked' => $admin,
+            'users' => $role->users_count ?? $role->users()->count(),
+            'permissions' => $admin ? PosAccess::names() : $role->permissions->pluck('name')->all(),
+            'grantable' => $this->covers($actor, $role),
+        ];
+    }
+}

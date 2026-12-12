@@ -339,7 +339,7 @@ body.office main {
   padding: 14px 18px;
 }
 
-/* ---- admin menu: the business being shown, then what covers all businesses ---- */
+/* ---- admin menu: the business being shown, then users, branches and its pages ---- */
 .szone {
   display: flex;
   flex-direction: column;
@@ -353,15 +353,13 @@ body.office main {
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
-.szone.biz.dim {
+/* a page about all businesses: fade what belongs to one business, not the page's own menu line */
+.szone.biz.dim > :not(#zoneAll) {
   opacity: 0.6;
 }
 
-.szone.all {
-  margin-top: 12px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.28);
-  border-radius: 0;
-  padding-top: 10px;
+#zoneAll .sgrp {
+  margin-bottom: 0;
 }
 
 .szt {
@@ -531,4 +529,54 @@ body.office main {
   align-items: center;
   gap: 8px;
   flex: none;
+}
+
+/* Web version: the server still runs older code than the screens (web-bridge.js) */
+#restartbar {
+  position: fixed;
+  z-index: 1000;
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 10px 14px;
+  border: 1px solid #f0c36d;
+  border-radius: 10px;
+  background: #fff4d6;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 18%);
+  color: #6b4700;
+  font-size: 13px;
+}
+
+/* Admin menu: a line that opens and closes the pages under it (User management) */
+#side .navmenu .bi {
+  font-size: 11px;
+  transition: transform 0.15s ease;
+}
+#side .navmenu[aria-expanded="true"] .bi {
+  transform: rotate(180deg);
+}
+/* closed, with one of its pages shown: say where we are */
+#side .navmenu.has {
+  color: #fff;
+  font-weight: 650;
+}
+.navsub {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 0 2px 9px;
+  padding-left: 5px;
+  border-left: 1px solid rgb(255 255 255 / 22%);
+}
+#side .navsub button {
+  padding-right: 4px;
+  padding-left: 6px;
+  font-size: 12px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.navsub[hidden] {
+  display: none;
 }

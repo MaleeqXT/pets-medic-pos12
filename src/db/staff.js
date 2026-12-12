@@ -59,6 +59,40 @@ function roleOf(db, user) {
   return s ? s.role : user.role === 'office' ? 'owner' : 'cashier';
 }
 
+/** The users row that a web account's entries are saved under. The first login kept the POS user
+ *  it was linked to (posUserId); every other account gets a row of its own the first time it opens
+ *  these books, found again by the account's key. Such a row has no PIN. Returns null when the
+ *  linked person has left. */
+function webUser(db, { posUserId, posKey, name }) {
+  const byId = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  if (posUserId) {
+    const linked = byId(posUserId);
+    if (linked) return linked.active ? linked : null;
+  }
+  if (!/^[0-9a-f-]{36}$/i.test(String(posKey || ''))) return null;
+  const shown = String(name || '').trim() || 'Web user';
+  const key = `web_user:${posKey}`;
+  const known = byId(Number(getSetting(db, key, 0)));
+  if (known) {
+    if (known.name !== shown) {
+      db.prepare('UPDATE users SET name = ? WHERE id = ?').run(shown, known.id);
+      known.name = shown;
+    }
+    return known.active ? known : null;
+  }
+  return db.transaction(() => {
+    const id = Number(
+      db
+        .prepare(
+          "INSERT INTO users (name, role, pin_hash, branch_id, active) VALUES (?, 'counter', NULL, ?, 1)",
+        )
+        .run(shown, Number(getSetting(db, 'current_branch_id', '1'))).lastInsertRowid,
+    );
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(key, String(id));
+    return byId(id);
+  })();
+}
+
 function setLoginsOn(db, ctx, on) {
   if (on) {
     const n = db
@@ -611,6 +645,7 @@ module.exports = {
   setLoginsOn,
   logActivity,
   roleOf,
+  webUser,
   listStaff,
   counterPeople,
   saveStaff,

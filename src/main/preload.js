@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('db', {
   signIn: call('db:signIn'),
   signOut: call('db:signOut'),
   setWorkspace: call('db:setWorkspace'),
+  userAccess: call('db:userAccess'), // web: (action, id, body) users, roles and permissions (Laravel)
   info: call('db:info'),
   state: call('db:state'),
   unlock: call('db:unlock'),
@@ -21,7 +22,11 @@ contextBridge.exposeInMainWorld('db', {
   post: call('db:post'), // (kind, payload) kind: sale|opd|expense|payment|saleReturn|purchase|purchaseReturn|adjustment|opening
   reverse: call('db:reverse'), // (table, id, comment)
   saveParty: call('db:saveParty'),
+  deleteParty: call('db:deleteParty'),
   saveProduct: call('db:saveProduct'),
+  deleteProduct: call('db:deleteProduct'),
+  saveProductField: call('db:saveProductField'),
+  deleteProductField: call('db:deleteProductField'),
   importProducts: call('db:importProducts'), // (rows, { dryRun })
   importParties: call('db:importParties'), // (rows, { dryRun })
   setCutoff: call('db:setCutoff'),
