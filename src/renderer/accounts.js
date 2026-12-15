@@ -782,7 +782,7 @@ function transfersScreen(v) {
           t,
         ) => `<tr${revStyle(t)}><td>${escapeHtml(formatDate(t.date))}</td><td>${escapeHtml(t.transferNo)}</td><td>${t.direction === "out" ? "→ sent to " : "← from "}${escapeHtml(branchName(t.otherBranchId))}</td>
       <td class="u-fs12">${escapeHtml(t.lines.map((l) => (prod(l.productId)?.name || "?") + " × " + formatQty(Math.abs(l.qty))).join(", "))}</td><td class="muted u-fs12">${escapeHtml(t.note)}</td>
-      <td class="u-nowrap">${t.direction === "out" && !t.isReversal ? `<button class="link" onclick="call('saveTransferNote',${t.id}).then(f=>f&&toast('Saved '+f,3000))">${icon("floppy")} file</button> <button class="link" onclick="call('printTransferNote',${t.id})">${icon("printer")}</button> ` : ""}${revCell("stock_transfers", t, "transfer")}</td>
+      <td class="u-nowrap">${t.direction === "out" && !t.isReversal ? `<button class="link" onclick="call('saveTransferNote',${t.id}).then(f=>f&&f!==true&&toast('Saved '+f,3000))">${icon("floppy")} file</button> <button class="link" onclick="call('printTransferNote',${t.id})">${icon("printer")}</button> ` : ""}${revCell("stock_transfers", t, "transfer")}</td>
           </tr>`,
       )
       .join("")}</tbody>
@@ -898,14 +898,14 @@ async function sendTransfer() {
       <li><b>Save the transfer file</b> and send it with the goods (USB, or WhatsApp it to the branch).</li>
       <li><b>Print the delivery note</b> to go with the goods; the receiver signs it.</li>
     </ol>
-    <div class="flex"><button class="btn" onclick="call('saveTransferNote',${id}).then(f=>f&&toast('Saved '+f,3000))">${icon("floppy")} Save transfer file</button><button class="btn sec" onclick="call('printTransferNote',${id})">${icon("printer")} Print delivery note</button>
+    <div class="flex"><button class="btn" onclick="call('saveTransferNote',${id}).then(f=>f&&f!==true&&toast('Saved '+f,3000))">${icon("floppy")} Save transfer file</button><button class="btn sec" onclick="call('printTransferNote',${id})">${icon("printer")} Print delivery note</button>
     </div>
     <div class="sb u-mt12"><span></span><button class="btn sec" onclick="closeModal()">Done</button>
     </div>`);
 }
 async function receiveTransfer() {
   const n = await call("readTransferFile");
-  if (!n) return;
+  if (!n || n === true) return; // nothing chosen
   if (!n.forThisBranch) {
     toast(`This transfer is for ${n.to.name}, not this branch`, 4000);
     return;

@@ -91,9 +91,8 @@ test(
       const { res, update, live } = await fakeInstall(tmp);
       // a stand-in for the app: stages the update with its own pid, then exits like app.quit()
       const code = `const U = require(${JSON.stringify(path.join(__dirname, '../src/main/updater.js'))});
-        U.stage(${JSON.stringify(update)}, ${JSON.stringify(stageOpts(res, 0))}.pid === 0
-          ? { ...${JSON.stringify(stageOpts(res, 0))}, pid: process.pid } : null);
-        setTimeout(() => process.exit(0), 800);`;
+        const r = U.stage(${JSON.stringify(update)}, { ...${JSON.stringify(stageOpts(res, 0))}, pid: process.pid });
+        r.started.then((ok) => setTimeout(() => process.exit(ok ? 0 : 1), 800));`;
       const app = spawn(process.execPath, ['-e', code], { stdio: 'ignore' });
       await new Promise((r) => app.on('exit', r));
       assert.ok(await waitForVersion(live, '0.2.0', SWAP_WAIT), 'swapped after its starter exited');

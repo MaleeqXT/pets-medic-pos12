@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "",
+  "outputDirectory": "public",
+  "regions": ["bom1"],
+  "functions": {
+    "api/index.js": {
+      "memory": 1024,
+      "maxDuration": 60,
+      "includeFiles": "{src/**,node_modules/better-sqlite3/**}"
+    }
+  },
+  "rewrites": [
+    { "source": "/node_modules/(.*)", "destination": "/lib/$1" },
+    { "source": "/(.*)", "destination": "/api/index" }
+  ]
+}

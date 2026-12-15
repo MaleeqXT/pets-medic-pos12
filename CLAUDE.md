@@ -875,6 +875,15 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   (`ownerReport(..., {branch: code})`; `rep.branches` lists every branch, a branch with no books here still opens, empty,
   with `noBooks` and a notice saying how to bring its entries in; an unknown code = all). One branch narrows every section, the explain panels (`orBr` is the default `source`), titles and file names.
   Test: last test in `test/branchcombine.test.js`.
+- **Every form checked end to end** (2026-12-13): each form was saved in a browser on a separate test server and compared with MySQL. Fixed: `call()`
+  returns `true` when a file dialog is cancelled, so check `r === true` before using the answer; receipt / bill photos must be a picture or
+  PDF; the second backup folder is tried before it is saved; the update card is desktop only (`PM_WEB`); `updater.stage().started` must be
+  awaited before the app quits; a month with only purchases can be closed. Tests load `test/without-desktop.js`, so they run without Electron.
+- **Online demo on Vercel** (2026-12-13): https://pets-medic-pos-demo.vercel.app (account maleeqxt), invented data only (`vercel-demo/seed.js`). The books
+  are a file in /tmp that Vercel deletes: **never use it for real entries** (real online use needs a VPS, or the database layer moved to a hosted
+  database). `vercel-demo/api/index.js` runs `src/web/server.js --demo` and stands in for Laravel with one password (env `DEMO_PASSWORD`, kept in
+  `vercel-demo/DEMO-LOGIN.txt`, not in git). No user management, PDF, pictures or printing there (no Chrome). Publish again:
+  `node vercel-demo/build.js <empty folder>`, then in that folder `vercel link --project pets-medic-pos-demo` and `vercel deploy --prod`.
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test
   without Electron: `npm run ui-test` (headless Edge over CDP against `test/ui-serve.js`).
 

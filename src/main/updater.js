@@ -126,8 +126,18 @@ function stage(file, { resourcesDir, exePath, pid }) {
     ],
     { stdio: 'ignore', windowsHide: true },
   );
-  child.unref();
-  return { script };
+  // PowerShell itself still dies with the app, so on a slow PC the app must stay until it has
+  // handed the script over. Give up waiting after 30 seconds: the update is then not made.
+  const started = new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 30000);
+    const done = (ok) => {
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    child.on('error', () => done(false));
+    child.on('exit', (code) => done(code === 0));
+  });
+  return { script, started };
 }
 
 module.exports = { readAsarPackage, inspect, stage, cmpVersion };

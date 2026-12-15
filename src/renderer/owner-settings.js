@@ -322,7 +322,7 @@ function addSvc() {
 /* ---- io ---- */
 async function backup() {
   const f = await call("backup");
-  if (f) toast("✓ Backup saved: " + f.split(/[\\/]/).pop(), 4000);
+  if (f && f !== true) toast("✓ Backup saved: " + f.split(/[\\/]/).pop(), 4000);
 }
 /* ---- Settings: Retail Plus history ---- */
 // Retail Plus keeps everything in SQL Server (database Retail_Plus on RPSERVER), not in files.
@@ -431,7 +431,7 @@ function rpLogin() {
 async function historyImport() {
   toast("Reading the export folder… this can take a minute", 4000);
   const info = await call("historyImport");
-  if (!info) return;
+  if (!info || info === true) return; // no folder chosen
   toast(`✓ ${formatNumber(info.tables)} tables, ${formatNumber(info.rows)} rows brought in`, 5000);
   await refresh();
   render();
@@ -448,6 +448,10 @@ const activeDaysIn = (m) =>
       ...appData.expenses,
       ...appData.payments,
       ...appData.vouchers,
+      ...appData.purchases,
+      ...appData.adjustments,
+      ...appData.transfers,
+      ...(appData.advances || []),
     ]
       .filter((x) => x.date.startsWith(m))
       .map((x) => x.date),
@@ -584,10 +588,9 @@ async function backupCard() {
 }
 async function setBackupFolder(clear) {
   const r = await call("setBackupFolder", !!clear);
-  if (r || clear) {
-    toast(clear ? "Second copy turned off" : "✓ Backups will also be copied to " + r, 3500);
-    render();
-  }
+  if (!r || (r === true && !clear)) return; // refused, or no folder chosen
+  toast(clear ? "Second copy turned off" : "✓ Backups will also be copied to " + r, 3500);
+  render();
 }
 
 /* ---- Settings: which branch this PC is: chosen once and locked (owner, 2026-12-15) ---- */
@@ -691,6 +694,12 @@ async function setThisBranch() {
 /* ---- Settings: update the app from a USB file ---- */
 async function updateCard() {
   const v = await call("appVersion");
+  // In a browser there is no installed app to swap: the server runs the files in its own folder.
+  if (window.PM_WEB)
+    return makeElement(`<div class="card">
+      <h3>App version</h3>
+      <div>This is version <b>${escapeHtml(v || "?")}</b>, opened in the browser. Updating from a USB file works only in the installed desktop app.</div>
+    </div>`);
   return makeElement(`<div class="card">
       <h3>Update the app</h3>
       <div class="sb"><span>This PC runs version <b>${escapeHtml(v || "?")}</b></span><button class="btn sm" onclick="pickUpdate()">${icon("disc")} Choose update file…</button>

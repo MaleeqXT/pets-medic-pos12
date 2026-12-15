@@ -432,6 +432,9 @@ function registerIpc(
       properties: ['openFile'],
     });
     if (canceled || !filePaths.length) return null;
+    // the browser version can be given any file, whatever its picker was told to show
+    if (!/\.(jpe?g|png|webp|pdf)$/i.test(filePaths[0]))
+      throw new Error('Choose a picture (JPG, PNG, WEBP) or a PDF');
     const size = fs.statSync(filePaths[0]).size;
     if (size > 15 * 1048576) throw new Error('That file is too big (over 15 MB)');
     const token = `r${Date.now()}`;
@@ -1125,17 +1128,19 @@ function registerIpc(
     pendingUpdate = updater.inspect(filePaths[0], APP_VERSION);
     return pendingUpdate;
   });
-  handle('db:applyUpdate', () => {
+  handle('db:applyUpdate', async () => {
     requireOffice();
     const { app } = require('electron');
     if (!pendingUpdate) throw new Error('Choose the update file first');
     if (!app.isPackaged) throw new Error('Updates only work in the installed app');
     const backup = backupDatabase(db, backupDir, `before_update_${pendingUpdate.version}`);
-    updater.stage(pendingUpdate.file, {
+    const swap = updater.stage(pendingUpdate.file, {
       resourcesDir: process.resourcesPath,
       exePath: process.execPath,
       pid: process.pid,
     });
+    if (!(await swap.started))
+      throw new Error('Windows did not start the update. Nothing was changed: try again.');
     // The swap script waits for the app to be gone. Closing the windows runs the normal close
     // (backup on close, database closed, quit); if something keeps the app alive, leave anyway.
     setTimeout(() => {
@@ -1225,6 +1230,15 @@ function registerIpc(
       properties: ['openDirectory', 'createDirectory'],
     });
     if (canceled || !filePaths.length) return null;
+    // try the folder now: a wrong path would otherwise show only as a failed copy later
+    const trial = path.join(filePaths[0], `.petsmedic-test-${process.pid}`);
+    try {
+      fs.mkdirSync(filePaths[0], { recursive: true });
+      fs.writeFileSync(trial, 'ok');
+      fs.rmSync(trial, { force: true });
+    } catch {
+      throw new Error(`Backups cannot be saved in ${filePaths[0]}: check the drive and the folder`);
+    }
     master.setSetting(db, 'backup_copy_dir', filePaths[0]);
     autoBackup.backupNow(db, backupDir, 'manual');
     return filePaths[0];

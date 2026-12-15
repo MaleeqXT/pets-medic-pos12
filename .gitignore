@@ -16,3 +16,4 @@ branch-mysql.json
 /storage/*.key
 /storage/pail/
 *.log
+/vercel-demo/DEMO-LOGIN.txt

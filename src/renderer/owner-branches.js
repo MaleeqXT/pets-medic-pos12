@@ -250,7 +250,7 @@ async function submitBranchChange(form, button, action, method, ...args) {
 }
 async function sendBranchFile(day) {
   const r = await call("exportBranchFile", day ? { day } : {});
-  if (!r) return;
+  if (!r || r === true) return; // cancelled
   toast(
     `✓ Saved ${r.name} (Excel). Send it by USB or WhatsApp; any other PC brings it in under All branches.`,
     5000,
@@ -301,7 +301,7 @@ async function saveBranchExcel() {
     to = document.getElementById("bxt").value;
   closeModal();
   const f = await call("exportBranchExcel", { from, to, business: bizF });
-  if (f) toast("✓ Saved " + f, 4000);
+  if (f && f !== true) toast("✓ Saved " + f, 4000);
 }
 
 // ---- period ----

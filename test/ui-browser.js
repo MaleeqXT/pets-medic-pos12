@@ -707,7 +707,7 @@ const STEPS = [
     oTab = 'Settings'; let h = '';
     for (const [k] of SETTINGS_TABS) { sTab = k; render(); await sleep(800); h += [...document.querySelectorAll('.card h3')].map(x => x.textContent).join('|') + '|'; }
     sTab = 'shop';
-    for (const want of ['This PC', 'Online sync', 'Backups', 'Update the app', 'Reminder messages', 'Retail Plus history', 'Closing days and months', 'Receipts', 'Doctors'])
+    for (const want of ['This PC', 'Online sync', 'Backups', 'App version', 'Reminder messages', 'Retail Plus history', 'Closing days and months', 'Receipts', 'Doctors'])
       if (!h.includes(want)) throw new Error('missing card ' + want);
     if (h.includes('Payment modes') || h.split('|').includes('Data')) throw new Error('old card still there');
     return true;`,
