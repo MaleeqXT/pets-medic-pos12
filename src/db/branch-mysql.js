@@ -14,8 +14,17 @@ function startBranchMySql(db, dataDir, fallbackConfigPath = null) {
   const config = readMySqlConfig(dataDir, fallbackConfigPath);
   if (!config) return null;
 
-  const { host, port, user, password, database, serverPublicKey, laravelUrl, laravelToken } = config;
-  const mysqlConfig = { host, port, user, password, database, serverPublicKey, connectTimeout: 3000 };
+  const { host, port, user, password, database, serverPublicKey, laravelUrl, laravelToken } =
+    config;
+  const mysqlConfig = {
+    host,
+    port,
+    user,
+    password,
+    database,
+    serverPublicKey,
+    connectTimeout: 3000,
+  };
   const readBranches = db.prepare('SELECT id, name, code, business FROM branches ORDER BY id');
   const readRemoved = db.prepare(`SELECT d.id FROM branch_deletions d
     WHERE NOT EXISTS (SELECT 1 FROM branches b WHERE b.id = d.id) ORDER BY d.id`);

@@ -388,14 +388,15 @@ const STEPS = [
     oTab = 'Stock'; render(); await sleep(200);
     let n = 0;
     for (const g of [...document.querySelectorAll('#skg button')].map((b) => b.dataset.g)) {
-      document.querySelector('#skg button[data-g="' + g + '"]').click(); await sleep(200);
+      // onclick() itself: a synthetic click has no position, and the row's scroll arrow takes clicks at its edge
+      document.querySelector('#skg button[data-g="' + g + '"]').onclick(); await sleep(200);
       const pills = [...document.querySelectorAll('#skt button')];
       if (pills.length > 4) throw new Error('too many tabs in ' + g);
       for (const b of pills) { b.click(); n++; await sleep(150); }
       if (!document.getElementById('skb').innerHTML.trim()) throw new Error('empty ' + g);
     }
     skTab = 'in';
-    return document.querySelectorAll('#skg button').length === 3 && n === 8;`,
+    return document.querySelectorAll('#skg button').length === 6 && n === 8;`, // one tab per job (2026-12-15): Products, Stock in, Stock out, Send to branch, Count, Reports (3)
   ],
   [
     'products page: add, edit, delete; a used product is removed and can be put back',
@@ -542,8 +543,9 @@ const STEPS = [
     const zb = document.getElementById('zoneBiz'), za = document.getElementById('zoneAll');
     if (!zb || !za || !zb.querySelector('.bizseg')) throw new Error('menu zones');
     const names = (z) => [...z.querySelectorAll('.sgrp button')].map((b) => b.querySelector('span').textContent).join();
-    if (names(zb) !== 'User management,Customers & suppliers,Staff & salaries,Branches & group,Day book,Owner report,Sales & insights,Financial statements,Products,Stock management,Settings') throw new Error('business zone: ' + names(zb));
-    if (names(za) !== 'User management,Customers & suppliers,Staff & salaries,Branches & group') throw new Error('group zone: ' + names(za));
+    if (names(zb) !== 'User management,Customers & suppliers,Staff & salaries,Reports,Day book,Sales & insights,Stock management,Financial statements,Branches & group,Settings') throw new Error('business zone: ' + names(zb));
+    if (names(za) !== 'User management,Customers & suppliers,Staff & salaries') throw new Error('group zone: ' + names(za));
+    if (names(document.getElementById('zoneAllEnd')) !== 'Branches & group,Settings') throw new Error('last zone');
     if (document.getElementById('obiz').textContent !== 'Khosa Traders') throw new Error('header badge');
     const on = () => (document.querySelector('#side .sgrp button.on span') || {}).textContent;
     // Day book holds day-end, vouchers and exceptions
@@ -565,15 +567,15 @@ const STEPS = [
     if (ktAlertsFor !== 'khosa_traders' || /Receive|Make invoice/.test(document.getElementById('allist').textContent)) throw new Error('alerts rows');
     openOwnerPage('Reports', 'owed'); await sleep(300);
     if (rTab !== 'ageing' || on() !== 'Sales & insights') throw new Error('old money-owed link');
-    // Products is its own page
+    // Products is the first tab of Stock management (2026-12-15: no menu line of its own)
     openOwnerPage('Products', ''); await sleep(400);
-    if (oTab !== 'Products' || on() !== 'Products' || !document.getElementById('ptb')) throw new Error('products page');
+    if (oTab !== 'Stock' || skTab !== 'products' || on() !== 'Stock management' || !document.getElementById('ptb')) throw new Error('products page');
     prView = 'sheet'; render(); await sleep(400); prView = 'list'; skTab = 'in';
     // User management is a dropdown holding customers & suppliers and staff & salaries
     const menu = () => document.querySelector('#side .navmenu'), sub = () => document.querySelector('#side .navsub');
     navMenuOpen = null; render(); await sleep(300); // as after signing in
     if (!sub().hidden) throw new Error('dropdown should start closed');
-    menu().click(); if (sub().hidden || oTab !== 'Products') throw new Error('dropdown did not open');
+    menu().click(); if (sub().hidden || oTab !== 'Stock') throw new Error('dropdown did not open');
     sub().querySelector('button').click(); await sleep(400);
     if (oTab !== 'Parties' || on() !== 'Customers & suppliers' || sub().hidden || !document.getElementById('ptnew')) throw new Error('customers page');
     openOwnerPage('Staff', ''); await sleep(300);
@@ -1073,7 +1075,8 @@ const STEPS = [
     const kept = press('F5') && cSub === 'sale'; closeModal();
     [mode, cSub, bizF] = was; render(); await sleep(200);
     return kept;`,
-  ],  [
+  ],
+  [
     'staff: add a cashier, advance, salary sheet pays with the cut; logins on asks who is working; off again',
     `
     await window.db.unlock('1234'); mode = 'office'; bizF = 'khosa_traders'; await refresh();

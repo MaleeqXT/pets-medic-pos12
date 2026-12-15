@@ -257,7 +257,9 @@ function deleteParty(db, id) {
     const p = db.prepare('SELECT * FROM parties WHERE id = ?').get(Number(id));
     if (!p) throw new PostingError('Account not found');
     const owed = db
-      .prepare('SELECT account, sum(debit) - sum(credit) AS b FROM ledger WHERE party_id = ? GROUP BY account')
+      .prepare(
+        'SELECT account, sum(debit) - sum(credit) AS b FROM ledger WHERE party_id = ? GROUP BY account',
+      )
       .all(p.id)
       .find((r) => Math.abs(r.b) >= 0.5);
     if (owed)

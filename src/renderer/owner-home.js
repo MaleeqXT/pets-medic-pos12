@@ -18,6 +18,11 @@ const OTABS = [
   "Settings",
 ];
 function office(v) {
+  // Products has no menu line of its own any more: it is the first tab of Stock management
+  if (oTab === "Products") {
+    oTab = "Stock";
+    skTab = "products";
+  }
   ownerPages[oTab](v);
 }
 const ownerPages = {};

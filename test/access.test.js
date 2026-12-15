@@ -33,7 +33,9 @@ test('a cashier: the counter work of the role and nothing else', () => {
   const who = { permissions: access.clean(defaultRoles.Cashier), office: false };
   const may = (action, ...args) => access.allowed(`db:${action}`, args, who);
   assert.ok(may('post', 'sale') && may('post', 'opd') && may('post', 'expense'));
-  assert.ok(may('post', 'payment', { direction: 'in' }) && may('cashCount') && may('reverse', 'sales'));
+  assert.ok(
+    may('post', 'payment', { direction: 'in' }) && may('cashCount') && may('reverse', 'sales'),
+  );
   for (const [action, ...args] of [
     ['post', 'payment', { direction: 'out' }],
     ['post', 'purchase'],
@@ -52,7 +54,10 @@ test('a cashier: the counter work of the role and nothing else', () => {
   ])
     assert.equal(may(action, ...args), false, [action, ...args].join(' '));
   const p = access.profile(who.permissions);
-  assert.deepEqual([p.canCounter, p.canOffice, p.seesBooks, p.staffRole], [true, false, false, 'cashier']);
+  assert.deepEqual(
+    [p.canCounter, p.canOffice, p.seesBooks, p.staffRole],
+    [true, false, false, 'cashier'],
+  );
 });
 
 test('rights on one side do not count on the other', () => {

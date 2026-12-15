@@ -333,10 +333,18 @@ body.office #side {
     0 2px 8px var(--accsh2);
 }
 
+/* Centred in the space beside the menu, so a wide screen or a zoomed-out window (Ctrl −)
+   does not leave the page stuck on the left with an empty band on the right (owner, 2026-12-15). */
 body.office main {
   max-width: 1280px;
-  margin: 0;
+  margin: 0 auto;
   padding: 14px 18px;
+}
+@media (min-width: 1800px) {
+  body.office main,
+  body:not(.office) main {
+    max-width: 1560px;
+  }
 }
 
 /* ---- admin menu: the business being shown, then users, branches and its pages ---- */
@@ -354,11 +362,12 @@ body.office main {
 }
 
 /* a page about all businesses: fade what belongs to one business, not the page's own menu line */
-.szone.biz.dim > :not(#zoneAll) {
+.szone.biz.dim > :not(#zoneAll):not(#zoneAllEnd) {
   opacity: 0.6;
 }
 
-#zoneAll .sgrp {
+#zoneAll .sgrp,
+#zoneAllEnd .sgrp {
   margin-bottom: 0;
 }
 
@@ -554,7 +563,7 @@ body.office main {
   font-size: 11px;
   transition: transform 0.15s ease;
 }
-#side .navmenu[aria-expanded="true"] .bi {
+#side .navmenu[aria-expanded='true'] .bi {
   transform: rotate(180deg);
 }
 /* closed, with one of its pages shown: say where we are */

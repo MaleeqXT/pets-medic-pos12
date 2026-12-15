@@ -710,31 +710,46 @@ async function saveVoucher(kind) {
 let trDraft = null;
 function transfersScreen(v) {
   const here = appData.meta.branchId;
+  // the branches of the business on screen (Admin follows its business switch; the counter its own)
   const others = appData.meta.branches.filter(
-    (b) => b.id !== here && b.business === counterBusiness(),
+    (b) => b.id !== here && b.business === shownBusiness(),
   );
   if (!trDraft) trDraft = { to: others[0]?.id || "", lines: [], note: "" };
+  const step = (n, t) => `<div class="trstep"><span>${n}</span>${t}</div>`;
   v.appendChild(
     makeElement(`<div class="scr">
         <div class="scrh">
-          <h2>${icon("truck")} Branch transfers — ${escapeHtml(appData.meta.branch)}</h2>
-      <button class="btn" onclick="receiveTransfer()">${icon("folder2-open")} Receive from a transfer file</button>
+          <h2>${icon("truck")} Send stock from ${escapeHtml(appData.meta.branch)}</h2>
+      <button class="btn sec" onclick="receiveTransfer()">${icon("folder2-open")} Receive stock from a branch</button>
         </div>
+        ${step(1, "Which branch gets the stock?")}
+        ${
+          others.length
+            ? `<div class="seg trto" id="trto">${others.map((b) => `<button type="button" class="${b.id == trDraft.to ? "on" : ""}" data-id="${b.id}">${icon("shop")} ${escapeHtml(b.name)}</button>`).join("")}</div>`
+            : '<div class="empty">No other branch of this business.</div>'
+        }
+        ${step(2, "What are you sending? Search a product and press Enter")}
         <div class="row">
-          <div class="fld sm"><label>Send to</label><select id="trto">${others.map((b) => `<option value="${b.id}" ${b.id == trDraft.to ? "selected" : ""}>${escapeHtml(b.name)}</option>`).join("")}</select>
-          </div>
-          <div class="fld"><label>Add item</label><input id="trq" placeholder="search product, Enter adds" autocomplete="off"></div>
+          <div class="fld"><input id="trq" placeholder="Product code or name" autocomplete="off" aria-label="Add item"></div>
         </div>
         <div class="res" id="trr" style="max-height:20vh"></div>
         <div id="trl" class="u-mt6"></div>
-        <div class="row u-mt6">
-          <div class="fld"><label>Note</label><input id="trn" value="${escapeHtml(trDraft.note)}" placeholder="e.g. requested by Dr. Ahmed" oninput="trDraft.note=this.value"></div>
-          <div class="fld xs u-self-end"><button class="btn" onclick="sendTransfer()">${icon("truck")} Send</button>
+        ${step(3, "Send it")}
+        <div class="row">
+          <div class="fld"><label>Note (optional)</label><input id="trn" value="${escapeHtml(trDraft.note)}" placeholder="e.g. requested by Dr. Ahmed" oninput="trDraft.note=this.value"></div>
+          <div class="fld xs u-self-end"><button class="btn" id="trsend" onclick="sendTransfer()">${icon("truck")} Send</button>
           </div>
         </div>
+        <div class="hint u-mt6">After sending: save the transfer file (or WhatsApp it) and print the delivery note to go with the goods. The other branch opens the file with <b>Receive stock from a branch</b>.</div>
       </div>`),
   );
-  document.getElementById("trto").onchange = (e) => (trDraft.to = +e.target.value);
+  document.querySelectorAll("#trto button").forEach(
+    (b) =>
+      (b.onclick = () => {
+        trDraft.to = +b.dataset.id;
+        document.querySelectorAll("#trto button").forEach((x) => x.classList.toggle("on", x === b));
+      }),
+  );
   const q = document.getElementById("trq");
   q.oninput = () => drawTransferSearch(q.value);
   q.onkeydown = (e) => {
@@ -810,7 +825,7 @@ function drawTransferLines() {
   }
   box.innerHTML = `<table>
       <thead>
-        <tr><th>Item</th><th class="n">In stock</th><th class="n">Sending</th><th></th>
+        <tr><th>Item</th><th class="n">In stock here</th><th class="n">Sending</th><th class="n">Left here</th><th></th>
         </tr>
       </thead>
       <tbody>
@@ -818,12 +833,34 @@ function drawTransferLines() {
       .map((l, i) => {
         const p = prod(l.productId);
         return `<tr><td>${escapeHtml(p?.name || "")}</td><td class="n muted">${formatQty(p?.qty || 0)}</td>
-      <td class="n"><input type="number" value="${l.qty}" style="width:70px;text-align:right" oninput="trDraft.lines[${i}].qty=+this.value||0"></td>
+      <td class="n"><input type="number" min="0" step="any" value="${l.qty}" style="width:70px;text-align:right" oninput="trDraft.lines[${i}].qty=+this.value||0;trCheck()"></td>
+      <td class="n" id="trleft${i}"></td>
       <td><button class="link del" onclick="trDraft.lines.splice(${i},1);drawTransferLines()">${icon("x-lg")}</button></td>
           </tr>`;
       })
       .join("")}</tbody>
     </table>`;
+  trCheck();
+}
+// What stays here after sending; a line asking for more than the branch has turns red.
+function trOver() {
+  const want = new Map();
+  for (const l of trDraft.lines) want.set(l.productId, (want.get(l.productId) || 0) + l.qty);
+  return trDraft.lines.filter((l) => want.get(l.productId) > (prod(l.productId)?.qty || 0) + 1e-9);
+}
+function trCheck() {
+  const over = trOver();
+  trDraft.lines.forEach((l, i) => {
+    const el = document.getElementById("trleft" + i);
+    if (!el) return;
+    const p = prod(l.productId);
+    const left = (p?.qty || 0) - l.qty;
+    el.innerHTML = over.includes(l)
+      ? `<span class="neg b">only ${formatQty(p?.qty || 0)} here</span>`
+      : formatQty(left);
+  });
+  const btn = document.getElementById("trsend");
+  if (btn) btn.disabled = over.length > 0;
 }
 async function sendTransfer() {
   if (saving) return;
@@ -836,6 +873,10 @@ async function sendTransfer() {
   }
   if (!lines.length) {
     toast("Add at least one item");
+    return;
+  }
+  if (trOver().length) {
+    toast("⚠ You are sending more than this branch has");
     return;
   }
   saving = true;

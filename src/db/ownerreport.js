@@ -812,7 +812,7 @@ const isDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
  * opts: { cur: {from, to}, prev: {from, to} | 'before' | 'year', month: 'YYYY-MM', today }
  * With no period it opens on the month of the latest entry (this PC or any branch file).
  */
-function ownerReport(db, dir, { month, cur: c0, prev: p0, today } = {}) {
+function ownerReport(db, dir, { month, cur: c0, prev: p0, today, branch } = {}) {
   const now = today || new Date().toISOString().slice(0, 10);
   let cur;
   if (c0 && isDay(c0.from) && isDay(c0.to) && c0.from <= c0.to) cur = rangeOf(c0.from, c0.to);
@@ -835,10 +835,32 @@ function ownerReport(db, dir, { month, cur: c0, prev: p0, today } = {}) {
   // days of the period before (1st–5th of last month), not all of it (owner's list, item 48).
   const soFar = daysSoFar(cur, now);
   if (!ownPrev && soFar > 0 && soFar < cur.days) prev = sameDaysSoFar(prev, soFar);
-  return branches.withSources(db, dir, (sources) => {
+  return branches.withSources(db, dir, (allSources) => {
+    // Every branch the owner can pick: the books on hand (this PC + the newest file or live copy
+    // of each other branch), then the branches that have sent nothing yet.
+    const have = allSources.map((s) => ({
+      code: s.info.code,
+      name: s.info.name,
+      self: !!s.self,
+      exportedAt: s.info.exported_at || null,
+      ready: true,
+    }));
+    const missing = db
+      .prepare('SELECT code, name FROM branches ORDER BY id')
+      .all()
+      .filter((b) => !have.some((h) => h.code === b.code))
+      .map((b) => ({ code: b.code, name: b.name, self: false, exportedAt: null, ready: false }));
+    // One branch picked: the whole report is that branch's books only. A branch with no books
+    // on this PC yet still opens (empty, with `noBooks`); a code that is no branch at all = all.
+    const known = [...have, ...missing].some((b) => b.code === branch);
+    const pick = branch && known ? branch : null;
+    const sources = pick ? allSources.filter((s) => s.info.code === pick) : allSources;
     const rep = {
       cur: { ...cur, daysSoFar: daysSoFar(cur, now) },
       prev: { ...prev, daysSoFar: daysSoFar(prev, now) },
+      branch: pick,
+      noBooks: !!pick && !sources.length,
+      branches: [...have, ...missing],
       sources: [],
       customers: {},
       prices: {},

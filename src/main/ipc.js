@@ -322,7 +322,12 @@ function registerIpc(
         db,
         by,
         logged,
-        [data.name, data.username && `(${data.username})`, data.role, body?.password && 'new password']
+        [
+          data.name,
+          data.username && `(${data.username})`,
+          data.role,
+          body?.password && 'new password',
+        ]
           .filter(Boolean)
           .join(' '),
       );
@@ -414,6 +419,7 @@ function registerIpc(
     purchase: transactions.recordPurchase,
     adjustment: transactions.recordAdjustment,
     purchaseReturn: transactions.recordPurchaseReturn,
+    count: transactions.recordCount,
   };
   // Bank receipt photos: picked first (kept here in the main process), copied into
   // userData/receipts when the payment is saved. The renderer never names a path itself.
@@ -884,10 +890,10 @@ function registerIpc(
   // again and a reason, and the database is backed up first.
   handle('db:setThisBranch', (id, opts = {}) => {
     requireOffice();
-    const entries = db.prepare('SELECT count(*) n FROM ledger').get().n;
+    const locked = branches.branchLocked(db);
     const changing = Number(id) !== branches.thisBranch(db).id;
     const pinOk = opts.pin != null && !!master.verifyPin(db, String(opts.pin));
-    if (entries && changing && pinOk && String(opts.reason || '').trim())
+    if (locked && changing && pinOk && String(opts.reason || '').trim())
       backupDatabase(db, backupDir, 'before_branch_change');
     return branches.setThisBranch(db, id, {
       pinOk,
@@ -1026,6 +1032,7 @@ function registerIpc(
       recent,
       thisBranch: branches.thisBranch(db),
       entries: db.prepare('SELECT count(*) n FROM ledger').get().n,
+      locked: branches.branchLocked(db),
       branchChanges: branches.branchChanges(db),
     };
   });

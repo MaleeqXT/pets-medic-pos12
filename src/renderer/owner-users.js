@@ -107,7 +107,8 @@ function umEditUser(id, draft) {
   const own = u?.id === umData.me;
   const roles = umData.roles.filter((r) => r.grantable || r.id === u?.roleId);
   // a new person starts as a cashier, never as an admin
-  const picked = draft?.role ?? u?.roleId ?? (roles.find((r) => r.name === "Cashier") || roles.at(-1))?.id;
+  const picked =
+    draft?.role ?? u?.roleId ?? (roles.find((r) => r.name === "Cashier") || roles.at(-1))?.id;
   openModal(`<h3>${u ? `Edit ${escapeHtml(u.name)}` : "Add user"}</h3>
     <form id="umForm" autocomplete="off" onsubmit="umSaveUser(event, ${u ? u.id : 0})">
       <div class="row">
@@ -231,7 +232,10 @@ function umRolesCard() {
       <div class="tablewrap">
         <table id="umroles" class="umtable">
           <thead><tr><th>Role</th><th>Users</th><th>May use</th><th></th></tr></thead>
-          <tbody>${umData.roles.filter((r) => !r.locked).map(row).join("")}</tbody>
+          <tbody>${umData.roles
+            .filter((r) => !r.locked)
+            .map(row)
+            .join("")}</tbody>
         </table>
       </div>
     </div>`);
@@ -308,7 +312,10 @@ async function umDeleteRole(id) {
     toast(`${r.users} user(s) still have the role ${r.name}: give them another role first`, 4000);
     return;
   }
-  const sure = await askConfirm(`Delete the role ${r.name}?`, { title: "Delete role", ok: "Delete" });
+  const sure = await askConfirm(`Delete the role ${r.name}?`, {
+    title: "Delete role",
+    ok: "Delete",
+  });
   if (!sure || !(await call("userAccess", "deleteRole", id))) return;
   toast(`Deleted: ${r.name}`, 2500);
   await umReload();

@@ -266,7 +266,17 @@ test('cash count stores the expected figure; ledgers and exceptions', () => {
     amount: 400,
     payment_method: 'Cash',
   });
-  transactions.recordAdjustment(db, day, { product_id: ids.collar, qty_delta: -20, note: 'count' });
+  // a count can take stock down to 0, never below it (src/db/transactions.js recordAdjustment)
+  assert.throws(
+    () =>
+      transactions.recordAdjustment(db, day, {
+        product_id: ids.collar,
+        qty_delta: -20,
+        note: 'count',
+      }),
+    /only 18 in stock/,
+  );
+  transactions.recordAdjustment(db, day, { product_id: ids.collar, qty_delta: -18, note: 'count' });
 
   assert.equal(
     transactions.recordCashCount(
@@ -295,10 +305,21 @@ test('cash count stores the expected figure; ledgers and exceptions', () => {
   assert.equal(led2.broughtForward, 500);
   assert.equal(led2.rows.length, 0);
 
+  // the counter may still sell more than the books show (owner's rule): stock goes below 0
+  // and the Exceptions report flags it
+  transactions.recordSale(
+    db,
+    { ...day, datetime: '2026-12-01 22:00:00' },
+    {
+      business: 'pets_medic',
+      payment_method: 'Cash',
+      lines: [{ product_id: ids.collar, qty: 2 }],
+    },
+  );
   const card = reports.productLedger(db, ids.collar, { branch_id: 1 });
   assert.deepEqual(
     card.rows.map((r) => r.balance),
-    [20, 18, -2],
+    [20, 18, 0, -2],
   );
 
   const ex = Object.fromEntries(

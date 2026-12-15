@@ -4,7 +4,11 @@
  * itself (app/Support/BooksCopy.php), so only "something changed" is sent.
  * `practice` = the path of practice books; they go to a MySQL database of their own.
  */
-function startBooksMySql(db, { laravelUrl, laravelToken } = {}, { practice = null, every = 3000 } = {}) {
+function startBooksMySql(
+  db,
+  { laravelUrl, laravelToken } = {},
+  { practice = null, every = 3000 } = {},
+) {
   if (!laravelUrl || !laravelToken) return null;
   // moves when this program writes, and when another program (desktop app, web server) does
   const writes = db.prepare('SELECT total_changes()').pluck();
@@ -33,13 +37,16 @@ function startBooksMySql(db, { laravelUrl, laravelToken } = {}, { practice = nul
           signal: AbortSignal.timeout(300000),
         });
         if (!response.ok)
-          throw Object.assign(new Error('sync failed'), { code: `Laravel HTTP ${response.status}` });
+          throw Object.assign(new Error('sync failed'), {
+            code: `Laravel HTTP ${response.status}`,
+          });
         copied = now;
         lastError = undefined;
         return true;
       } catch (error) {
         const code = error.code || error.name;
-        if (lastError !== code && !closed) console.error(`MySQL copy of the books will retry (${code}).`);
+        if (lastError !== code && !closed)
+          console.error(`MySQL copy of the books will retry (${code}).`);
         lastError = code;
         waitUntil = Date.now() + 15000;
         return false;

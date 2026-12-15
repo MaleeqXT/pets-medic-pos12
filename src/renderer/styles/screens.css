@@ -876,3 +876,28 @@
   padding-right: 2px;
   background: linear-gradient(to right, transparent, var(--hintbg, #fff) 55%);
 }
+
+/* Send stock to a branch: numbered steps, branch picked with a button */
+.trstep {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 8px;
+  font-weight: 600;
+}
+.trstep span {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--acc);
+  color: #fff;
+  font-size: 12px;
+}
+.seg.trto {
+  flex-wrap: wrap;
+}
+.seg.trto button .bi {
+  margin-right: 5px;
+}

@@ -227,8 +227,10 @@ button.btn.o {
   background: var(--opd);
 }
 
+/* Expense / staff advance Save: the business colour (green Pets Medic, blue Khosa Traders),
+   no longer brown (owner, 2026-12-15). */
 button.btn.e {
-  background: var(--exp);
+  background: var(--acc);
 }
 
 button.btn.r {

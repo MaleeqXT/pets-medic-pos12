@@ -43,8 +43,7 @@ function pickedValue(id, choices) {
 /* ---- the list: columns, filters, sorting ---- */
 const prFilter = { q: "" }; // q, category, unit, stock, and "x:<key>" for own list fields
 const prSort = { key: "name", dir: 1 };
-const productMargin = (p) =>
-  p.avgCost > 0 ? ((p.retail - p.avgCost) / p.avgCost) * 100 : null;
+const productMargin = (p) => (p.avgCost > 0 ? ((p.retail - p.avgCost) / p.avgCost) * 100 : null);
 const ownValue = (f, p) => {
   const v = (p.extra || {})[f.key];
   if (v == null) return "";
@@ -67,7 +66,13 @@ function productColumns(all) {
         (p) => escapeHtml(ownValue(f, p)),
         f.type === "number",
       ]),
-    ["stock", "Stock", (p) => (p.isService ? null : p.qty), (p) => (p.isService ? "—" : formatQty(p.qty)), true],
+    [
+      "stock",
+      "Stock",
+      (p) => (p.isService ? null : p.qty),
+      (p) => (p.isService ? "—" : formatQty(p.qty)),
+      true,
+    ],
     ["cost", "Cost", (p) => p.avgCost, (p) => formatNumber(p.avgCost), true],
     ["price", "Price", (p) => p.retail, (p) => formatNumber(p.retail), true],
     [
@@ -117,7 +122,9 @@ function productFilters(all) {
         "Any stock",
         Object.entries(STOCK_FILTERS).map(([k, [l]]) => [k, l]),
       )}
-      <select class="prsortbox" aria-label="Sort by" onchange="sortProducts(this.value)">${productColumns(all)
+      <select class="prsortbox" aria-label="Sort by" onchange="sortProducts(this.value)">${productColumns(
+        all,
+      )
         .map(
           ([key, label]) =>
             `<option value="${escapeHtml(key)}" ${prSort.key === key ? "selected" : ""}>Sort: ${escapeHtml(label)}</option>`,

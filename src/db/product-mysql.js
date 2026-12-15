@@ -34,7 +34,9 @@ function startProductMySql(db, dataDir, fallbackConfigPath = null) {
           signal: AbortSignal.timeout(20000),
         });
         if (!response.ok)
-          throw Object.assign(new Error('sync failed'), { code: `Laravel HTTP ${response.status}` });
+          throw Object.assign(new Error('sync failed'), {
+            code: `Laravel HTTP ${response.status}`,
+          });
         lastSaved = list;
         lastError = undefined;
         return true;

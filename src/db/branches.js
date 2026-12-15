@@ -735,13 +735,18 @@ function setThisBranch(db, branchId, { pinOk = false, reason = '', user_id = nul
     .get(Number(branchId));
   if (!b) throw new Error('Unknown branch');
   const was = thisBranch(db);
-  if (b.id === was.id) return b;
   const used = db.prepare('SELECT count(*) n FROM ledger').get().n;
+  // Saving the branch locks it at once (owner, 2026-12-15: "choose the branch where the
+  // software is installed and lock it"); a PC with entries is locked even if never saved.
+  if (b.id === was.id) {
+    if (!lockedBySetting(db)) setSetting(db, 'branch_locked', '1');
+    return b;
+  }
   const why = String(reason || '').trim();
-  if (used) {
+  if (used || lockedBySetting(db)) {
     if (!pinOk)
       throw new Error(
-        'This PC already has entries, so its branch is locked: the Admin PIN is needed to change it (missing or wrong).',
+        'This PC is locked to its branch: the Admin PIN is needed to change it (missing or wrong).',
       );
     if (!why) throw new Error('Say why the branch is being changed');
   }
@@ -751,8 +756,14 @@ function setThisBranch(db, branchId, { pinOk = false, reason = '', user_id = nul
     ).run(was.id, b.id, user_id, used, why || null);
     setSetting(db, 'current_branch_id', String(b.id));
     setSetting(db, 'counter_business', b.business);
+    setSetting(db, 'branch_locked', '1');
   })();
   return b;
+}
+const lockedBySetting = (db) => getSetting(db, 'branch_locked', '0') === '1';
+/** Is this PC's branch locked? (saved once in Settings, or the PC already has entries) */
+function branchLocked(db) {
+  return lockedBySetting(db) || db.prepare('SELECT count(*) n FROM ledger').get().n > 0;
 }
 
 /** For Settings: the branch changes made on this PC, newest first. */
@@ -767,6 +778,7 @@ function branchChanges(db) {
 }
 
 module.exports = {
+  branchLocked,
   branchInfo,
   localNow,
   bankReceiptsAll,

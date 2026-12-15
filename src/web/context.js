@@ -13,7 +13,14 @@ const current = () => calls.getStore() || null;
 
 /** Runs fn as the handling of one browser call. */
 function run(session, picks, fn, identity = null) {
-  const call = { session, identity, sessionId: session.id, picks, saveDirs: [], effects: { downloads: [], prints: [], opens: [] } };
+  const call = {
+    session,
+    identity,
+    sessionId: session.id,
+    picks,
+    saveDirs: [],
+    effects: { downloads: [], prints: [], opens: [] },
+  };
   return calls.run(call, async () => ({ out: await fn(), call }));
 }
 

@@ -440,7 +440,8 @@ async function doImport() {
 let ptSub = "customer"; // or "supplier"
 let ptSearch = "";
 let ptRemoved = false; // the list shows the deleted (switched off) accounts instead
-const partiesOf = (type) => bizRows(appData.parties).filter((p) => p.type === type || p.type === "both");
+const partiesOf = (type) =>
+  bizRows(appData.parties).filter((p) => p.type === type || p.type === "both");
 ownerPages.Parties = (v) => {
   const all = partiesOf(ptSub),
     removed = all.filter((p) => !p.active).length;
@@ -471,7 +472,10 @@ function drawParties() {
     .filter(
       (p) =>
         !words ||
-        [p.name, p.phone, p.whatsapp, p.farmName, p.address].join(" ").toLowerCase().includes(words),
+        [p.name, p.phone, p.whatsapp, p.farmName, p.address]
+          .join(" ")
+          .toLowerCase()
+          .includes(words),
     );
   const balance = (p) =>
     p.balance > 0

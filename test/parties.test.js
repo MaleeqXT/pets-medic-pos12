@@ -29,7 +29,13 @@ test('an account with a balance or an advance cannot be deleted', () => {
   const ahead = party(db, 'Paid ahead', { opening: -700 });
   assert.throws(() => master.deleteParty(db, owes), /balance of Rs 1,500/);
   assert.throws(() => master.deleteParty(db, ahead), /balance of Rs 700/);
-  transactions.recordPayment(db, now, { party_id: owes, direction: 'in', amount: 1500, payment_method: 'Cash', business: 'pets_medic' });
+  transactions.recordPayment(db, now, {
+    party_id: owes,
+    direction: 'in',
+    amount: 1500,
+    payment_method: 'Cash',
+    business: 'pets_medic',
+  });
   assert.equal(master.deleteParty(db, owes).erased, false);
   assert.equal(row(db, owes).active, 0);
 });

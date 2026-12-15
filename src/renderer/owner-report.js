@@ -33,7 +33,8 @@ let orData = null;
 let orRange = null; // Khosa Traders supplier range picked in the chart
 let orBranch = null; // clinic shown in the daily chart and item list
 let orCustBiz = "khosa_traders";
-let orBiz = "both"; // both | khosa_traders | pets_medic: which business the report shows
+let orBiz = "both";
+let orBr = null; // one branch code, or null = every branch whose books are in // both | khosa_traders | pets_medic: which business the report shows
 let orSeg = null;
 let orSev = null;
 
@@ -64,16 +65,35 @@ function orDelta(a, b, goodUp = true) {
 }
 const orSum = (a, f = (x) => x) => a.reduce((t, x) => t + (Number(f(x)) || 0), 0);
 
+// Reports (menu line, owner 2026-12-15): the business report for any period, and the day-end report.
+let orPage = "period";
+const orPageTabs = () =>
+  `<div class="seg groups u-mb10" id="orpg">${[
+    ["period", `${icon("graph-up")} Business report (any period)`],
+    ["dayend", `${icon("calendar-check")} Day-end report`],
+  ]
+    .map(
+      ([k, l]) =>
+        `<button class="${orPage === k ? "on" : ""}" data-p="${k}" onclick="orPage='${k}';render()">${l}</button>`,
+    )
+    .join("")}</div>`;
 ownerPages.OwnerReport = async (v) => {
   const seq = renderSeq;
+  if (orPage === "dayend") {
+    // the same day-end report as Day book → Day-end: one day's sales, OPD, expenses and money
+    v.innerHTML = orPageTabs() + '<div id="orde"></div>';
+    reportPages.dayend(document.getElementById("orde"));
+    return;
+  }
   // the report is about the business the admin menu shows; both together is on the group page
   orBiz = bizF || "both";
+  v.appendChild(makeElement(orPageTabs()));
   v.appendChild(
     makeElement(
       `<div class="or-wait">${icon("hourglass-split")} Reading every branch's books…</div>`,
     ),
   );
-  const opts = { today: today() };
+  const opts = { today: today(), branch: orBr || undefined };
   if (orCur) {
     opts.cur = orCur;
     opts.prev = orCmp === "custom" && orPrevR ? orPrevR : orCmp === "year" ? "year" : "before";
@@ -81,11 +101,12 @@ ownerPages.OwnerReport = async (v) => {
   const r = await call("ownerReport", opts);
   if (seq !== renderSeq || !r) return;
   orData = r;
+  orBr = r.branch || null; // a branch whose file has gone falls back to all branches
   orCur = { from: r.cur.from, to: r.cur.to };
   if (orCmp !== "custom") orPrevR = { from: r.prev.from, to: r.prev.to };
   if (!orBranch || !r.clinics.some((c) => c.name === orBranch))
     orBranch = r.clinics[0]?.name || null;
-  v.innerHTML = "";
+  v.innerHTML = orPageTabs();
   xpStyle();
   if (!document.getElementById("orcss"))
     document.head.appendChild(makeElement(`<style id="orcss">${OR_CSS}</style>`));
@@ -105,6 +126,7 @@ function orRender() {
   const oldFirst = !!(r.old && r.old[orSide()] && r.old[orSide()].whole);
   page.innerHTML = `
     ${orHeader(r, hasKT)}
+    ${r.noBooks ? orNoBooks(r) : ""}
     ${oldFirst ? '<div id="orOld"></div>' : ""}
     <div class="or-kpis" id="orKpis"></div>
     ${oldFirst ? "" : '<div id="orOld"></div>'}
@@ -190,6 +212,50 @@ function orSetBiz(b) {
 // Flags for the business being shown (a flag with no business belongs to both).
 const orFlagsShown = (r) =>
   r.flags.filter((f) => orBiz === "both" || !f.business || f.business === orBiz);
+// The branch picker: every branch, those with no books here yet greyed out.
+function orBranchOptions(r) {
+  const list = r.branches || [];
+  const ready = list.filter((b) => b.ready);
+  return [
+    `<option value="" ${r.branch ? "" : "selected"}>All branches (${ready.length})</option>`,
+    ...list.map(
+      (b) =>
+        `<option value="${escapeHtml(b.code)}" ${r.branch === b.code ? "selected" : ""}>${escapeHtml(b.name)}${b.self ? " (this PC)" : b.ready ? "" : " (no entries yet)"}</option>`,
+    ),
+  ].join("");
+}
+// A branch picked whose books are not on this PC yet: say why it is empty and how to fill it.
+function orNoBooks(r) {
+  const name = escapeHtml(orBranchName(r));
+  return `<div class="or-verdict warn"><b>No entries from ${name} on this PC yet.</b>
+    ${name} is set up as a branch, but its sales, OPD and expenses are entered on its own PC.
+    They show here once that PC's branch file is brought in (Branches &amp; group → Bring in)
+    or online sync is on (Settings → This PC → Online sync). Until then every figure below is 0.</div>`;
+}
+function orBranchName(r) {
+  const b = (r.branches || []).find((x) => x.code === r.branch);
+  return b ? b.name : r.branch || "";
+}
+// " (Queens Road)" when one branch is picked, "" for all branches
+const orBranchTag = (pre = " ") =>
+  orData && orData.branch
+    ? pre === " "
+      ? ` (${orBranchName(orData)})`
+      : pre + orBranchName(orData)
+    : "";
+function orBranchWords(r) {
+  if (r.branch) {
+    const b = (r.branches || []).find((x) => x.code === r.branch);
+    return `${b ? b.name : r.branch} branch only`;
+  }
+  const n = (r.branches || []).filter((b) => b.ready).length;
+  return `all ${n} branch${n === 1 ? "" : "es"} whose books are in`;
+}
+function orSetBranch(code) {
+  orBr = code || null;
+  orBranch = null;
+  render();
+}
 function orHeader(r, hasKT) {
   const pre = orPresets();
   const hit = pre.find((p) => p[1] === r.cur.from && p[2] === r.cur.to);
@@ -202,8 +268,8 @@ function orHeader(r, hasKT) {
     : `The ${r.cur.days} days before`;
   return `<header class="or-head">
       <div>
-        <h1>Owner report — ${orBiz === "both" ? "The Pets Medic &amp; Khosa Traders" : escapeHtml(bizName(orBiz))}</h1>
-        <div class="or-sub">${escapeHtml(periodLabel("cur"))} (${r.cur.days} day${r.cur.days === 1 ? "" : "s"}${r.cur.daysSoFar < r.cur.days ? `, ${r.cur.daysSoFar} so far` : ""}) compared with ${escapeHtml(periodLabel("prev"))} (${r.prev.days} days) · every branch whose file is in · amounts in Pakistani rupees (Rs)</div>
+        <h1>Business report — ${orBiz === "both" ? "The Pets Medic &amp; Khosa Traders" : escapeHtml(bizName(orBiz))}${r.branch ? " · " + escapeHtml(orBranchName(r)) : ""}</h1>
+        <div class="or-sub">${escapeHtml(periodLabel("cur"))} (${r.cur.days} day${r.cur.days === 1 ? "" : "s"}${r.cur.daysSoFar < r.cur.days ? `, ${r.cur.daysSoFar} so far` : ""}) compared with ${escapeHtml(periodLabel("prev"))} (${r.prev.days} days) · ${escapeHtml(orBranchWords(r))} · amounts in Pakistani rupees (Rs)</div>
       </div>
       <div class="or-tools">
         <span class="or-lab">Period</span>
@@ -213,6 +279,10 @@ function orHeader(r, hasKT) {
         <span class="or-dates">${d("orFrom", r.cur.from, "orSetPeriod(this.value,document.getElementById('orTo').value)")}<span>to</span>${d("orTo", r.cur.to, "orSetPeriod(document.getElementById('orFrom').value,this.value)")}</span>
       </div>
       <div class="or-tools or-tools2">
+        <span class="or-lab">Branch</span>
+        <select onchange="orSetBranch(this.value)" aria-label="Branch" id="orBr">
+          ${orBranchOptions(r)}
+        </select>
         <span class="or-lab">Compare with</span>
         <select onchange="orSetCmp(this.value)" aria-label="Compare with">
           ${[
@@ -259,7 +329,7 @@ function orHeader(r, hasKT) {
 const orSp = (s, biz, src, more = {}) => ({
   ...periodRange(s),
   business: biz,
-  source: src,
+  source: src || orBr || undefined,
   ...more,
 });
 const orTr = (title, spec) => ({ kind: "trace", title, spec });
@@ -433,7 +503,13 @@ function orvPaidOut(s, biz, x) {
 const orvOwed = (s, biz, src, side = "ar") => ({
   kind: "parties",
   title: `${side === "ar" ? "Customers owe" : "We owe suppliers"} — end of ${periodLabel(s)}`,
-  spec: { business: biz, side, to: orData[s].to, from: orData[s].from, source: src },
+  spec: {
+    business: biz,
+    side,
+    to: orData[s].to,
+    from: orData[s].from,
+    source: src || orBr || undefined,
+  },
 });
 const orvDay = (day, biz) => ({
   kind: "day",
@@ -1042,7 +1118,13 @@ function orPM(r) {
         return {
           kind: "trace",
           title: `Cash & bank${w} — every movement up to ${formatDate(orData[s].to)}`,
-          spec: { to: orData[s].to, business: PM, source: src, accounts: ["money:*"], sign: "dr" },
+          spec: {
+            to: orData[s].to,
+            business: PM,
+            source: src || orBr || undefined,
+            accounts: ["money:*"],
+            sign: "dr",
+          },
         };
       case "receivables":
         return orvOwed(s, PM, src);
@@ -1252,7 +1334,12 @@ function orCust(r) {
 const orvStatement = (c) => ({
   kind: "statement",
   title: c.name,
-  spec: { source: c.src, party_id: c.id, from: orData.cur.from, to: orData.cur.to },
+  spec: {
+    source: c.src || orBr || undefined,
+    party_id: c.id,
+    from: orData.cur.from,
+    to: orData.cur.to,
+  },
 });
 function orCustTable() {
   const r = orData,
@@ -1741,11 +1828,11 @@ function orTable(id, cols, rows, opt = {}) {
 // File name part: the period(s) shown, e.g. 2026-11-01_to_2026-11-30_vs_2026-10-01_to_2026-10-31.
 const orFile = () => {
   const p = (s) => `${orData[s].from}_to_${orData[s].to}`;
-  return orView === "prev"
-    ? p("prev")
-    : orView === "cmp"
-      ? `${p("cur")}_vs_${p("prev")}`
-      : p("cur");
+  const br = orData.branch ? `${orData.branch}_` : "";
+  return (
+    br +
+    (orView === "prev" ? p("prev") : orView === "cmp" ? `${p("cur")}_vs_${p("prev")}` : p("cur"))
+  );
 };
 // Every section of the report as a table: { name, note, aoa: [head, ...rows] }.
 // Excel puts each on its own sheet; the PDF prints them one after another.
@@ -2035,7 +2122,7 @@ function orSheetsFor(out, b) {
 }
 function orExcel() {
   if (!orData) return;
-  const title = `Owner report — ${periodLabel("cur")} compared with ${periodLabel("prev")}`;
+  const title = `Business report${orBranchTag()} — ${periodLabel("cur")} compared with ${periodLabel("prev")}`;
   const sheets = orSheets().map((sh) =>
     XLSX_STYLED.fromAoa(sh.name.slice(0, 31), sh.aoa, {
       title: `${title} — ${sh.name}`,
@@ -2043,9 +2130,11 @@ function orExcel() {
       footer: title,
     }),
   );
-  saveFile(`Owner_report_${orFile()}.xlsx`, XLSX_STYLED.build({ accent: docAccent(), sheets }));
+  saveFile(`Business_report_${orFile()}.xlsx`, XLSX_STYLED.build({ accent: docAccent(), sheets }));
 }
 // The whole report as a printable PDF: landscape A4, every section, page numbers.
+// The report's colour: Pets Medic green, Khosa Traders blue (owner, 2026-12-15), as on screen.
+const orInk = () => (shownBusiness() === "khosa_traders" ? [29, 78, 216] : [15, 110, 86]);
 function orPdf() {
   const J = window.jspdf && window.jspdf.jsPDF;
   if (!J || !orData) return toast("PDF engine not loaded");
@@ -2055,12 +2144,12 @@ function orPdf() {
   doc.text = (t, ...a) => text(Array.isArray(t) ? t.map(pdfText) : pdfText(t), ...a);
   const W = doc.internal.pageSize.getWidth(),
     H = doc.internal.pageSize.getHeight();
-  const head = `Owner report — ${periodLabel("cur")} compared with ${periodLabel("prev")}`;
-  doc.setFillColor(22, 50, 92);
+  const head = `Business report — ${periodLabel("cur")} compared with ${periodLabel("prev")}`;
+  doc.setFillColor(...orInk());
   doc.rect(0, 0, W, 30, "F");
   doc.setTextColor(255);
   doc.setFontSize(16);
-  doc.text("Owner report — The Pets Medic & Khosa Traders", 14, 13);
+  doc.text(`Business report — The Pets Medic & Khosa Traders${orBranchTag(" · ")}`, 14, 13);
   doc.setFontSize(10);
   doc.text(
     `${periodLabel("cur")} (${formatDate(r.cur.from)} to ${formatDate(r.cur.to)}) compared with ${periodLabel("prev")} (${formatDate(r.prev.from)} to ${formatDate(r.prev.to)})`,
@@ -2087,7 +2176,7 @@ function orPdf() {
       doc.addPage();
       y = 16;
     }
-    doc.setTextColor(22, 50, 92);
+    doc.setTextColor(...orInk());
     doc.setFontSize(12.5);
     doc.text(sh.name, 14, y);
     y += 2;
@@ -2114,7 +2203,7 @@ function orPdf() {
       startY: y + 3,
       margin: { left: 14, right: 14, bottom: 14 },
       styles: { fontSize: wide ? 6.8 : 7.8, cellPadding: 1.4, overflow: "linebreak" },
-      headStyles: { fillColor: [22, 50, 92], fontSize: wide ? 6.8 : 7.8 },
+      headStyles: { fillColor: orInk(), fontSize: wide ? 6.8 : 7.8 },
       alternateRowStyles: { fillColor: [246, 247, 249] },
       columnStyles: Object.fromEntries(
         hd.map((_, i) => [i, rows.some((row) => isNum(row[i])) ? { halign: "right" } : {}]),
@@ -2144,12 +2233,12 @@ function orPdf() {
     doc.text(head, 14, H - 6);
     doc.text(`Page ${i} of ${n}`, W - 14, H - 6, { align: "right" });
   }
-  saveFile(`Owner_report_${orFile()}.pdf`, doc.output("blob"));
+  saveFile(`Business_report_${orFile()}.pdf`, doc.output("blob"));
   toast("✓ Saved the PDF report (in Downloads)", 3500);
 }
 
 const OR_CSS = `
-.or{--ink:#191919;--sec:#5b6270;--line:#e6e8ec;--navy:#16325c;font:13.5px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--ink)}
+.or{--ink:#191919;--sec:#5b6270;--line:#e6e8ec;--navy:var(--acc,#0f6e56);font:13.5px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--ink)}
 .or-wait{padding:30px;color:#5b6270}
 .or-head{background:var(--navy);color:#fff;border-radius:12px;padding:16px 18px;display:grid;grid-template-columns:1fr auto;gap:10px 16px;align-items:center}
 .or-head h1{margin:0;font-size:20px;font-weight:700}
@@ -2162,7 +2251,7 @@ const OR_CSS = `
 .or-sec .or-seg{background:#eef1f5;color:#3b4350}
 .or-btn{border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;border-radius:7px;padding:7px 11px;font:600 12.5px inherit;cursor:pointer}
 .or-btn:hover{background:rgba(255,255,255,.12)}
-.or-toc{position:sticky;top:0;z-index:20;display:flex;gap:6px;flex-wrap:wrap;background:var(--navy);padding:8px 12px;margin-top:6px;border-radius:10px;box-shadow:0 4px 10px rgba(22,50,92,.18)}
+.or-toc{position:sticky;top:0;z-index:20;display:flex;gap:6px;flex-wrap:wrap;background:var(--navy);padding:8px 12px;margin-top:6px;border-radius:10px;box-shadow:0 4px 10px rgba(0,0,0,.14)}
 [id^="or-"]{scroll-margin-top:56px}
 .or-tools2{grid-column:1/-1;justify-content:flex-start;background:rgba(255,255,255,.07);border-radius:9px;padding:6px 8px}
 .or-lab{font-size:12.5px;color:#c9d6e8}

@@ -841,3 +841,62 @@ body.kt .bizseg button.on {
     flex: 1 1 45%;
   }
 }
+
+/* Stock management: one row of tabs with icons; Stock out asks one question with big choices */
+.sktabs button .bi {
+  margin-right: 5px;
+}
+.outpick {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.outpick button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.outpick button .bi {
+  font-size: 20px;
+  color: var(--acc);
+}
+.outpick button small {
+  color: var(--muted);
+}
+.outpick button:hover {
+  border-color: var(--acc);
+}
+.outpick button.on {
+  border-color: var(--acc);
+  box-shadow: 0 0 0 1px var(--acc);
+}
+@media (max-width: 600px) {
+  .outpick {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Settings → This PC: is the PC locked to its branch? */
+.brlock {
+  border-left: 4px solid #d97706;
+  background: #fff7e6;
+  border-radius: 8px;
+  padding: 9px 12px;
+  margin: 4px 0 10px;
+}
+.brlock.on {
+  border-color: var(--acc);
+  background: var(--sel, #e9f5ef);
+}
+.brlock .bi {
+  margin-right: 4px;
+}

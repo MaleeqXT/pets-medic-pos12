@@ -13,6 +13,7 @@ const {
 } = require('./ledger');
 const { assertOpen, assertReversible } = require('./periods');
 const { getControls, isMisc } = require('./controls');
+const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 
 // ---------- lookups & guards ----------
 
@@ -756,6 +757,49 @@ function recordPurchase(db, ctx, input) {
   });
 }
 
+// ---------- physical count (a whole count sheet at once) ----------
+
+/**
+ * input: { business, note (required), lines: [{ product_id, counted }] }
+ * Each counted line becomes one stock adjustment for the difference from the books at this
+ * moment; lines that already agree are skipped. All of them or none are saved.
+ * Returns { ref_table: 'adjustments', ref_id: <last id>, ids, changed }.
+ */
+function recordCount(db, ctx, input) {
+  assertBusiness(input.business);
+  const note = String(input.note || '').trim();
+  if (!note) throw new PostingError('A stock count needs a reason (e.g. "Month-end count")');
+  if (!input.lines || !input.lines.length)
+    throw new PostingError('Type at least one counted quantity');
+  const seen = new Set();
+  return db.transaction(() => {
+    const ids = [];
+    for (const l of input.lines) {
+      const p = getProduct(db, l.product_id);
+      if (p.business !== input.business)
+        throw new PostingError(`"${p.name}" belongs to the other business`);
+      if (seen.has(p.id)) throw new PostingError(`"${p.name}" is counted twice`);
+      seen.add(p.id);
+      const counted = nonNegative(l.counted, `Counted quantity for "${p.name}"`);
+      const delta = round3(counted - stockQty(db, p.id, ctx.branch_id));
+      if (Math.abs(delta) < 1e-9) continue;
+      ids.push(
+        recordAdjustment(db, ctx, {
+          product_id: p.id,
+          qty_delta: delta,
+          note: `Physical count: ${note} (counted ${round3(counted)})`,
+        }).ref_id,
+      );
+    }
+    return {
+      ref_table: 'adjustments',
+      ref_id: ids[ids.length - 1] || null,
+      ids,
+      changed: ids.length,
+    };
+  })();
+}
+
 // ---------- stock adjustment ----------
 
 /** input: { product_id, qty_delta (+found / −missing), note (required) } */
@@ -768,6 +812,14 @@ function recordAdjustment(db, ctx, input) {
       throw new PostingError('Adjustment quantity cannot be 0');
     if (!input.note || !String(input.note).trim())
       throw new PostingError('A stock adjustment needs a reason');
+    // Taking stock off cannot leave less than nothing on the shelf (adding is always allowed).
+    if (qty_delta < 0) {
+      const onHand = stockQty(db, p.id, c.branch_id);
+      if (onHand + qty_delta < -1e-9)
+        throw new PostingError(
+          `"${p.name}": only ${round3(onHand)} in stock — cannot take off ${round3(-qty_delta)}`,
+        );
+    }
     const cost = p.cost;
     const value = round2(qty_delta * cost);
 
@@ -1185,6 +1237,16 @@ function recordTransferOut(db, ctx, input) {
         throw new PostingError(`"${p.name}" belongs to the other business`);
       return { p, qty: positive(l.qty, `Quantity for "${p.name}"`), cost: p.cost };
     });
+    // Never send more than this branch has (the same product on two lines counts once).
+    const want = new Map();
+    for (const l of lines) want.set(l.p.id, (want.get(l.p.id) || 0) + l.qty);
+    for (const l of lines) {
+      const onHand = stockQty(db, l.p.id, c.branch_id);
+      if (want.get(l.p.id) > onHand + 1e-9)
+        throw new PostingError(
+          `"${l.p.name}": only ${round3(onHand)} in stock here — cannot send ${round3(want.get(l.p.id))}`,
+        );
+    }
     const total = round2(lines.reduce((a, l) => a + l.qty * l.cost, 0));
     const from = branchRow(db, c.branch_id);
     // The number is fixed before the row exists: <branch code>-<next id>, e.g. ST-12.
@@ -1499,6 +1561,7 @@ module.exports = {
   recordPayment,
   recordPurchase,
   recordAdjustment,
+  recordCount,
   recordOpening,
   reverse,
   stockQty,

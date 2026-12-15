@@ -32,8 +32,16 @@ test('every change is sent once; the first copy is full; a refused one is tried 
     assert.equal(await copy.flush(), true); // nothing changed: nothing sent
     db.prepare("INSERT INTO settings (key, value) VALUES ('x', '1')").run();
     assert.equal(await copy.flush(), true);
-    assert.deepEqual(calls.map((c) => c.full), [true, true, false]);
-    assert.deepEqual(calls[0], { url: '/api/books/sync', auth: 'Bearer key', full: true, practice: 'books.sqlite' });
+    assert.deepEqual(
+      calls.map((c) => c.full),
+      [true, true, false],
+    );
+    assert.deepEqual(calls[0], {
+      url: '/api/books/sync',
+      auth: 'Bearer key',
+      full: true,
+      practice: 'books.sqlite',
+    });
   } finally {
     copy.stop();
     laravel.close();

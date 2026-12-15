@@ -26,12 +26,19 @@ async function startServer(t) {
       return res.writeHead(204).end();
     }
     if (req.url !== '/pos/session') {
-      const ok = req.headers['x-csrf-token'] === token && account.permissions.includes('users.view');
+      const ok =
+        req.headers['x-csrf-token'] === token && account.permissions.includes('users.view');
       requests.push(`${req.method} ${req.url}`);
-      const answer = ok ? { name: 'New person', username: 'new' } : { message: 'Not for this role.' };
-      return res.writeHead(ok ? 200 : 403, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+      const answer = ok
+        ? { name: 'New person', username: 'new' }
+        : { message: 'Not for this role.' };
+      return res
+        .writeHead(ok ? 200 : 403, { 'content-type': 'application/json' })
+        .end(JSON.stringify(answer));
     }
-    return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ...account, csrfToken: token }));
+    return res
+      .writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ ...account, csrfToken: token }));
   });
   await new Promise((resolve) => laravel.listen(0, '127.0.0.1', resolve));
   t.after(() => laravel.close());
@@ -40,7 +47,11 @@ async function startServer(t) {
     [path.join(__dirname, '..', 'src', 'web', 'server.js'), '--demo', '--port', String(PORT)],
     {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, POS_LARAVEL_URL: `http://127.0.0.1:${laravel.address().port}`, POS_SESSION_COOKIE: 'pets_medic_laravel_session' },
+      env: {
+        ...process.env,
+        POS_LARAVEL_URL: `http://127.0.0.1:${laravel.address().port}`,
+        POS_SESSION_COOKIE: 'pets_medic_laravel_session',
+      },
     },
   );
   t.after(() => proc.kill());
@@ -60,7 +71,13 @@ async function startServer(t) {
   return { sessions, requests };
 }
 
-const ADMIN = { posUserId: 2, name: 'Owner', username: 'admin', role: 'Admin', permissions: access.ALL };
+const ADMIN = {
+  posUserId: 2,
+  name: 'Owner',
+  username: 'admin',
+  role: 'Admin',
+  permissions: access.ALL,
+};
 const CASHIER = {
   posUserId: null,
   posKey: '0b0f7a0e-6f0e-4c1c-9b53-3f1f4a1d2c3b',
@@ -85,7 +102,9 @@ function browser(initialCookie = '') {
     return r.json();
   };
   call.cookie = () => [cookie, laravelCookie].filter(Boolean).join('; ');
-  call.authenticate = (token) => { laravelCookie = `pets_medic_laravel_session=${token}`; };
+  call.authenticate = (token) => {
+    laravelCookie = `pets_medic_laravel_session=${token}`;
+  };
   return call;
 }
 
@@ -167,7 +186,9 @@ test('the app runs in a browser: pages, sign-in, workspaces and downloads', asyn
   const st = await a('state');
   assert.equal(st.outOfDate, false); // started after the last code change: no restart notice
   // Excel products need no cut-off date: the opening stock is dated today and the preview says so
-  const sheet = [{ code: 'XL1', name: 'From Excel', business: 'PM', opening_stock: 4, cost: 10, sale_price: 20 }];
+  const sheet = [
+    { code: 'XL1', name: 'From Excel', business: 'PM', opening_stock: 4, cost: 10, sale_price: 20 },
+  ];
   const preview = await a('importProducts', sheet, { dryRun: true });
   assert.equal(preview.ok, true, preview.error);
   assert.equal(preview.data.opened, 1);
@@ -225,15 +246,29 @@ test('the app runs in a browser: pages, sign-in, workspaces and downloads', asyn
   assert.deepEqual(till.permissions, CASHIER.permissions);
   assert.deepEqual(till.account, { name: 'Test cashier', username: 'till', role: 'Cashier' });
   assert.equal((await b('setWorkspace', 'office')).ok, false);
-  for (const [name, ...args] of [['trialBalance', {}], ['exportBranchFile', {}], ['saveProduct', {}], ['post', 'purchase', {}]])
+  for (const [name, ...args] of [
+    ['trialBalance', {}],
+    ['exportBranchFile', {}],
+    ['saveProduct', {}],
+    ['post', 'purchase', {}],
+  ])
     assert.equal((await b(name, ...args)).code, 'FORBIDDEN', name);
   const counterState = (await b('state')).data;
   assert.equal(counterState.meta.office, false);
   assert.equal(counterState.staff.length, 0);
-  const spent = await b('post', 'expense', { business: 'pets_medic', category: 'Tea', amount: 50, payment_method: 'Cash', note: 'guests' });
+  const spent = await b('post', 'expense', {
+    business: 'pets_medic',
+    category: 'Tea',
+    amount: 50,
+    payment_method: 'Cash',
+    note: 'guests',
+  });
   assert.equal(spent.ok, true, spent.error);
   const done = (await a('activity', {})).data;
-  assert.ok(done.some((r) => r.who === 'Test cashier' && /^Expense/.test(r.action)), 'saved under the name');
+  assert.ok(
+    done.some((r) => r.who === 'Test cashier' && /^Expense/.test(r.action)),
+    'saved under the name',
+  );
 
   // User management goes to Laravel as the person signed in; its refusal is passed on.
   assert.equal((await b('userAccess', 'list')).error, 'Not for this role.');
@@ -242,7 +277,9 @@ test('the app runs in a browser: pages, sign-in, workspaces and downloads', asyn
   assert.equal((await a('userAccess', 'deleteUser', '../../logout')).ok, false);
   assert.equal((await a('userAccess', 'constructor')).ok, false);
   assert.deepEqual(requests, ['GET /pos/access', 'POST /pos/users', 'DELETE /pos/users/7']);
-  assert.ok((await a('activity', {})).data.some((r) => r.action === 'User deleted' && r.who === 'Owner'));
+  assert.ok(
+    (await a('activity', {})).data.some((r) => r.action === 'User deleted' && r.who === 'Owner'),
+  );
 
   // A changed role counts from the next request; someone who only manages users sees no books.
   sessions.set('cashier-test-session', { ...CASHIER, role: 'HR', permissions: ['users.view'] });
@@ -275,5 +312,8 @@ test('signed-in users can open the browser printout', async (t) => {
   );
   assert.equal(printed.ok, true, printed.error);
   assert.equal(printed.web.prints.length, 1);
-  assert.match(await (await fetch(BASE + printed.web.prints[0], { headers: { cookie: a.cookie() } })).text(), /Print me/);
+  assert.match(
+    await (await fetch(BASE + printed.web.prints[0], { headers: { cookie: a.cookie() } })).text(),
+    /Print me/,
+  );
 });

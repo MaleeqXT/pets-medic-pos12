@@ -844,6 +844,37 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
     `ProductController@sync` reads `POS_SQLITE_PATH` and makes MySQL `products` match, keyed by `branch_id` + `id`.
     SQLite stays the original and works with Laravel off. Needs `laravelUrl` in `branch-mysql.json`. Practice mode
     (`--demo`) is not sent here (see "Everything is also in MySQL"). Tests `test/pricesheet.test.js`, `tests/Feature/ProductSyncTest.php`.
+- **Stock management pass** (2026-12-15, no schema change): stock can no longer go below zero by a **minus adjustment**
+  or a **branch transfer** (both refuse with "only N in stock"); the counter may still sell past the books (owner's
+  rule, flagged in Exceptions). New posting kind `count` = `transactions.recordCount` (a whole count sheet, one
+  adjustment per difference, all or nothing; access `a('stock')`). Screens (owner-stock.js): Stock in shows On hand,
+  Paid in full, what stays owed, no supplier = paid follows the total, details link, show all; Adjust / count opens on
+  the **Count sheet** (search, category, difference, reason + confirm); Stock report filters (search, category, status:
+  low / out / below zero / does not reconcile); In / out log adds branch transfers, type/date/search filters, paging;
+  Reorder → **Stock in these** fills Stock in. Test `test/stockmanagement.test.js`.
+- **Branch lock (owner, 2026-12-15, replaces "locked once the PC has entries")**: Settings → This PC → pick the branch →
+  **Save & lock** sets setting `branch_locked = 1` at once (also when it is the branch the PC already is).
+  `branches.branchLocked(db)` = that setting OR the PC has entries; locked → `setThisBranch` needs the Admin PIN + a
+  reason (logged in `branch_changes`, backup first). `db:branchFiles` returns `locked`; the card shows a green
+  "locked to <branch>" or amber "Not locked yet" bar (`.brlock`). Menu: Settings moved to the very bottom, under
+  Branches & group (both in zone `allEnd`).
+- **Menu and Reports (owner, 2026-12-15, later the same day)**: sidebar order = User management (dropdown), Reports,
+  Day book, Sales & insights, Stock management, Financial statements, Settings, then Branches & group and Settings last (zone
+  `allEnd`, `#zoneAllEnd`). **Products has no menu line**: `office()` and `OMOVED.Products` send it to Stock → Products.
+  "Owner report" is the menu line **Reports** (`ownerPages.OwnerReport`) with two tabs `#orpg` (`orPage`): Business report
+  (the old owner report, renamed in titles, PDF, Excel and file names `Business_report_…`) and **Day-end report**
+  (`reportPages.dayend`, also still under Day book). Stock tabs **From the counter** and **Reorder** removed:
+  old links map (`counter` → shown under Stock in while a delivery waits, with a "Review" bar `.waitbar`;
+  `reorder` → Stock report filtered to low stock). `stockPages.counter` / `stockPages.reorder` code is kept.
+- **Stock management, one tab per job** (owner, 2026-12-15 "easy to use"): `#skg` = Products (the Products page
+  inside: add / edit / delete) · Stock in · **Stock out** (`stockPages.out`: damaged / expired / lost = minus adjustment
+  with a reason, return to a supplier = pick the purchase, send to a branch) · **Send to branch** (`transfersScreen`:
+  numbered steps, branch buttons `#trto`, "Left here", Send disabled when over stock; branches of `shownBusiness()`)
+  · Count · Reports (3 pills). Opens on Products. Old `skTab = 'transfers'` maps to 'send'.
+- **Owner report branch picker** (owner, 2026-12-15): header "Branch" list beside Compare with = All branches or one
+  (`ownerReport(..., {branch: code})`; `rep.branches` lists every branch, a branch with no books here still opens, empty,
+  with `noBooks` and a notice saying how to bring its entries in; an unknown code = all). One branch narrows every section, the explain panels (`orBr` is the default `source`), titles and file names.
+  Test: last test in `test/branchcombine.test.js`.
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test
   without Electron: `npm run ui-test` (headless Edge over CDP against `test/ui-serve.js`).
 

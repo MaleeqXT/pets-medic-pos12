@@ -3,41 +3,44 @@
 
 /* ---- STOCK ---- */
 let purchaseDraft = null,
-  skTab = "in";
+  skTab = "products";
 ownerPages.Stock = (v) => {
   const waitingN = (appData.stockReceipts || []).filter(
     (r) => r.status === "pending" && inBiz(r),
   ).length;
   const nb = waitingN ? ` <span class="nb">${waitingN}</span>` : "";
-  // three subjects (products have their own page); the second row shows the screens of the subject that is open
+  // One row, one job per tab (owner, 2026-12-15: "easy to use"); only Reports has a second row.
+  // "From the counter" and "Reorder" are no longer tabs (owner, 2026-12-15). Old links to them:
+  // a delivery waiting from the counter opens under Stock in; reorder opens the low-stock list.
+  if (skTab === "transfers") skTab = "send";
+  if (skTab === "reorder") {
+    skTab = "report";
+    srStatus = "low";
+  }
+  if (skTab === "counter" && !waitingN) skTab = "in";
   const groups = [
-    [
-      "move",
-      `Stock in & out${nb}`,
-      [
-        ["in", "Stock in"],
-        ["counter", `From the counter${nb}`],
-        ["count", "Adjust / count"],
-        ["transfers", "Branch transfers"],
-      ],
-    ],
+    ["products", `${icon("box-seam")} Products`, [["products", "Products"]]],
+    ["in", `${icon("box-arrow-in-down")} Stock in${nb}`, [["in", "Stock in"]]],
+    ["out", `${icon("box-arrow-up")} Stock out`, [["out", "Stock out"]]],
+    ["send", `${icon("truck")} Send to branch`, [["send", "Send to branch"]]],
+    ["count", `${icon("clipboard-check")} Count`, [["count", "Count"]]],
     [
       "reports",
-      "Stock reports",
+      `${icon("bar-chart")} Reports`,
       [
         ["report", "Stock report"],
         ["moves", "In / out log"],
         ["slow", "Slow / dead stock"],
       ],
     ],
-    ["reorder", "Reorder", [["reorder", "Reorder"]]],
   ];
-  const grp = groups.find((g) => g[2].some((t) => t[0] === skTab)) || groups[0];
-  if (!grp[2].some((t) => t[0] === skTab)) skTab = grp[2][0][0];
+  const tabKey = skTab === "counter" ? "in" : skTab;
+  const grp = groups.find((g) => g[2].some((t) => t[0] === tabKey)) || groups[0];
+  if (skTab !== "counter" && !grp[2].some((t) => t[0] === skTab)) skTab = grp[2][0][0];
   v.appendChild(
     makeElement(
       `<div>
-          <div class="seg groups" id="skg">${groups.map((g) => `<button class="${g === grp ? "on" : ""}" data-g="${g[0]}" onclick="skTab='${g[2][0][0]}';render()">${g[1]}</button>`).join("")}</div>
+          <div class="seg groups sktabs" id="skg">${groups.map((g) => `<button class="${g === grp ? "on" : ""}" data-g="${g[0]}" onclick="skTab='${g[2][0][0]}';render()">${g[1]}</button>`).join("")}</div>
           <div class="pills" id="skt"${grp[2].length < 2 ? " hidden" : ""}>${grp[2].map((t) => `<button class="${t[0] === skTab ? "on" : ""}" data-s="${t[0]}">${t[1]}</button>`).join("")}</div>
           <div id="skb"></div>
         </div>`,
@@ -56,7 +59,6 @@ ownerPages.Stock = (v) => {
   stockPages[skTab](box);
 };
 const stockPages = {};
-
 
 /* ---- Stock received at the counter: waits here until the owner adds the costs and approves ---- */
 // Last cost paid for a product (for the approval form); falls back to the average cost.
@@ -186,10 +188,142 @@ async function rejectRcv(id) {
   }
 }
 
-stockPages.transfers = (box) => {
+// Products: the same list as the Products page (add, edit, delete, price sheet, Excel).
+stockPages.products = (box) => {
+  box.innerHTML = "";
+  ownerPages.Products(box);
+};
+stockPages.send = (box) => {
   box.innerHTML = "";
   transfersScreen(box);
 };
+stockPages.transfers = stockPages.send;
+
+/* ---- Stock out: everything that leaves the shelf without a sale, one question at a time ---- */
+let outKind = "loss";
+const OUT_REASONS = [
+  "Damaged",
+  "Expired",
+  "Lost / theft",
+  "Used in the clinic",
+  "Free sample / gift",
+  "Other",
+];
+stockPages.out = (box) => {
+  const kinds = [
+    ["loss", icon("trash3"), "Damaged, expired or lost", "Takes it off the stock with a reason"],
+    [
+      "supplier",
+      icon("arrow-return-left"),
+      "Return to a supplier",
+      "Sends goods back on a purchase",
+    ],
+    ["branch", icon("truck"), "Send to another branch", "Moves stock to Queens Road, Bhalwal…"],
+  ];
+  box.innerHTML = `<div class="outpick">${kinds
+    .map(
+      ([k, ic, t, d]) =>
+        `<button class="${outKind === k ? "on" : ""}" onclick="${k === "branch" ? "skTab='send';render()" : `outKind='${k}';stockPages.out(document.getElementById('skb'))`}">${ic}<b>${t}</b><small>${d}</small></button>`,
+    )
+    .join("")}</div><div id="outb"></div>`;
+  const b = document.getElementById("outb");
+  if (outKind === "supplier") return outToSupplier(b);
+  outLoss(b);
+};
+function outLoss(b) {
+  b.innerHTML = `<div class="card">
+      <h3>Take stock off — ${escapeHtml(bizName(bizF || "pets_medic"))}</h3>
+      <div class="row">
+        <div class="fld"><label>Product</label><select id="oprod" data-search><option value="">— choose —</option>${stockOpts(bizF)}</select></div>
+        <div class="fld xs"><label>Quantity</label><input id="oqty" type="number" min="0" step="any" placeholder="0"></div>
+      </div>
+      <div class="hint u-mt6" id="ohave">Choose a product to see how many are on the shelf.</div>
+      <div class="row u-mt6">
+        <div class="fld sm"><label>Why</label><select id="orsn">${OUT_REASONS.map((r) => `<option>${r}</option>`).join("")}</select></div>
+        <div class="fld"><label>Note (optional)</label><input id="onote" placeholder="e.g. bag torn in the store"></div>
+        <div class="fld xs u-self-end"><button class="btn" id="osave" onclick="saveStockOut()">${icon("box-arrow-up")} Take off stock</button></div>
+      </div>
+    </div>`;
+  const sel = document.getElementById("oprod");
+  const show = () => {
+    const p = prod(sel.value);
+    const q = +document.getElementById("oqty").value || 0;
+    const el = document.getElementById("ohave");
+    if (!p) return (el.textContent = "Choose a product to see how many are on the shelf.");
+    el.innerHTML =
+      q > p.qty
+        ? `<span class="neg b">Only ${formatQty(p.qty)} ${escapeHtml(p.unit || "")} on the shelf — you cannot take off ${formatQty(q)}.</span>`
+        : `On the shelf: <b>${formatQty(p.qty)} ${escapeHtml(p.unit || "")}</b>${q ? ` · after this: <b>${formatQty(p.qty - q)}</b>` : ""}`;
+  };
+  sel.addEventListener("change", show);
+  document.getElementById("oqty").oninput = show;
+  const recent = bizRows(appData.adjustments)
+    .filter((a) => a.delta < 0 && !/^Physical count/.test(a.note))
+    .slice(-15)
+    .reverse();
+  b.appendChild(
+    makeElement(`<div class="card">
+        <h3>Recent stock out</h3>
+        ${
+          recent.length
+            ? `<table><tbody>${recent
+                .map(
+                  (a) =>
+                    `<tr${revStyle(a)}><td>${formatDate(a.date)}</td><td>${escapeHtml(prod(a.productId)?.name || "")}</td><td class="n neg">${formatQty(a.delta)}</td><td class="muted">${escapeHtml(a.note)}</td><td>${revCell("adjustments", a, "stock out")}</td></tr>`,
+                )
+                .join("")}</tbody></table>`
+            : '<div class="empty">Nothing taken off yet.</div>'
+        }
+      </div>`),
+  );
+}
+let outSaving = false;
+async function saveStockOut() {
+  if (outSaving) return;
+  const p = prod(document.getElementById("oprod").value);
+  const q = +document.getElementById("oqty").value || 0;
+  if (!p) return toast("⚠ Choose the product");
+  if (!(q > 0)) return toast("⚠ Type how many");
+  if (q > p.qty) return toast(`⚠ Only ${formatQty(p.qty)} on the shelf`);
+  const why = document.getElementById("orsn").value;
+  const extra = document.getElementById("onote").value.trim();
+  if (why === "Other" && !extra) return toast("⚠ Say what happened in the note");
+  outSaving = true;
+  const id = await call("post", "adjustment", {
+    product_id: p.id,
+    qty_delta: -q,
+    note: extra ? `${why}: ${extra}` : why,
+  });
+  outSaving = false;
+  if (!id) return;
+  toast(`✓ ${formatQty(q)} ${p.name} taken off`);
+  await refresh();
+  render();
+}
+// Return to a supplier: pick the purchase the goods came on, then the quantities.
+function outToSupplier(b) {
+  const list = bizRows(appData.purchases)
+    .filter((p) => !p.isReturn && !p.isReversal && !p.reversedBy)
+    .slice()
+    .reverse()
+    .slice(0, 40);
+  b.innerHTML = `<div class="card">
+      <h3>Return to a supplier</h3>
+      <div class="hint">Choose the purchase the goods came on. The money comes off what we owe the supplier, or comes back in cash.</div>
+      ${
+        list.length
+          ? `<div class="tablewrap"><table>
+              <thead><tr><th>Date</th><th>Purchase</th><th>Supplier</th><th>Items</th><th class="n">Total</th><th></th></tr></thead>
+              <tbody>${list
+                .map(
+                  (p) =>
+                    `<tr><td>${formatDate(p.date)}</td><td>${escapeHtml(entryTag(p, "Purchase"))}</td><td>${escapeHtml(party(p.supplierId)?.name || "—")}</td><td class="muted u-fs12">${escapeHtml(p.lines.map((l) => prod(l.productId)?.name || "?").join(", "))}</td><td class="n">${formatNumber(p.total)}</td><td><button class="btn sm sec" onclick="purReturnModal(${p.id})">${icon("arrow-return-left")} Return items</button></td></tr>`,
+                )
+                .join("")}</tbody></table></div>`
+          : '<div class="empty">No purchases to return yet. Stock comes in through Stock in.</div>'
+      }
+    </div>`;
+}
 const stockOpts = (biz) =>
   appData.products
     .filter((p) => !p.isService && p.active && (!biz || p.business === biz))
@@ -227,18 +361,39 @@ stockPages.in = (box) => {
       <div class="sb u-mt4"><button class="btn sm sec" onclick="addPL()">+ Item</button><span class="b" id="ptot">${currencySymbol()} 0</span>
       </div>
       <div class="row u-mt6">
-        <div class="fld sm"><label>Paid now</label><input id="ppaid" type="number" value="0"></div>
+        <div class="fld sm"><label>Paid now</label><input id="ppaid" type="number" value="0" min="0"></div>
+        <div class="fld xs u-self-end"><button class="btn sm sec" type="button" onclick="payInFull()">Paid in full</button></div>
         <div class="fld sm"><label>Paid by</label>${modeSelect("pmop")}
         </div>
         <div class="fld"><label>Invoice #</label><input id="pnote"></div>
-        <div class="fld xs u-self-end"><button class="btn" onclick="savePurchase()">${icon("floppy")} Save</button>
+        <div class="fld xs u-self-end"><button class="btn" id="psave" onclick="savePurchase()">${icon("floppy")} Save</button>
         </div>
       </div>
+      <div class="hint u-mt6" id="powed"></div>
     </div>`;
-  document.getElementById("psup").onchange = (e) => (purchaseDraft.supplierId = e.target.value);
+  // Deliveries the counter wrote down still need the owner's costs before they are stock.
+  const waiting = (appData.stockReceipts || []).filter(
+    (r) => r.status === "pending" && inBiz(r),
+  ).length;
+  if (waiting)
+    box.prepend(
+      makeElement(
+        `<div class="card waitbar"><div class="sb"><span>${icon("shop")} <b>${waiting} deliver${waiting === 1 ? "y" : "ies"}</b> written down at the counter ${waiting === 1 ? "is" : "are"} waiting for your costs and approval.</span><button class="btn sm" onclick="skTab='counter';render()">Review</button></div></div>`,
+      ),
+    );
+  document.getElementById("psup").onchange = (e) => {
+    purchaseDraft.supplierId = e.target.value;
+    ptot();
+  };
+  document.getElementById("ppaid").oninput = () => ptot();
   document.getElementById("pdate").onchange = (e) => (purchaseDraft.date = e.target.value);
   drawPL();
-  const recent = bizRows(appData.purchases).slice(-15).reverse();
+  const allRecent = bizRows(appData.purchases).slice().reverse();
+  const recent = allRecent.slice(0, purShowAll ? allRecent.length : 15);
+  const detail = (p) => {
+    const t = escapeHtml(entryTag(p, "Purchase"));
+    return typeof xpRec === "function" ? xpRec(p.table || "purchases", p.id, t) : t;
+  };
   if (recent.length)
     box.appendChild(
       makeElement(
@@ -249,15 +404,30 @@ stockPages.in = (box) => {
                 .map(
                   (
                     p,
-                  ) => `<tr${revStyle(p)}><td>${formatDate(p.date)}</td><td>${p.isReturn ? `<span class="chip warn">${icon("arrow-return-left")}</span> ` : ""}${escapeHtml(entryTag(p, "Purchase"))} ${escapeHtml(party(p.supplierId)?.name || "—")} <span class="muted">${escapeHtml(p.note)}</span></td><td class="n">${formatNumber(p.total)}</td><td class="n muted">${p.isReturn ? (p.mop ? "refund " + formatNumber(-p.paid) + " " + escapeHtml(p.mop) : "off account") : "paid " + formatNumber(p.paid)}</td><td class="u-nowrap">${revCell("purchases", p, "purchase")}${!p.isReturn && !p.isReversal && !p.reversedBy ? ` <button class="link" onclick="purReturnModal(${p.id})">${icon("arrow-return-left")} return</button>` : ""}</td>
+                  ) => `<tr${revStyle(p)}><td>${formatDate(p.date)}</td><td>${p.isReturn ? `<span class="chip warn">${icon("arrow-return-left")}</span> ` : ""}${detail(p)} ${escapeHtml(party(p.supplierId)?.name || "—")} <span class="muted">${escapeHtml(p.note)}</span></td><td class="n">${formatNumber(p.total)}</td><td class="n muted">${p.isReturn ? (p.mop ? "refund " + formatNumber(-p.paid) + " " + escapeHtml(p.mop) : "off account") : "paid " + formatNumber(p.paid)}</td><td class="u-nowrap">${revCell("purchases", p, "purchase")}${!p.isReturn && !p.isReversal && !p.reversedBy ? ` <button class="link" onclick="purReturnModal(${p.id})">${icon("arrow-return-left")} return</button>` : ""}</td>
           </tr>`,
                 )
                 .join("")}</tbody>
             </table>
+            ${allRecent.length > 15 ? `<button class="link u-mt6" onclick="purShowAll=!purShowAll;render()">${purShowAll ? "Show the latest 15" : `Show all ${allRecent.length}`}</button>` : ""}
           </div>`,
       ),
     );
+  else
+    box.appendChild(
+      makeElement(
+        `<div class="card"><h3>Recent purchases & returns</h3><div class="empty">No purchases yet for ${escapeHtml(bizName(purchaseDraft.business))}.</div></div>`,
+      ),
+    );
 };
+let purShowAll = false;
+const purTotal = () =>
+  Math.round(purchaseDraft.lines.reduce((a, l) => a + l.qty * l.cost, 0) * 100) / 100;
+function payInFull() {
+  const e = document.getElementById("ppaid");
+  if (e) e.value = purTotal();
+  ptot();
+}
 let purchaseReturnDraft = null;
 function purReturnModal(id) {
   const p = appData.purchases.find((x) => !x.isReturn && x.id === id);
@@ -363,23 +533,37 @@ function drawPL() {
   const opts = stockOpts(purchaseDraft.business);
   b.innerHTML = `<table>
       <thead>
-        <tr><th>Product</th><th class="n">Qty</th><th class="n">Unit cost</th><th class="n">Line</th><th>Suggest</th><th></th>
+        <tr><th>Product</th><th class="n">On hand</th><th class="n">Qty</th><th class="n">Unit cost</th><th class="n">Line</th><th>Suggest</th><th></th>
         </tr>
       </thead>
       <tbody>${purchaseDraft.lines
         .map((l, i) => {
           const sug = l.cost > 0 ? l.cost * (1 + (appData.settings.retailMarkup || 0) / 100) : 0;
-          return `<tr><td><select data-search onchange="purchaseDraft.lines[${i}].productId=+this.value||'';drawPL()"><option value="">—</option>${opts.replace(`value="${l.productId}"`, `value="${l.productId}" selected`)}</select></td><td class="n"><input type="number" value="${l.qty}" style="width:70px;text-align:right" oninput="purchaseDraft.lines[${i}].qty=+this.value||0;ptot()"></td><td class="n"><input type="number" value="${l.cost}" style="width:84px;text-align:right" onchange="purchaseDraft.lines[${i}].cost=+this.value||0;drawPL()"></td><td class="n">${formatNumber(l.qty * l.cost)}</td><td class="muted">${sug ? formatNumber(sug) : "—"}</td><td><button class="link del" onclick="purchaseDraft.lines.splice(${i},1);drawPL()">${icon("x-lg")}</button></td>
+          return `<tr><td><select data-search onchange="purchaseDraft.lines[${i}].productId=+this.value||'';drawPL()"><option value="">—</option>${opts.replace(`value="${l.productId}"`, `value="${l.productId}" selected`)}</select></td><td class="n muted">${l.productId ? formatQty(prod(l.productId)?.qty || 0) : "—"}</td><td class="n"><input type="number" min="0" value="${l.qty}" style="width:70px;text-align:right" oninput="purchaseDraft.lines[${i}].qty=+this.value||0;ptot()"></td><td class="n"><input type="number" min="0" value="${l.cost}" style="width:84px;text-align:right" onchange="purchaseDraft.lines[${i}].cost=+this.value||0;drawPL()"></td><td class="n">${formatNumber(l.qty * l.cost)}</td><td class="muted">${sug ? formatNumber(sug) : "—"}</td><td><button class="link del" onclick="purchaseDraft.lines.splice(${i},1);drawPL()">${icon("x-lg")}</button></td>
         </tr>`;
         })
         .join("")}</tbody>
     </table>`;
   ptot();
 }
+// Totals under the lines. With no supplier the purchase must be paid in full, so Paid follows
+// the total; with a supplier it says what will stay owed to them.
 function ptot() {
-  const t = purchaseDraft.lines.reduce((a, l) => a + l.qty * l.cost, 0);
+  const t = purTotal();
   const e = document.getElementById("ptot");
   if (e) e.textContent = money(t);
+  const paidEl = document.getElementById("ppaid"),
+    owedEl = document.getElementById("powed");
+  if (!paidEl || !owedEl) return;
+  const noSup = !purchaseDraft.supplierId;
+  paidEl.readOnly = noSup;
+  if (noSup) paidEl.value = t;
+  const paid = +paidEl.value || 0;
+  owedEl.innerHTML = noSup
+    ? "No supplier: the purchase is paid in full from the method above."
+    : paid > t
+      ? `<span class="neg">Paid is more than the purchase total (${money(t)}).</span>`
+      : `Owed to ${escapeHtml(party(purchaseDraft.supplierId)?.name || "the supplier")} for this purchase: <b>${money(t - paid)}</b>`;
 }
 let oSaving = false;
 async function savePurchase() {
@@ -389,8 +573,15 @@ async function savePurchase() {
     toast("Add item");
     return;
   }
+  if (lines.some((l) => !(l.cost >= 0))) return toast("⚠ A unit cost is missing");
   const paid = +document.getElementById("ppaid").value || 0;
+  if (paid < 0) return toast("⚠ Paid cannot be negative");
+  if (paid > purTotal()) return toast("⚠ Paid is more than the purchase total");
+  if (!purchaseDraft.supplierId && paid < purTotal())
+    return toast("⚠ Pick the supplier, or pay in full");
   oSaving = true;
+  const btn = document.getElementById("psave");
+  if (btn) btn.disabled = true;
   const id = await call("post", "purchase", {
     business: purchaseDraft.business,
     supplier_id: purchaseDraft.supplierId ? +purchaseDraft.supplierId : null,
@@ -401,6 +592,7 @@ async function savePurchase() {
     lines: lines.map((l) => ({ product_id: l.productId, qty: l.qty, unit_cost: l.cost })),
   });
   oSaving = false;
+  if (btn) btn.disabled = false;
   if (!id) return;
   await refresh();
   // Raise the sale price to cost + markup where it has fallen below cost (as the prototype did).
@@ -419,8 +611,19 @@ async function savePurchase() {
   await refresh();
   render();
 }
+let srQ = "",
+  srCat = "",
+  srStatus = "";
+const SR_STATUS = [
+  ["", "Every status"],
+  ["low", "Low stock"],
+  ["out", "Out of stock"],
+  ["neg", "Below zero"],
+  ["off", "Does not reconcile"],
+  ["ok", "In stock"],
+];
 stockPages.report = (box) => {
-  const rows = bizRows(appData.products)
+  const allRows = bizRows(appData.products)
     .filter((p) => !p.isService)
     .map((p) => {
       let pin = 0,
@@ -449,9 +652,28 @@ stockPages.report = (box) => {
       });
       const expc = pin - sout + adj,
         diff = Math.round((p.qty - expc) * 1000) / 1000;
-      return { p, pin, sout, adj, expc, diff };
+      const status =
+        Math.abs(diff) > 0.001
+          ? "off"
+          : p.qty < 0
+            ? "neg"
+            : p.qty === 0
+              ? "out"
+              : p.qty <= lowOf(p)
+                ? "low"
+                : "ok";
+      return { p, pin, sout, adj, expc, diff, status };
     });
-  const mism = rows.filter((r) => Math.abs(r.diff) > 0.001);
+  const cats = [...new Set(allRows.map((r) => r.p.category).filter(Boolean))].sort();
+  const q = srQ.trim().toLowerCase();
+  const rows = allRows.filter(
+    (r) =>
+      (!srCat || r.p.category === srCat) &&
+      (!srStatus || r.status === srStatus || (srStatus === "low" && r.status === "out")) &&
+      (!q || `${r.p.code} ${r.p.name}`.toLowerCase().includes(q)),
+  );
+  const shownValue = rows.reduce((a, r) => a + r.p.qty * (r.p.avgCost || 0), 0);
+  const mism = allRows.filter((r) => r.status === "off");
   setReport(
     "Stock report",
     ["Code", "Product", "In", "Out", "Adj", "Expected", "On hand", "Value"],
@@ -465,7 +687,7 @@ stockPages.report = (box) => {
       formatQty(r.p.qty),
       formatNumber(r.p.qty * r.p.avgCost),
     ]),
-    "Stock value " + formatNumber(inStock()),
+    `${rows.length} product(s) · value ${formatNumber(shownValue)}`,
   );
   box.innerHTML =
     expBar("Stock report") +
@@ -473,6 +695,12 @@ stockPages.report = (box) => {
         <div class="sb">
           <h3>Stock reconciliation</h3><span class="b">Value: ${money(inStock())}</span>
         </div>
+        <div class="row">
+          <div class="fld"><label>Search</label><input id="srq" placeholder="Code or name" value="${escapeHtml(srQ)}"></div>
+          <div class="fld sm"><label>Category</label><select id="srcat"><option value="">All</option>${cats.map((c) => `<option ${c === srCat ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select></div>
+          <div class="fld sm"><label>Status</label><select id="srst">${SR_STATUS.map(([k, l]) => `<option value="${k}" ${k === srStatus ? "selected" : ""}>${l} (${k ? allRows.filter((r) => r.status === k || (k === "low" && r.status === "out")).length : allRows.length})</option>`).join("")}</select></div>
+        </div>
+        <p class="muted u-mt6">Showing ${rows.length} of ${allRows.length} product(s), worth ${money(shownValue)} at cost.</p>
         <div class="hint">Expected = opening + in − sold ± adjustments. ${mism.length ? "<b>" + mism.length + " mismatch(es) in red.</b>" : `<b>All reconciled ${icon("check-lg")}</b>`}</div>
         <div class="tablewrap">
           <table>
@@ -480,7 +708,11 @@ stockPages.report = (box) => {
               <tr><th>Product</th><th class="n">In</th><th class="n">Out</th><th class="n">Adj</th><th class="n">Exp.</th><th class="n">Hand</th><th class="n">Value</th><th>Status</th>
               </tr>
             </thead>
-            <tbody>${rows
+            <tbody>${
+              rows.length
+                ? ""
+                : '<tr><td colspan="8" class="empty">No products match these filters.</td></tr>'
+            }${rows
               .sort((a, b) => b.p.qty * b.p.avgCost - a.p.qty * a.p.avgCost)
               .map(
                 (r) =>
@@ -491,9 +723,44 @@ stockPages.report = (box) => {
           </table>
         </div>
       </div>`;
+  srWire(box);
 };
+let cntMode = "sheet",
+  cntDraft = {},
+  cntQ = "",
+  cntCat = "";
+function srWire(box) {
+  const q = document.getElementById("srq");
+  if (!q) return;
+  q.oninput = (e) => {
+    srQ = e.target.value;
+    const pos = e.target.selectionStart;
+    stockPages.report(box);
+    const n = document.getElementById("srq");
+    n.focus();
+    n.setSelectionRange(pos, pos);
+  };
+  document.getElementById("srcat").onchange = (e) => {
+    srCat = e.target.value;
+    stockPages.report(box);
+  };
+  document.getElementById("srst").onchange = (e) => {
+    srStatus = e.target.value;
+    stockPages.report(box);
+  };
+}
 stockPages.count = (box) => {
-  box.innerHTML = `<div class="card">
+  const seg = `<div class="seg" id="cntseg">${[
+    ["sheet", "Count sheet"],
+    ["one", "One product"],
+  ]
+    .map(
+      ([k, l]) =>
+        `<button class="${cntMode === k ? "on" : ""}" onclick="cntMode='${k}';stockPages.count(document.getElementById('skb'))">${l}</button>`,
+    )
+    .join("")}</div>`;
+  if (cntMode === "sheet") return countSheet(box, seg);
+  box.innerHTML = `${seg}<div class="card">
       <h3>Adjust / physical count</h3>
       <div class="hint">Damage, expiry, theft, or correcting a count — posts to P&L at average cost so the books balance. A reason is required.</div>
       <div class="row">
@@ -531,6 +798,126 @@ stockPages.count = (box) => {
       ),
     );
 };
+// The count sheet: every product with its stock in the books; type what is on the shelf.
+const cntProducts = () => bizRows(appData.products).filter((p) => !p.isService && p.active);
+function countSheet(box, seg) {
+  const all = cntProducts();
+  const cats = [...new Set(all.map((p) => p.category).filter(Boolean))].sort();
+  const q = cntQ.trim().toLowerCase();
+  const rows = all
+    .filter((p) => !cntCat || p.category === cntCat)
+    .filter((p) => !q || `${p.code} ${p.name}`.toLowerCase().includes(q))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  box.innerHTML = `${seg}<div class="card">
+      <h3>Physical count — ${escapeHtml(bizName(bizF || "pets_medic"))}</h3>
+      <div class="hint">Count the shelf and type what you find. Only the products you type and that differ from the books are changed: each difference is saved as a stock adjustment at average cost, with the reason below. Leave a box empty to skip that product.</div>
+      <div class="row">
+        <div class="fld"><label>Search</label><input id="cntq" placeholder="Code or name" value="${escapeHtml(cntQ)}"></div>
+        <div class="fld sm"><label>Category</label><select id="cntcat"><option value="">All</option>${cats.map((c) => `<option ${c === cntCat ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select></div>
+      </div>
+      <div class="tablewrap u-mt8">
+        <table id="cnttab">
+          <thead>
+            <tr><th>Code</th><th>Product</th><th>Unit</th><th class="n">In the books</th><th class="n">Counted</th><th class="n">Difference</th></tr>
+          </thead>
+          <tbody>${
+            rows
+              .map(
+                (p) =>
+                  `<tr data-id="${p.id}"><td class="muted">${escapeHtml(p.code)}</td><td>${escapeHtml(p.name)}</td><td class="muted">${escapeHtml(p.unit || "")}</td><td class="n">${formatQty(p.qty)}</td><td class="n"><input type="number" min="0" step="any" style="width:90px;text-align:right" value="${cntDraft[p.id] ?? ""}" oninput="cntDraft[${p.id}]=this.value;cntDiff(${p.id})"></td><td class="n" id="cntd${p.id}"></td></tr>`,
+              )
+              .join("") || '<tr><td colspan="6" class="empty">No products match.</td></tr>'
+          }</tbody>
+        </table>
+      </div>
+      <div class="row u-mt8">
+        <div class="fld"><label>Reason for the count</label><input id="cntnote" placeholder="e.g. Month-end count"></div>
+        <div class="fld xs u-self-end"><button class="btn" id="cntsave" onclick="saveCount()">${icon("floppy")} Save count</button></div>
+      </div>
+      <div class="hint" id="cntsum"></div>
+    </div>`;
+  document.getElementById("cntq").oninput = (e) => {
+    cntQ = e.target.value;
+    const pos = e.target.selectionStart;
+    countSheet(box, seg);
+    const n = document.getElementById("cntq");
+    n.focus();
+    n.setSelectionRange(pos, pos);
+  };
+  document.getElementById("cntcat").onchange = (e) => {
+    cntCat = e.target.value;
+    countSheet(box, seg);
+  };
+  rows.forEach((p) => cntDiff(p.id));
+}
+// The counted lines that differ from the books (typed boxes only).
+function cntChanges() {
+  return cntProducts()
+    .filter((p) => cntDraft[p.id] !== undefined && cntDraft[p.id] !== "")
+    .map((p) => ({ p, counted: +cntDraft[p.id], diff: +cntDraft[p.id] - p.qty }))
+    .filter((x) => Number.isFinite(x.counted));
+}
+function cntDiff(id) {
+  const cell = document.getElementById("cntd" + id);
+  const p = prod(id);
+  if (cell && p) {
+    const v = cntDraft[id];
+    if (v === undefined || v === "") cell.innerHTML = "";
+    else {
+      const d = Math.round((+v - p.qty) * 1000) / 1000;
+      cell.innerHTML =
+        +v < 0
+          ? '<span class="neg">cannot be below 0</span>'
+          : d === 0
+            ? '<span class="muted">matches</span>'
+            : `<span class="${d < 0 ? "neg" : "pos"} b">${d > 0 ? "+" : ""}${formatQty(d)}</span>`;
+    }
+  }
+  const sum = document.getElementById("cntsum");
+  if (sum) {
+    const ch = cntChanges();
+    const diff = ch.filter((x) => Math.abs(x.diff) > 1e-9);
+    sum.textContent = ch.length
+      ? `${ch.length} counted, ${diff.length} differ from the books.`
+      : "Nothing typed yet.";
+  }
+}
+let cntSaving = false;
+async function saveCount() {
+  if (cntSaving) return;
+  const ch = cntChanges();
+  if (ch.some((x) => x.counted < 0)) return toast("⚠ A counted quantity cannot be below 0");
+  const diff = ch.filter((x) => Math.abs(x.diff) > 1e-9);
+  if (!diff.length)
+    return toast(
+      ch.length ? "Everything counted matches the books" : "Type a counted quantity first",
+    );
+  const note = document.getElementById("cntnote").value.trim();
+  if (!note) {
+    toast("⚠ Give the reason for the count");
+    document.getElementById("cntnote").focus();
+    return;
+  }
+  const ok = await askConfirm(
+    `Save the count? ${diff.length} product(s) will be adjusted to what was counted.`,
+  );
+  if (!ok) return;
+  cntSaving = true;
+  const btn = document.getElementById("cntsave");
+  if (btn) btn.disabled = true;
+  const id = await call("post", "count", {
+    business: bizF || "pets_medic",
+    note,
+    lines: diff.map((x) => ({ product_id: x.p.id, counted: x.counted })),
+  });
+  cntSaving = false;
+  if (btn) btn.disabled = false;
+  if (!id) return;
+  cntDraft = {};
+  toast(`✓ Count saved: ${diff.length} product(s) adjusted`);
+  await refresh();
+  render();
+}
 async function saveAdj() {
   const id = document.getElementById("aprod").value;
   if (!id) {
@@ -555,6 +942,20 @@ async function saveAdj() {
     render();
   }
 }
+let mvQ = "",
+  mvKind = "",
+  mvFrom = "",
+  mvTo = "",
+  mvShown = 300;
+const MV_KINDS = [
+  ["", "Every type"],
+  ["purchase", "Stock in (purchases)"],
+  ["sale", "Sold (sales and OPD)"],
+  ["return", "Returns"],
+  ["adjust", "Adjustments and counts"],
+  ["transfer", "Branch transfers"],
+  ["opening", "Opening stock"],
+];
 stockPages.moves = (box) => {
   const mv = [],
     nm = (id) => prod(id)?.name || id;
@@ -566,6 +967,7 @@ stockPages.moves = (box) => {
         o.isReversal ? "Opening (reversed)" : "Opening",
         o.qty,
         prod(o.productId)?.business,
+        "opening",
       ]);
   });
   appData.purchases.forEach((p) =>
@@ -580,13 +982,21 @@ stockPages.moves = (box) => {
             : "Stock in #" + p.id,
         l.qty,
         p.business,
+        p.isReturn ? "return" : "purchase",
       ]),
     ),
   );
   appData.sales.forEach((s) =>
     s.lines.forEach((l) => {
       if (!prod(l.productId)?.isService)
-        mv.push([s.date, nm(l.productId), entryTag(s), -l.qtyBase, s.business]);
+        mv.push([
+          s.date,
+          nm(l.productId),
+          entryTag(s),
+          -l.qtyBase,
+          s.business,
+          s.isReturn ? "return" : "sale",
+        ]);
     }),
   );
   appData.opd.forEach((o) =>
@@ -597,22 +1007,55 @@ stockPages.moves = (box) => {
         o.isReversal ? "OPD reversal" : "OPD #" + o.id,
         -l.qtyBase,
         o.business,
+        "sale",
       ]),
     ),
   );
   appData.adjustments.forEach((a) =>
-    mv.push([a.date, nm(a.productId), "Adj: " + a.note, a.delta, a.business]),
+    mv.push([a.date, nm(a.productId), "Adj: " + a.note, a.delta, a.business, "adjust"]),
   );
-  const list = mv.filter((m) => !bizF || m[4] === bizF).sort((a, b) => b[0].localeCompare(a[0]));
+  // stock sent to or received from another branch
+  const brName = (id) =>
+    (appData.meta.branches || []).find((b) => b.id === id)?.name || "branch " + id;
+  (appData.transfers || []).forEach((t) =>
+    t.lines.forEach((l) =>
+      mv.push([
+        t.date,
+        nm(l.productId),
+        `${t.direction === "out" ? "Sent to" : "Received from"} ${brName(t.otherBranchId)} ${t.transferNo || "#" + t.id}${t.isReversal ? " (reversal)" : ""}`,
+        (t.direction === "out" ? -1 : 1) * l.qty * (t.isReversal ? -1 : 1),
+        t.business,
+        "transfer",
+      ]),
+    ),
+  );
+  const q = mvQ.trim().toLowerCase();
+  const list = mv
+    .filter((m) => !bizF || m[4] === bizF)
+    .filter((m) => !mvKind || m[5] === mvKind)
+    .filter((m) => (!mvFrom || m[0] >= mvFrom) && (!mvTo || m[0] <= mvTo))
+    .filter(
+      (m) => !q || String(m[1]).toLowerCase().includes(q) || String(m[2]).toLowerCase().includes(q),
+    )
+    .sort((a, b) => b[0].localeCompare(a[0]));
+  const inQ = list.reduce((a, m) => a + (m[3] > 0 ? m[3] : 0), 0),
+    outQ = list.reduce((a, m) => a + (m[3] < 0 ? -m[3] : 0), 0);
   setReport(
     "Stock movement",
     ["Date", "Product", "Type", "In/Out"],
     list.map((m) => [formatDate(m[0]), m[1], m[2], formatQty(m[3])]),
-    "",
+    `${list.length} movement(s) · in ${formatQty(inQ)} · out ${formatQty(outQ)}`,
   );
   box.innerHTML =
     expBar("Stock movement") +
     `<div class="card">
+        <div class="row">
+          <div class="fld"><label>Product or reference</label><input id="mvq" value="${escapeHtml(mvQ)}" placeholder="Search"></div>
+          <div class="fld sm"><label>Type</label><select id="mvk">${MV_KINDS.map(([k, l]) => `<option value="${k}" ${k === mvKind ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+          <div class="fld sm"><label>From</label><input id="mvf" type="date" value="${mvFrom}"></div>
+          <div class="fld sm"><label>To</label><input id="mvt" type="date" value="${mvTo}"></div>
+        </div>
+        <p class="muted u-mt6">${list.length} movement(s): ${formatQty(inQ)} in, ${formatQty(outQ)} out.</p>
         <div class="tablewrap">
           <table>
             <thead>
@@ -621,17 +1064,35 @@ stockPages.moves = (box) => {
             </thead>
             <tbody>${
               list
-                .slice(0, 400)
+                .slice(0, mvShown)
                 .map(
                   (m) =>
                     `<tr><td>${formatDate(m[0])}</td><td>${escapeHtml(m[1])}</td><td>${escapeHtml(m[2])}</td><td class="n ${m[3] < 0 ? "neg" : "pos"}">${m[3] > 0 ? "+" : ""}${formatQty(m[3])}</td>
               </tr>`,
                 )
-                .join("") || '<tr><td colspan=4 class="empty">none</td></tr>'
+                .join("") || '<tr><td colspan=4 class="empty">No stock movements match.</td></tr>'
             }</tbody>
           </table>
         </div>
+        ${list.length > mvShown ? `<button class="link u-mt6" onclick="mvShown+=300;stockPages.moves(document.getElementById('skb'))">Show 300 more (${list.length - mvShown} left)</button>` : ""}
       </div>`;
+  const wire = (id, fn, ev = "onchange") => (document.getElementById(id)[ev] = fn);
+  wire("mvk", (e) => ((mvKind = e.target.value), (mvShown = 300), stockPages.moves(box)));
+  wire("mvf", (e) => ((mvFrom = e.target.value), (mvShown = 300), stockPages.moves(box)));
+  wire("mvt", (e) => ((mvTo = e.target.value), (mvShown = 300), stockPages.moves(box)));
+  wire(
+    "mvq",
+    (e) => {
+      mvQ = e.target.value;
+      mvShown = 300;
+      const pos = e.target.selectionStart;
+      stockPages.moves(box);
+      const n = document.getElementById("mvq");
+      n.focus();
+      n.setSelectionRange(pos, pos);
+    },
+    "oninput",
+  );
 };
 
 /* ---- Stock: what to order, grouped by the supplier we last bought each item from ---- */
@@ -691,7 +1152,7 @@ stockPages.reorder = (box) => {
               ([sid, items], gi) => `<div class="card u-mt8">
                   <div class="sb">
                     <h3>${sid ? escapeHtml(party(sid)?.name || "") : '<span class="muted">No supplier yet (never bought through Stock in)</span>'} <span class="muted" style="font-weight:normal">${items.length} item(s), about ${money(items.reduce((a, x) => a + x.suggest * (x.p.avgCost || 0), 0))} at cost</span></h3>
-      ${sid ? `<button class="btn sm" onclick="reorderToOrder(${gi})">${icon("pencil-square")} Make supplier order</button>` : ""}
+      <span class="flex">${sid ? `<button class="btn sm sec" onclick="reorderToOrder(${gi})">${icon("pencil-square")} Make supplier order</button>` : ""}<button class="btn sm" onclick="reorderToStockIn(${gi})">${icon("box-arrow-in-down")} Stock in these</button></span>
                   </div>
                   <table>
                     <thead>
@@ -718,6 +1179,27 @@ stockPages.reorder = (box) => {
     </div>`;
   stockPages._reorderGroups = [...groups];
 };
+// The goods have come: open Stock in with this supplier and these items (cost = last paid).
+function reorderToStockIn(gi) {
+  const [sid, items] = stockPages._reorderGroups[gi];
+  const lines = items
+    .map((x, i) => ({
+      productId: x.p.id,
+      qty: +document.getElementById(`ro_${gi}_${i}`).value || 0,
+      cost: lastCostOf(x.p.id),
+    }))
+    .filter((l) => l.qty > 0);
+  if (!lines.length) return toast("Every quantity is 0");
+  purchaseDraft = {
+    business: roOpt.business,
+    supplierId: sid || "",
+    lines,
+    date: today(),
+    note: "",
+  };
+  skTab = "products";
+  render();
+}
 async function reorderToOrder(gi) {
   const [sid, items] = stockPages._reorderGroups[gi];
   const lines = items

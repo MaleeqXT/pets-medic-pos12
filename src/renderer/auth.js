@@ -26,18 +26,29 @@ function showSignIn(error = "") {
       </div>
       <form class="auth-form" id="signInForm" onsubmit="signInToApp(event)">
         <h2>Sign in</h2>
-        ${window.PM_WEB ? `<p class="auth-error" role="alert">${escapeHtml(error || "Could not connect to Laravel sign-in.")}</p>
-          ${authInfo?.loginUrl ? `<a class="btn auth-submit" href="${escapeHtml(authInfo.loginUrl)}">Open Laravel sign-in</a>`
-            : `<button class="btn auth-submit" type="button" onclick="startApp()">Try again</button>`}` : `
-        ${people.length ? `<label for="loginAccount">Account</label>
+        ${
+          window.PM_WEB
+            ? `<p class="auth-error" role="alert">${escapeHtml(error || "Could not connect to Laravel sign-in.")}</p>
+          ${
+            authInfo?.loginUrl
+              ? `<a class="btn auth-submit" href="${escapeHtml(authInfo.loginUrl)}">Open Laravel sign-in</a>`
+              : `<button class="btn auth-submit" type="button" onclick="startApp()">Try again</button>`
+          }`
+            : `
+        ${
+          people.length
+            ? `<label for="loginAccount">Account</label>
           <select id="loginAccount">
             <option value="">Owner / Admin</option>
             ${people.map((person) => `<option value="${person.id}">${escapeHtml(person.name)}</option>`).join("")}
-          </select>` : `<p class="auth-description">Use your Admin PIN to open the dashboard.</p>`}
+          </select>`
+            : `<p class="auth-description">Use your Admin PIN to open the dashboard.</p>`
+        }
         <label for="loginPin">PIN</label>
         <input id="loginPin" type="password" inputmode="numeric" autocomplete="current-password" minlength="4" maxlength="8" pattern="[0-9]{4,8}" required>
         <p class="auth-error" id="signInError" role="alert" ${error ? "" : "hidden"}>${escapeHtml(error)}</p>
-        <button class="btn auth-submit" type="submit">Sign in ${icon("arrow-right")}</button>`}
+        <button class="btn auth-submit" type="submit">Sign in ${icon("arrow-right")}</button>`
+        }
       </form>
     </div>`;
   document.getElementById("loginPin")?.focus();
@@ -109,7 +120,8 @@ function myAccount() {
 async function saveMyPassword(event) {
   event.preventDefault();
   const value = (id) => document.getElementById(id).value;
-  if (value("pwNew") !== value("pwAgain")) return toast("The two new passwords are not the same", 3000);
+  if (value("pwNew") !== value("pwAgain"))
+    return toast("The two new passwords are not the same", 3000);
   const button = event.currentTarget.querySelector("button[type=submit]");
   button.disabled = true;
   const done = await call("userAccess", "changePassword", null, {
@@ -147,8 +159,15 @@ async function openDashboard() {
 }
 
 async function signOutOfApp() {
-  if (mode === "counter" && bill?.lines.length &&
-      !(await askConfirm("Signing out will clear the current draft.", { title: "Sign out?", ok: "Sign out" }))) return;
+  if (
+    mode === "counter" &&
+    bill?.lines.length &&
+    !(await askConfirm("Signing out will clear the current draft.", {
+      title: "Sign out?",
+      ok: "Sign out",
+    }))
+  )
+    return;
   const logout = await window.db.signOut();
   if (!logout.ok && logout.code !== "AUTH_REQUIRED") {
     toast(logout.error);

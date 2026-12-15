@@ -167,11 +167,21 @@ test('product form: blank or taken code gets the next free code, nothing refused
 
 test('delete: an unused product is erased, a used one is only switched off', () => {
   const { db } = seed();
-  const fresh = master.saveProduct(db, now, { code: 'DEL1', name: 'Never used', business: 'pets_medic' });
+  const fresh = master.saveProduct(db, now, {
+    code: 'DEL1',
+    name: 'Never used',
+    business: 'pets_medic',
+  });
   assert.equal(master.deleteProduct(db, now, fresh).erased, true);
   assert.equal(db.prepare('SELECT count(*) n FROM products WHERE id = ?').get(fresh).n, 0);
 
-  const used = master.saveProduct(db, now, { code: 'DEL2', name: 'Has stock', business: 'pets_medic', opening_qty: 3, opening_cost: 10 });
+  const used = master.saveProduct(db, now, {
+    code: 'DEL2',
+    name: 'Has stock',
+    business: 'pets_medic',
+    opening_qty: 3,
+    opening_cost: 10,
+  });
   const rows = db.prepare('SELECT count(*) n FROM ledger').get().n;
   assert.equal(master.deleteProduct(db, now, used).erased, false);
   assert.equal(db.prepare('SELECT active FROM products WHERE id = ?').get(used).active, 0);

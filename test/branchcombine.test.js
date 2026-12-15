@@ -308,3 +308,44 @@ test('every owner-report figure can be traced to its entries, and the totals agr
   // The clinic sold on 2 November only: outside this period, so no clinic row.
   assert.equal(r.clinics.length, 0);
 });
+
+test('the owner report shows all branches or one branch picked by the owner', () => {
+  const OR = require('../src/db/ownerreport');
+  const st = pc(1, PM, [['2026-11-02 10:00:00', 3]]);
+  const qr = pc(2, PM, [['2026-11-04 10:00:00', 5]]);
+  const dir = file('or-pick');
+  const f = file('QR-pick.pmbranch');
+  branches.exportBranchFile(qr.db, f);
+  branches.importBranchFile(st.db, { user_id: 1 }, f, dir);
+  const opts = { month: '2026-11', today: '2026-12-03' };
+
+  const all = OR.ownerReport(st.db, dir, opts);
+  assert.equal(all.branch, null);
+  assert.equal(all.pets_medic.cur.summary.revenue, 8000);
+  assert.deepEqual(all.clinics.map((c) => c.code).sort(), ['QR', 'ST']);
+  // every branch is listed; Bhalwal and KT have sent nothing yet
+  const ready = Object.fromEntries(all.branches.map((b) => [b.code, b.ready]));
+  assert.deepEqual(ready, { ST: true, QR: true, BH: false, KT: false });
+
+  const one = OR.ownerReport(st.db, dir, { ...opts, branch: 'QR' });
+  assert.equal(one.branch, 'QR');
+  assert.equal(one.pets_medic.cur.summary.revenue, 5000);
+  assert.deepEqual(
+    one.clinics.map((c) => c.code),
+    ['QR'],
+  );
+  assert.deepEqual(
+    one.sources.map((s) => s.code),
+    ['QR'],
+  );
+  assert.equal(one.branches.length, 4, 'the picker still lists every branch');
+
+  // a branch with no books here still opens, empty, and says so
+  const bh = OR.ownerReport(st.db, dir, { ...opts, branch: 'BH' });
+  assert.equal(bh.branch, 'BH');
+  assert.equal(bh.noBooks, true);
+  assert.equal(bh.pets_medic.cur.summary.revenue, 0);
+  assert.equal(one.noBooks, false);
+  // a code that is no branch at all = all branches
+  assert.equal(OR.ownerReport(st.db, dir, { ...opts, branch: 'XX' }).branch, null);
+});

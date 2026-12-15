@@ -145,7 +145,9 @@ const sessions = new Map();
 const newId = () => crypto.randomBytes(18).toString('base64url');
 // Practice and real books can run on the same hostname. Cookies are shared across ports.
 const sessionCookieName = `pmsid_${opts.port}`;
-const sessionCookie = (id) => ({ 'set-cookie': `${sessionCookieName}=${id}; Path=/; HttpOnly; SameSite=Strict` });
+const sessionCookie = (id) => ({
+  'set-cookie': `${sessionCookieName}=${id}; Path=/; HttpOnly; SameSite=Strict`,
+});
 const idleLimit = 12 * 60 * 60 * 1000;
 function newSession() {
   const session = { id: newId(), last: Date.now(), uploads: new Map(), events: new Set() };
@@ -367,7 +369,12 @@ const server = http.createServer(async (req, res) => {
       )
         return json(res, 200, { ok: false, error: `Unknown action ${name}` }, setCookie);
       if (name === 'signOut' && identity && !(await laravelAuth.signOut(identity))) {
-        return json(res, 200, { ok: false, error: 'Could not sign out of Laravel. Try again.' }, setCookie);
+        return json(
+          res,
+          200,
+          { ok: false, error: 'Could not sign out of Laravel. Try again.' },
+          setCookie,
+        );
       }
       const { out, call } = await context.run(
         session,
@@ -378,7 +385,9 @@ const server = http.createServer(async (req, res) => {
       if (out?.ok && name === 'signOut') setCookie = rotateSessionId(session);
       if (out?.ok && name === 'authStatus') {
         out.data.loginUrl = laravelAuth.loginUrl(req.headers.host, opts.demo, unlinkedAccount);
-        if (unlinkedAccount) out.data.loginError = 'This account has no access to the POS. Ask an Admin to check its role.';
+        if (unlinkedAccount)
+          out.data.loginError =
+            'This account has no access to the POS. Ask an Admin to check its role.';
       }
       web.collectSaved(call);
       const e = call.effects;
@@ -391,7 +400,12 @@ const server = http.createServer(async (req, res) => {
       // One picked file per request; files of one pick share a batch folder.
       if (!ownPage(req)) return json(res, 403, { error: 'Refused: not from the app page' });
       if (!session.auth.isSignedIn()) {
-        return json(res, 200, { ok: false, code: 'AUTH_REQUIRED', error: 'Sign in to upload a file.' }, setCookie);
+        return json(
+          res,
+          200,
+          { ok: false, code: 'AUTH_REQUIRED', error: 'Sign in to upload a file.' },
+          setCookie,
+        );
       }
       let batch = url.searchParams.get('batch');
       if (!batch || !session.uploads.has(batch)) {
@@ -407,7 +421,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (route.startsWith('/web/file/')) {
       const entry = web.served.get(route.slice('/web/file/'.length));
-      if (!entry || entry.sessionId !== requestSessionId || !session.auth.isSignedIn()) return notFound(res);
+      if (!entry || entry.sessionId !== requestSessionId || !session.auth.isSignedIn())
+        return notFound(res);
       const type = entry.html
         ? TYPES['.html']
         : TYPES[path.extname(entry.name).toLowerCase()] || 'application/octet-stream';
@@ -504,7 +519,8 @@ function shutdown() {
   closeDatabase(db);
   chromium.stop();
   fs.rm(workDir, { recursive: true, force: true }, () => {});
-  if (opts.demo && !process.env.PM_PRACTICE_DIR) fs.rmSync(userData, { recursive: true, force: true });
+  if (opts.demo && !process.env.PM_PRACTICE_DIR)
+    fs.rmSync(userData, { recursive: true, force: true });
   console.log('Stopped. The books are closed.');
   setTimeout(() => process.exit(0), 300);
 }

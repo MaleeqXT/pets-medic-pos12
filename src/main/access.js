@@ -28,6 +28,7 @@ const POST = {
   transferOut: [...c('transfers'), ...a('stock')],
   purchase: a('stock'),
   adjustment: a('stock'),
+  count: a('stock'),
   purchaseReturn: a('stock'),
   opening: a('settings', 'stock'),
 };
@@ -68,7 +69,10 @@ const RULES = {
 
   post: (kind, payload) =>
     kind === 'payment'
-      ? [...(payload?.direction === 'out' ? c('accounts') : c('recovery', 'accounts')), ...a('settings')]
+      ? [
+          ...(payload?.direction === 'out' ? c('accounts') : c('recovery', 'accounts')),
+          ...a('settings'),
+        ]
       : Object.hasOwn(POST, kind)
         ? POST[kind]
         : [],

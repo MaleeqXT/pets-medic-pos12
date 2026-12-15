@@ -32,6 +32,9 @@ const stageOpts = (res, pid) => ({
   exePath: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'hostname.exe'),
   pid,
 });
+// How long a test waits for the swap. Alone it takes 3–5 s; inside `npm test` some 40 test files
+// run at once and starting PowerShell + cmd can take well over 15 s, so the limit is generous.
+const SWAP_WAIT = 45000;
 async function waitForVersion(file, version, ms) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(300)) {
     try {
@@ -68,7 +71,7 @@ test(
         'not swapped while the app runs',
       );
       app.kill();
-      assert.ok(await waitForVersion(live, '0.2.0', 15000), 'swapped after the app closed');
+      assert.ok(await waitForVersion(live, '0.2.0', SWAP_WAIT), 'swapped after the app closed');
       assert.equal(updater.readAsarPackage(live + '.old').version, '0.1.0', 'old version kept');
       assert.equal(fs.existsSync(live + '.new'), false);
     } finally {
@@ -93,7 +96,7 @@ test(
         setTimeout(() => process.exit(0), 800);`;
       const app = spawn(process.execPath, ['-e', code], { stdio: 'ignore' });
       await new Promise((r) => app.on('exit', r));
-      assert.ok(await waitForVersion(live, '0.2.0', 15000), 'swapped after its starter exited');
+      assert.ok(await waitForVersion(live, '0.2.0', SWAP_WAIT), 'swapped after its starter exited');
     } finally {
       await sleep(300);
       fs.rmSync(tmp, { recursive: true, force: true });

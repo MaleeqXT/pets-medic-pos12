@@ -46,8 +46,13 @@ body.auth-page {
   font-weight: 750;
 }
 
-.auth-brand h1 { font-size: clamp(28px, 4vw, 37px); }
-.auth-brand p { margin: 7px 0 0; color: #c2e5d7; }
+.auth-brand h1 {
+  font-size: clamp(28px, 4vw, 37px);
+}
+.auth-brand p {
+  margin: 7px 0 0;
+  color: #c2e5d7;
+}
 
 .auth-form {
   display: flex;
@@ -56,9 +61,19 @@ body.auth-page {
   padding: 42px 38px;
 }
 
-.auth-form h2 { margin-bottom: 12px; font-size: 31px; }
-.auth-description { margin: 0 0 12px; color: #53675f; }
-.auth-form label { margin: 11px 0 7px; font-size: 13px; font-weight: 650; }
+.auth-form h2 {
+  margin-bottom: 12px;
+  font-size: 31px;
+}
+.auth-description {
+  margin: 0 0 12px;
+  color: #53675f;
+}
+.auth-form label {
+  margin: 11px 0 7px;
+  font-size: 13px;
+  font-weight: 650;
+}
 
 .auth-form input,
 .auth-form select {
@@ -82,9 +97,20 @@ body.auth-page {
   outline-offset: 3px;
 }
 
-.auth-error { margin: 11px 0 0; color: #a02030; font-size: 13px; }
-.auth-submit { justify-content: space-between; margin-top: 23px; min-height: 44px; }
-.auth-submit:disabled { opacity: 0.7; cursor: wait; }
+.auth-error {
+  margin: 11px 0 0;
+  color: #a02030;
+  font-size: 13px;
+}
+.auth-submit {
+  justify-content: space-between;
+  margin-top: 23px;
+  min-height: 44px;
+}
+.auth-submit:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
 
 .btn.pos-shortcut {
   display: inline-flex;
@@ -99,12 +125,27 @@ body.auth-page {
   white-space: nowrap;
 }
 
-.btn.pos-shortcut:hover { background: var(--acc3, #0b4f3e); }
+.btn.pos-shortcut:hover {
+  background: var(--acc3, #0b4f3e);
+}
 
 @media (max-width: 610px) {
-  .auth-page #view { padding: 16px; }
-  .auth-card { grid-template-columns: 1fr; }
-  .auth-brand { min-height: 0; padding: 24px; }
-  .auth-brand img { width: 61px; height: 61px; margin-bottom: 12px; }
-  .auth-form { padding: 26px 24px 29px; }
+  .auth-page #view {
+    padding: 16px;
+  }
+  .auth-card {
+    grid-template-columns: 1fr;
+  }
+  .auth-brand {
+    min-height: 0;
+    padding: 24px;
+  }
+  .auth-brand img {
+    width: 61px;
+    height: 61px;
+    margin-bottom: 12px;
+  }
+  .auth-form {
+    padding: 26px 24px 29px;
+  }
 }

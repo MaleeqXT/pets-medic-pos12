@@ -99,11 +99,24 @@ test('a file that is not a branch file is refused', () => {
   );
 });
 
-test('the branch of a PC is a free choice before its first entry, locked after', () => {
+test('saving the branch locks it at once; a PC with entries is locked too (2026-12-15)', () => {
   const st = pc(1);
-  assert.throws(() => branches.setThisBranch(st.db, 3), /already has entries.*locked/);
+  assert.equal(branches.branchLocked(st.db), true);
+  assert.throws(() => branches.setThisBranch(st.db, 3), /locked to its branch/);
+  // a new PC: open until the branch is saved, then locked
   const fresh = openDatabase(':memory:');
+  assert.equal(branches.branchLocked(fresh), false);
   assert.equal(branches.setThisBranch(fresh, 4).code, 'KT');
+  assert.equal(branches.branchLocked(fresh), true);
+  assert.throws(() => branches.setThisBranch(fresh, 2), /locked to its branch/);
+  // saving the branch it already is (Satellite Town by default) locks it as well
+  const st2 = openDatabase(':memory:');
+  branches.setThisBranch(st2, 1);
+  assert.equal(branches.branchLocked(st2), true);
+  // the Admin PIN and a reason still change it, and the change is logged
+  assert.throws(() => branches.setThisBranch(fresh, 2, { pinOk: true }), /Say why/);
+  assert.equal(branches.setThisBranch(fresh, 2, { pinOk: true, reason: 'PC moved' }).code, 'QR');
+  assert.equal(branches.branchChanges(fresh)[0].reason, 'PC moved');
 });
 
 test('branch 2 is spelled "Queens Road" (v12), code and id unchanged', () => {

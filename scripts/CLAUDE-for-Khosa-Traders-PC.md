@@ -18,23 +18,23 @@ app can carry the full history. Nothing in Retail Plus may change.
    says Done (it ends with "Press any key"). With `-NoPrompt` no zip is made;
    make it with `Compress-Archive` from the folder's files (leave out the .bak).
    The script:
-   - takes a COPY_ONLY backup (`.bak`) that does not disturb Retail Plus's own backups;
-   - writes EVERY table and view to CSV (all rows, all columns, dates as
-     `yyyy-MM-dd HH:mm:ss`) in `Desktop\RetailPlus_Export_<stamp>`;
-   - writes `manifest.json` (per table: rows, columns, first/last date of each
-     date column, totals of money columns, SHA-256 of the CSV) and
-     `export-summary.txt` (the same in plain words);
-   - makes `Desktop\RetailPlus_Export_<stamp>.zip` (everything except the .bak).
+    - takes a COPY_ONLY backup (`.bak`) that does not disturb Retail Plus's own backups;
+    - writes EVERY table and view to CSV (all rows, all columns, dates as
+      `yyyy-MM-dd HH:mm:ss`) in `Desktop\RetailPlus_Export_<stamp>`;
+    - writes `manifest.json` (per table: rows, columns, first/last date of each
+      date column, totals of money columns, SHA-256 of the CSV) and
+      `export-summary.txt` (the same in plain words);
+    - makes `Desktop\RetailPlus_Export_<stamp>.zip` (everything except the .bak).
 2. If SQL Server refuses the Windows login, a box asks for the SQL login.
    The OWNER types it. You never type, read out or store it.
 3. Check the export and report to the owner:
-   - number of tables, how many have rows, any line that says SKIPPED;
-   - the biggest tables with their row counts and first/last dates
-     (sales, purchases, customer ledger, supplier ledger, stock, expenses);
-   - from `export-summary.txt`, the money totals of the sales and ledger tables;
-   - the zip's size.
-   Ask the owner to compare 2–3 figures with Retail Plus's own reports
-   (for example total sales of one month, one customer's balance).
+    - number of tables, how many have rows, any line that says SKIPPED;
+    - the biggest tables with their row counts and first/last dates
+      (sales, purchases, customer ledger, supplier ledger, stock, expenses);
+    - from `export-summary.txt`, the money totals of the sales and ledger tables;
+    - the zip's size.
+      Ask the owner to compare 2–3 figures with Retail Plus's own reports
+      (for example total sales of one month, one customer's balance).
 4. Help the owner copy the zip (and the .bak if it fits) to the USB stick.
    The CSV files and manifest.json are what the new app needs.
 

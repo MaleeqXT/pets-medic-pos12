@@ -17,7 +17,11 @@ const TAKEN = new Set(
 );
 
 /** "Pack Size" → "pack_size": the field's key, and its column name in the Excel file. */
-const fieldKey = (name) => String(name ?? '').trim().toLowerCase().replace(/\s+/g, '_');
+const fieldKey = (name) =>
+  String(name ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '_');
 
 function listFields(db) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(SETTING);
@@ -35,9 +39,12 @@ function saveField(db, f) {
     const fields = listFields(db);
     const old = f?.key ? fields.find((x) => x.key === f.key) : null;
     if (f?.key && !old) throw new PostingError('Field not found');
-    const name = String(f?.name ?? '').trim().replace(/\s+/g, ' ');
+    const name = String(f?.name ?? '')
+      .trim()
+      .replace(/\s+/g, ' ');
     const key = fieldKey(name);
-    if (!name || name.length > 40) throw new PostingError('Give the field a name (up to 40 letters)');
+    if (!name || name.length > 40)
+      throw new PostingError('Give the field a name (up to 40 letters)');
     if (TAKEN.has(key) || key.startsWith('_'))
       throw new PostingError(`"${name}" is already part of every product. Choose another name`);
     if (fields.some((x) => x !== old && (x.key === key || fieldKey(x.name) === key)))

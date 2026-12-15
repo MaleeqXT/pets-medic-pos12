@@ -1,7 +1,10 @@
 'use strict';
 
 const origin = new URL(process.env.POS_LARAVEL_URL || 'http://127.0.0.1:8000');
-if (!['http:', 'https:'].includes(origin.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname)) {
+if (
+  !['http:', 'https:'].includes(origin.protocol) ||
+  !['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname)
+) {
   throw new Error('POS_LARAVEL_URL must point to the Laravel service on this computer.');
 }
 const sessionCookieName = process.env.POS_SESSION_COOKIE || 'pets_medic_laravel_session';

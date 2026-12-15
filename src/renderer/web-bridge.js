@@ -130,7 +130,8 @@
       if (name === "state" && r?.ok) restartNotice(r.outOfDate !== false);
       if (/^Unknown action /.test(r?.error)) {
         restartNotice(true);
-        r.error = "Not saved: the server is still running the old version. Restart it, then try again.";
+        r.error =
+          "Not saved: the server is still running the old version. Restart it, then try again.";
       }
       if (r && r.web) {
         afterCall(r.web);

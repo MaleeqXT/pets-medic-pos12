@@ -910,8 +910,7 @@ const counterHas = (id) => COUNTER_ACTS[shownBusiness()].some((a) => a[0] === id
 const counterMenuOf = (id) => (counterHas(id) ? id : COUNTER_SUB_OF[id] || id);
 // What the signed-in account may do (web version: src/access/permissions.json). The back end checks
 // the same permissions; here they only decide what is shown. Null = a PIN login: everything.
-const can = (...any) =>
-  !authInfo?.permissions || any.some((p) => authInfo.permissions.includes(p));
+const can = (...any) => !authInfo?.permissions || any.some((p) => authInfo.permissions.includes(p));
 const COUNTER_NEEDS = {
   sale: ["counter.sale"],
   opd: ["counter.opd"],
@@ -961,13 +960,12 @@ const ONAV = [
   [
     "",
     [
+      // order chosen by the owner (2026-12-15)
+      ["Reports", "OwnerReport"],
       ["Day book", "DayBook"],
-      ["Owner report", "OwnerReport"],
       ["Sales & insights", "Reports", "sales"],
-      ["Financial statements", "Reports", "profit"],
-      ["Products", "Products"],
       ["Stock management", "Stock"],
-      ["Settings", "Settings"],
+      ["Financial statements", "Reports", "profit"],
     ],
     "biz",
   ],
@@ -978,9 +976,17 @@ const ONAV = [
       ["Users & roles", "Users", "", "User management"],
       ["Customers & suppliers", "Parties", "", "User management"],
       ["Staff & salaries", "Staff", "", "User management"],
-      ["Branches & group", "Group"],
     ],
     "all",
+  ],
+  // then all branches together, and Settings at the very bottom (owner, 2026-12-15)
+  [
+    "",
+    [
+      ["Branches & group", "Group"],
+      ["Settings", "Settings"],
+    ],
+    "allEnd",
   ],
 ];
 const USER_PERMISSIONS = [
@@ -1013,6 +1019,7 @@ const navItems = (zone) =>
 // Old page names still used by links and buttons: where each one lives now.
 const OMOVED = {
   Dashboard: () => (oTab = "DayBook"),
+  Products: () => ((oTab = "Stock"), (skTab = "products")),
   Alerts: () => ((oTab = "Reports"), (rTab = "alerts")),
   Branches: () => ((oTab = "Group"), (grpTab = "branches")),
   Combined: () => ((oTab = "Group"), (grpTab = "all")),
@@ -1272,7 +1279,9 @@ function render() {
   } else {
     // a link or button can point at a page this account may not open: show its first page instead
     if (!canPage(oTab, reportGroup())) {
-      const first = [...navItems("biz"), ...navItems("all")].flatMap((g) => g[1])[0];
+      const first = [...navItems("biz"), ...navItems("all"), ...navItems("allEnd")].flatMap(
+        (g) => g[1],
+      )[0];
       if (!first) return showSignIn("This account has no pages. Ask an Admin to check its role.");
       oTab = first[1];
       if (first[2]) rTab = REPORT_GROUPS.find((g) => g[0] === first[2])[2][0][0];
@@ -1321,6 +1330,7 @@ function render() {
         ${bizSwitch}
         <div id="zoneAll">${navItems("all").map(group).join("")}</div>
         ${navItems("biz").map(group).join("")}
+        <div id="zoneAllEnd">${navItems("allEnd").map(group).join("")}</div>
       </div>
       ${authInfo?.required ? "" : '<span class="sp"></span><button id="modeBtn" class="sback" onclick="toggleMode()">Back to counter</button>'}`;
     const cur = ONAV.flatMap((g) => g[1]).find(navOn);
