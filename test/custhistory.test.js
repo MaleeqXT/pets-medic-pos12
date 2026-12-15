@@ -92,6 +92,19 @@ const sale = (db, when, customer, lines, discount = 0) =>
     lines,
   }).ref_id;
 
+test('customer history preserves bill paisas and respects the reversal date', () => {
+  const { db, ids } = books();
+  const bill = sale(db, '2026-12-02 10:00:00', ids.ali, [
+    { product_id: ids.nd, qty: 1 },
+    { product_id: ids.feed, qty: 12 },
+  ], 0.01);
+  transactions.reverse(db, at('2026-12-12 10:00:00'), 'sales', bill, 'cancelled');
+  const total = (to) => custHistory.purchases(db, null, { party_id: ids.ali, to }).totals.here;
+  assert.equal(total('2026-12-05'), 4799.99);
+  assert.equal(total('2026-12-12'), 0);
+  db.close();
+});
+
 test('purchase history joins Retail Plus bills and these books for one customer', () => {
   const file = historyFile();
   const { db, ids } = books();

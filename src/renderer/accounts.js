@@ -714,7 +714,9 @@ function transfersScreen(v) {
   const others = appData.meta.branches.filter(
     (b) => b.id !== here && b.business === shownBusiness(),
   );
-  if (!trDraft) trDraft = { to: others[0]?.id || "", lines: [], note: "" };
+  if (!trDraft || trDraft.business !== shownBusiness() || trDraft.branch !== here)
+    trDraft = { business: shownBusiness(), branch: here, to: others[0]?.id || "", lines: [], note: "" };
+  if (!others.some((b) => b.id == trDraft.to)) trDraft.to = others[0]?.id || "";
   const step = (n, t) => `<div class="trstep"><span>${n}</span>${t}</div>`;
   v.appendChild(
     makeElement(`<div class="scr">
@@ -782,7 +784,7 @@ function transfersScreen(v) {
           t,
         ) => `<tr${revStyle(t)}><td>${escapeHtml(formatDate(t.date))}</td><td>${escapeHtml(t.transferNo)}</td><td>${t.direction === "out" ? "→ sent to " : "← from "}${escapeHtml(branchName(t.otherBranchId))}</td>
       <td class="u-fs12">${escapeHtml(t.lines.map((l) => (prod(l.productId)?.name || "?") + " × " + formatQty(Math.abs(l.qty))).join(", "))}</td><td class="muted u-fs12">${escapeHtml(t.note)}</td>
-      <td class="u-nowrap">${t.direction === "out" && !t.isReversal ? `<button class="link" onclick="call('saveTransferNote',${t.id}).then(f=>f&&f!==true&&toast('Saved '+f,3000))">${icon("floppy")} file</button> <button class="link" onclick="call('printTransferNote',${t.id})">${icon("printer")}</button> ` : ""}${revCell("stock_transfers", t, "transfer")}</td>
+      <td class="u-nowrap">${t.direction === "out" && !t.isReversal && !t.reversedBy ? `<button class="link" onclick="call('saveTransferNote',${t.id}).then(f=>f&&f!==true&&toast('Saved '+f,3000))">${icon("floppy")} file</button> <button class="link" onclick="call('printTransferNote',${t.id})">${icon("printer")}</button> ` : ""}${revCell("stock_transfers", t, "transfer")}</td>
           </tr>`,
       )
       .join("")}</tbody>
@@ -820,6 +822,7 @@ function drawTransferLines() {
   const box = document.getElementById("trl");
   if (!box) return;
   if (!trDraft.lines.length) {
+    trCheck();
     box.innerHTML = '<div class="empty">No items yet.</div>';
     return;
   }
@@ -860,7 +863,8 @@ function trCheck() {
       : formatQty(left);
   });
   const btn = document.getElementById("trsend");
-  if (btn) btn.disabled = over.length > 0;
+  if (btn) btn.disabled = !trDraft.to || !trDraft.lines.length || over.length > 0 ||
+    trDraft.lines.some((l) => !(l.qty > 0));
 }
 async function sendTransfer() {
   if (saving) return;
@@ -929,7 +933,7 @@ async function receiveTransfer() {
         (
           l,
         ) => `<tr><td>${escapeHtml(l.name)} <span class="muted">${escapeHtml(l.code)}</span>${l.known ? "" : ' <span class="chip warn">not in this branch\'s list</span>'}</td><td class="n">${formatQty(l.qty)}</td>
-      <td class="n"><input class="trrc" data-code="${escapeHtml(l.code)}" type="number" value="${l.qty}" style="width:70px;text-align:right"></td>
+      <td class="n"><input class="trrc" min="0" max="${l.qty}" step="any" data-code="${escapeHtml(l.code)}" type="number" value="${l.qty}" style="width:70px;text-align:right"></td>
           </tr>`,
       )
       .join("")}</tbody>
@@ -945,7 +949,13 @@ async function receiveTransfer() {
 }
 async function confirmReceive() {
   const received = {};
-  document.querySelectorAll(".trrc").forEach((i) => (received[i.dataset.code] = +i.value || 0));
+  for (const i of document.querySelectorAll(".trrc")) {
+    if (!Number.isFinite(i.valueAsNumber) || !i.checkValidity()) {
+      i.focus();
+      return toast("Enter the quantity received, from 0 to the quantity sent");
+    }
+    received[i.dataset.code] = i.valueAsNumber;
+  }
   const r = await call("receiveTransfer", {
     received,
     create_missing: !!document.getElementById("trmk")?.checked,

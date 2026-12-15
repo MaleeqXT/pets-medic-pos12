@@ -435,7 +435,7 @@ ${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<me
 
   /** Builds the .xlsx; returns a Uint8Array (app window) or Buffer (Node).
    *  hidden: [{ name, rows: [[text, …], …] }] — extra sheets the app reads, hidden from people. */
-  function build({ accent, sheets, hidden = [] }) {
+  function build({ accent, sheets, hidden = [], financial = false }) {
     const used = new Set();
     const names = [...sheets, ...hidden].map((s) => safeName(s.name, used));
     const isHidden = (i) => i >= sheets.length;
@@ -464,7 +464,9 @@ ${names.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         .join(
           '',
         )}<Relationship Id="rId${names.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
-      'xl/styles.xml': stylesXml(accent),
+      'xl/styles.xml': financial
+        ? stylesXml(accent).replaceAll('#,##0', '#,##0.00#######')
+        : stylesXml(accent),
     };
     sheets.forEach(
       (s, i) => (files[`xl/worksheets/sheet${i + 1}.xml`] = sheetXml({ ...s, first: i === 0 })),

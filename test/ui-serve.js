@@ -34,7 +34,10 @@ const fakeElectron = {
   // The file picker returns argv[3] when given (a Retail Plus export folder to test with), or
   // the files listed in UI_PICK (separated by ";"), e.g. branch files to bring in.
   dialog: {
-    showOpenDialog: async () => {
+    showOpenDialog: async (_, options) => {
+      const fixture = process.env.UI_TRANSFER_FIXTURE;
+      if (fixture && options?.title === 'Open the transfer file' && fs.existsSync(fixture))
+        return { canceled: false, filePaths: [fixture] };
       const picked = process.env.UI_PICK
         ? process.env.UI_PICK.split(';')
         : process.argv.slice(3, 4);

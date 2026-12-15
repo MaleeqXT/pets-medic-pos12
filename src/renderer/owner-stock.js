@@ -302,13 +302,17 @@ async function saveStockOut() {
 }
 // Return to a supplier: pick the purchase the goods came on, then the quantities.
 function outToSupplier(b) {
+  const returned = new Map();
+  for (const p of bizRows(appData.purchases)) if (p.isReturn)
+    for (const l of p.lines) returned.set(l.purchaseLineId, (returned.get(l.purchaseLineId) || 0) - l.qty);
   const list = bizRows(appData.purchases)
-    .filter((p) => !p.isReturn && !p.isReversal && !p.reversedBy)
+    .filter((p) => !p.isReturn && !p.isReversal && !p.reversedBy &&
+      p.lines.some((l) => l.qty - (returned.get(l.lineId) || 0) > 1e-9))
     .slice()
-    .reverse()
-    .slice(0, 40);
+    .reverse();
   b.innerHTML = `<div class="card">
       <h3>Return to a supplier</h3>
+      <input id="returnSearch" placeholder="Find invoice, supplier or item" aria-label="Find purchase">
       <div class="hint">Choose the purchase the goods came on. The money comes off what we owe the supplier, or comes back in cash.</div>
       ${
         list.length
@@ -317,12 +321,17 @@ function outToSupplier(b) {
               <tbody>${list
                 .map(
                   (p) =>
-                    `<tr><td>${formatDate(p.date)}</td><td>${escapeHtml(entryTag(p, "Purchase"))}</td><td>${escapeHtml(party(p.supplierId)?.name || "—")}</td><td class="muted u-fs12">${escapeHtml(p.lines.map((l) => prod(l.productId)?.name || "?").join(", "))}</td><td class="n">${formatNumber(p.total)}</td><td><button class="btn sm sec" onclick="purReturnModal(${p.id})">${icon("arrow-return-left")} Return items</button></td></tr>`,
+                    `<tr><td>${formatDate(p.date)}</td><td>${escapeHtml(entryTag(p, "Purchase"))} ${escapeHtml(p.note)}</td><td>${escapeHtml(party(p.supplierId)?.name || "—")}</td><td class="muted u-fs12">${escapeHtml(p.lines.map((l) => prod(l.productId)?.name || "?").join(", "))}</td><td class="n">${formatNumber(p.total)}</td><td><button class="btn sm sec" onclick="purReturnModal(${p.id})">${icon("arrow-return-left")} Return items</button></td></tr>`,
                 )
                 .join("")}</tbody></table></div>`
           : '<div class="empty">No purchases to return yet. Stock comes in through Stock in.</div>'
       }
     </div>`;
+  document.getElementById("returnSearch").oninput = (e) => {
+    const query = e.target.value.trim().toLowerCase();
+    for (const row of b.querySelectorAll("tbody tr"))
+      row.hidden = !row.textContent.toLowerCase().includes(query);
+  };
 }
 const stockOpts = (biz) =>
   appData.products
@@ -361,11 +370,11 @@ stockPages.in = (box) => {
       <div class="sb u-mt4"><button class="btn sm sec" onclick="addPL()">+ Item</button><span class="b" id="ptot">${currencySymbol()} 0</span>
       </div>
       <div class="row u-mt6">
-        <div class="fld sm"><label>Paid now</label><input id="ppaid" type="number" value="0" min="0"></div>
+        <div class="fld sm"><label>Paid now</label><input id="ppaid" type="number" step="any" value="${purchaseDraft.paid ?? 0}" min="0"></div>
         <div class="fld xs u-self-end"><button class="btn sm sec" type="button" onclick="payInFull()">Paid in full</button></div>
         <div class="fld sm"><label>Paid by</label>${modeSelect("pmop")}
         </div>
-        <div class="fld"><label>Invoice #</label><input id="pnote"></div>
+        <div class="fld"><label>Invoice #</label><input id="pnote" value="${escapeHtml(purchaseDraft.note)}" oninput="purchaseDraft.note=this.value"></div>
         <div class="fld xs u-self-end"><button class="btn" id="psave" onclick="savePurchase()">${icon("floppy")} Save</button>
         </div>
       </div>
@@ -385,6 +394,9 @@ stockPages.in = (box) => {
     purchaseDraft.supplierId = e.target.value;
     ptot();
   };
+  const mop = document.getElementById("pmop");
+  if (purchaseDraft.method) mop.value = purchaseDraft.method;
+  mop.onchange = () => (purchaseDraft.method = mop.value);
   document.getElementById("ppaid").oninput = () => ptot();
   document.getElementById("pdate").onchange = (e) => (purchaseDraft.date = e.target.value);
   drawPL();
@@ -486,6 +498,7 @@ function prtTot() {
 }
 async function savePurReturn() {
   if (oSaving || !purchaseReturnDraft) return;
+  if (purchaseReturnDraft.lines.some((l) => l.back < 0)) return toast("Return quantities cannot be negative");
   const over = purchaseReturnDraft.lines.find((l) => l.back > l.left + 1e-9);
   if (over) {
     toast(`${prod(over.productId)?.name}: only ${formatQty(over.left)} can go back`);
@@ -539,7 +552,7 @@ function drawPL() {
       <tbody>${purchaseDraft.lines
         .map((l, i) => {
           const sug = l.cost > 0 ? l.cost * (1 + (appData.settings.retailMarkup || 0) / 100) : 0;
-          return `<tr><td><select data-search onchange="purchaseDraft.lines[${i}].productId=+this.value||'';drawPL()"><option value="">—</option>${opts.replace(`value="${l.productId}"`, `value="${l.productId}" selected`)}</select></td><td class="n muted">${l.productId ? formatQty(prod(l.productId)?.qty || 0) : "—"}</td><td class="n"><input type="number" min="0" value="${l.qty}" style="width:70px;text-align:right" oninput="purchaseDraft.lines[${i}].qty=+this.value||0;ptot()"></td><td class="n"><input type="number" min="0" value="${l.cost}" style="width:84px;text-align:right" onchange="purchaseDraft.lines[${i}].cost=+this.value||0;drawPL()"></td><td class="n">${formatNumber(l.qty * l.cost)}</td><td class="muted">${sug ? formatNumber(sug) : "—"}</td><td><button class="link del" onclick="purchaseDraft.lines.splice(${i},1);drawPL()">${icon("x-lg")}</button></td>
+          return `<tr><td><select data-search onchange="purchaseDraft.lines[${i}].productId=+this.value||'';drawPL()"><option value="">—</option>${opts.replace(`value="${l.productId}"`, `value="${l.productId}" selected`)}</select></td><td class="n muted">${l.productId ? formatQty(prod(l.productId)?.qty || 0) : "—"}</td><td class="n"><input type="number" min="0" value="${l.qty}" style="width:70px;text-align:right" oninput="purchaseDraft.lines[${i}].qty=+this.value||0;purchaseLineTotal(this,${i})"></td><td class="n"><input type="number" min="0" value="${l.cost ?? ""}" style="width:84px;text-align:right" oninput="purchaseDraft.lines[${i}].cost=this.value===''?null:+this.value;purchaseLineTotal(this,${i})"></td><td class="n">${formatNumber(l.qty * l.cost)}</td><td class="muted">${sug ? formatNumber(sug) : "—"}</td><td><button class="link del" onclick="purchaseDraft.lines.splice(${i},1);drawPL()">${icon("x-lg")}</button></td>
         </tr>`;
         })
         .join("")}</tbody>
@@ -548,6 +561,14 @@ function drawPL() {
 }
 // Totals under the lines. With no supplier the purchase must be paid in full, so Paid follows
 // the total; with a supplier it says what will stay owed to them.
+function purchaseLineTotal(input, i) {
+  const line = purchaseDraft.lines[i];
+  const cells = input.closest("tr").cells;
+  cells[4].textContent = formatNumber(line.qty * line.cost);
+  cells[5].textContent = line.cost > 0
+    ? formatNumber(line.cost * (1 + (appData.settings.retailMarkup || 0) / 100)) : "—";
+  ptot();
+}
 function ptot() {
   const t = purTotal();
   const e = document.getElementById("ptot");
@@ -559,6 +580,7 @@ function ptot() {
   paidEl.readOnly = noSup;
   if (noSup) paidEl.value = t;
   const paid = +paidEl.value || 0;
+  purchaseDraft.paid = paid;
   owedEl.innerHTML = noSup
     ? "No supplier: the purchase is paid in full from the method above."
     : paid > t
@@ -568,13 +590,17 @@ function ptot() {
 let oSaving = false;
 async function savePurchase() {
   if (oSaving) return;
-  const lines = purchaseDraft.lines.filter((l) => l.productId && l.qty > 0);
+  const lines = purchaseDraft.lines;
+  if (lines.some((l) => !l.productId || !(l.qty > 0)))
+    return toast("Choose a product and positive quantity for every row, or remove the row");
   if (!lines.length) {
     toast("Add item");
     return;
   }
-  if (lines.some((l) => !(l.cost >= 0))) return toast("⚠ A unit cost is missing");
-  const paid = +document.getElementById("ppaid").value || 0;
+  if (lines.some((l) => !Number.isFinite(l.cost) || l.cost < 0)) return toast("⚠ A unit cost is missing");
+  const paid = document.getElementById("ppaid").valueAsNumber;
+  if (!Number.isFinite(paid)) return toast("Enter the amount paid, or 0 for credit");
+  if (!purchaseDraft.date) return toast("Choose a purchase date");
   if (paid < 0) return toast("⚠ Paid cannot be negative");
   if (paid > purTotal()) return toast("⚠ Paid is more than the purchase total");
   if (!purchaseDraft.supplierId && paid < purTotal())
@@ -623,33 +649,31 @@ const SR_STATUS = [
   ["ok", "In stock"],
 ];
 stockPages.report = (box) => {
+  const movements = new Map();
+  function move(id, incoming, outgoing, adjusted = 0) {
+    if (!movements.has(id)) movements.set(id, { pin: 0, sout: 0, adj: 0 });
+    const totals = movements.get(id);
+    totals.pin += incoming;
+    totals.sout += outgoing;
+    totals.adj += adjusted;
+  }
+  for (const o of appData.openings) if (o.kind === "stock") move(o.productId, o.qty, 0);
+  for (const purchase of appData.purchases)
+    for (const l of purchase.lines) move(l.productId, l.qty, 0);
+  for (const sale of appData.sales)
+    for (const l of sale.lines) move(l.productId, 0, l.qtyBase);
+  for (const visit of appData.opd)
+    for (const l of visit.products || []) move(l.productId, 0, l.qtyBase);
+  for (const a of appData.adjustments) move(a.productId, 0, 0, a.delta);
+  // Reversal lines already carry negative quantities.
+  for (const t of appData.transfers || [])
+    for (const l of t.lines)
+      if (t.direction === "out") move(l.productId, 0, l.qty);
+      else move(l.productId, l.qty, 0);
   const allRows = bizRows(appData.products)
     .filter((p) => !p.isService)
     .map((p) => {
-      let pin = 0,
-        sout = 0,
-        adj = 0;
-      appData.openings.forEach((o) => {
-        if (o.kind === "stock" && o.productId === p.id) pin += o.qty;
-      });
-      appData.purchases.forEach((pu) =>
-        pu.lines.forEach((l) => {
-          if (l.productId === p.id) pin += l.qty;
-        }),
-      );
-      appData.sales.forEach((s) =>
-        s.lines.forEach((l) => {
-          if (l.productId === p.id) sout += l.qtyBase;
-        }),
-      );
-      appData.opd.forEach((o) =>
-        (o.products || []).forEach((l) => {
-          if (l.productId === p.id) sout += l.qtyBase;
-        }),
-      );
-      appData.adjustments.forEach((a) => {
-        if (a.productId === p.id) adj += a.delta;
-      });
+      const { pin, sout, adj } = movements.get(p.id) || { pin: 0, sout: 0, adj: 0 };
       const expc = pin - sout + adj,
         diff = Math.round((p.qty - expc) * 1000) / 1000;
       const status =
@@ -665,6 +689,7 @@ stockPages.report = (box) => {
       return { p, pin, sout, adj, expc, diff, status };
     });
   const cats = [...new Set(allRows.map((r) => r.p.category).filter(Boolean))].sort();
+  if (!cats.includes(srCat)) srCat = "";
   const q = srQ.trim().toLowerCase();
   const rows = allRows.filter(
     (r) =>
@@ -693,7 +718,8 @@ stockPages.report = (box) => {
     expBar("Stock report") +
     `<div class="card">
         <div class="sb">
-          <h3>Stock reconciliation</h3><span class="b">Value: ${money(inStock())}</span>
+          <h3>Stock reconciliation</h3>
+          <button class="btn sm sec" id="reorderPlan" onclick="stockPages.reorder(document.getElementById('skb'))">Plan reorder</button><span class="b">Value: ${money(inStock())}</span>
         </div>
         <div class="row">
           <div class="fld"><label>Search</label><input id="srq" placeholder="Code or name" value="${escapeHtml(srQ)}"></div>
@@ -701,7 +727,7 @@ stockPages.report = (box) => {
           <div class="fld sm"><label>Status</label><select id="srst">${SR_STATUS.map(([k, l]) => `<option value="${k}" ${k === srStatus ? "selected" : ""}>${l} (${k ? allRows.filter((r) => r.status === k || (k === "low" && r.status === "out")).length : allRows.length})</option>`).join("")}</select></div>
         </div>
         <p class="muted u-mt6">Showing ${rows.length} of ${allRows.length} product(s), worth ${money(shownValue)} at cost.</p>
-        <div class="hint">Expected = opening + in − sold ± adjustments. ${mism.length ? "<b>" + mism.length + " mismatch(es) in red.</b>" : `<b>All reconciled ${icon("check-lg")}</b>`}</div>
+        <div class="hint">Expected = opening + purchases + received − sold − sent ± adjustments. Returns reduce the original quantities. ${mism.length ? "<b>" + mism.length + " mismatch(es) in red.</b>" : `<b>All reconciled ${icon("check-lg")}</b>`}</div>
         <div class="tablewrap">
           <table>
             <thead>
@@ -727,6 +753,8 @@ stockPages.report = (box) => {
 };
 let cntMode = "sheet",
   cntDraft = {},
+  cntNote = "",
+  cntScope = "",
   cntQ = "",
   cntCat = "";
 function srWire(box) {
@@ -768,7 +796,7 @@ stockPages.count = (box) => {
         </div>
         <div class="fld sm"><label>Mode</label><select id="amode"><option value="delta">Add/remove ±</option><option value="set">Set exact count</option></select>
         </div>
-        <div class="fld sm"><label>Qty</label><input id="aqty" type="number" value="0"></div>
+        <div class="fld sm"><label>Qty</label><input id="aqty" type="number" step="any" placeholder="Enter quantity"></div>
       </div>
       <div class="row u-mt6">
         <div class="fld"><label>Reason</label><select id="ars"><option>Physical count</option><option>Damage</option><option>Expiry write-off</option><option>Theft / loss</option><option>Correction</option></select>
@@ -801,6 +829,12 @@ stockPages.count = (box) => {
 // The count sheet: every product with its stock in the books; type what is on the shelf.
 const cntProducts = () => bizRows(appData.products).filter((p) => !p.isService && p.active);
 function countSheet(box, seg) {
+  const scope = appData.meta.branchId + "/" + bizF;
+  if (scope !== cntScope) {
+    cntScope = scope;
+    cntDraft = {};
+    cntNote = cntQ = cntCat = "";
+  }
   const all = cntProducts();
   const cats = [...new Set(all.map((p) => p.category).filter(Boolean))].sort();
   const q = cntQ.trim().toLowerCase();
@@ -824,14 +858,14 @@ function countSheet(box, seg) {
             rows
               .map(
                 (p) =>
-                  `<tr data-id="${p.id}"><td class="muted">${escapeHtml(p.code)}</td><td>${escapeHtml(p.name)}</td><td class="muted">${escapeHtml(p.unit || "")}</td><td class="n">${formatQty(p.qty)}</td><td class="n"><input type="number" min="0" step="any" style="width:90px;text-align:right" value="${cntDraft[p.id] ?? ""}" oninput="cntDraft[${p.id}]=this.value;cntDiff(${p.id})"></td><td class="n" id="cntd${p.id}"></td></tr>`,
+                  `<tr data-id="${p.id}"><td class="muted">${escapeHtml(p.code)}</td><td>${escapeHtml(p.name)}</td><td class="muted">${escapeHtml(p.unit || "")}</td><td class="n">${formatQty(p.qty)}</td><td class="n"><input type="number" min="0" step="any" style="width:90px;text-align:right" value="${cntDraft[p.id]?.value ?? ""}" oninput="cntDraft[${p.id}]={value:this.value,expected:${p.qty},invalid:this.validity.badInput};cntDiff(${p.id})"></td><td class="n" id="cntd${p.id}"></td></tr>`,
               )
               .join("") || '<tr><td colspan="6" class="empty">No products match.</td></tr>'
           }</tbody>
         </table>
       </div>
       <div class="row u-mt8">
-        <div class="fld"><label>Reason for the count</label><input id="cntnote" placeholder="e.g. Month-end count"></div>
+        <div class="fld"><label>Reason for the count</label><input id="cntnote" value="${escapeHtml(cntNote)}" oninput="cntNote=this.value" placeholder="e.g. Month-end count"></div>
         <div class="fld xs u-self-end"><button class="btn" id="cntsave" onclick="saveCount()">${icon("floppy")} Save count</button></div>
       </div>
       <div class="hint" id="cntsum"></div>
@@ -848,37 +882,46 @@ function countSheet(box, seg) {
     cntCat = e.target.value;
     countSheet(box, seg);
   };
-  rows.forEach((p) => cntDiff(p.id));
+  for (const p of rows) if (cntDraft[p.id]) cntDiff(p.id, false);
+  cntSummary();
 }
 // The counted lines that differ from the books (typed boxes only).
 function cntChanges() {
   return cntProducts()
-    .filter((p) => cntDraft[p.id] !== undefined && cntDraft[p.id] !== "")
-    .map((p) => ({ p, counted: +cntDraft[p.id], diff: +cntDraft[p.id] - p.qty }))
-    .filter((x) => Number.isFinite(x.counted));
+    .filter((p) => cntDraft[p.id] && (cntDraft[p.id].invalid || cntDraft[p.id].value !== ""))
+    .map((p) => {
+      const { value, expected, invalid } = cntDraft[p.id];
+      return { p, expected, counted: +value, diff: +value - p.qty,
+        invalid: invalid || +value < 0 || Math.abs(expected - p.qty) > 1e-9 };
+    });
 }
-function cntDiff(id) {
+function cntDiff(id, summarize = true) {
   const cell = document.getElementById("cntd" + id);
   const p = prod(id);
   if (cell && p) {
-    const v = cntDraft[id];
-    if (v === undefined || v === "") cell.innerHTML = "";
+    const v = cntDraft[id]?.value;
+    if (cntDraft[id]?.invalid) cell.textContent = "Enter a number";
+    else if (v === undefined || v === "") cell.innerHTML = "";
     else {
-      const d = Math.round((+v - p.qty) * 1000) / 1000;
+      const d = Math.round((+v - p.qty) * 1e9) / 1e9;
       cell.innerHTML =
         +v < 0
           ? '<span class="neg">cannot be below 0</span>'
           : d === 0
             ? '<span class="muted">matches</span>'
-            : `<span class="${d < 0 ? "neg" : "pos"} b">${d > 0 ? "+" : ""}${formatQty(d)}</span>`;
+            : `<span class="${d < 0 ? "neg" : "pos"} b">${d > 0 ? "+" : ""}${d.toLocaleString("en-PK", { maximumFractionDigits: 9 })}</span>`;
     }
   }
+  if (summarize) cntSummary();
+}
+function cntSummary() {
   const sum = document.getElementById("cntsum");
   if (sum) {
     const ch = cntChanges();
     const diff = ch.filter((x) => Math.abs(x.diff) > 1e-9);
+    const hidden = ch.filter((x) => !document.getElementById("cntd" + x.p.id)).length;
     sum.textContent = ch.length
-      ? `${ch.length} counted, ${diff.length} differ from the books.`
+      ? `${ch.length} counted, ${diff.length} differ from the books. ${hidden ? hidden + " hidden by filters, included on save." : ""}`
       : "Nothing typed yet.";
   }
 }
@@ -886,7 +929,8 @@ let cntSaving = false;
 async function saveCount() {
   if (cntSaving) return;
   const ch = cntChanges();
-  if (ch.some((x) => x.counted < 0)) return toast("⚠ A counted quantity cannot be below 0");
+  if (ch.some((x) => x.invalid))
+    return toast("⚠ Check negative, incomplete or outdated counts. Re-enter changed quantities.");
   const diff = ch.filter((x) => Math.abs(x.diff) > 1e-9);
   if (!diff.length)
     return toast(
@@ -908,25 +952,30 @@ async function saveCount() {
   const id = await call("post", "count", {
     business: bizF || "pets_medic",
     note,
-    lines: diff.map((x) => ({ product_id: x.p.id, counted: x.counted })),
+    lines: diff.map((x) => ({ product_id: x.p.id, counted: x.counted, expected: x.expected })),
   });
   cntSaving = false;
   if (btn) btn.disabled = false;
   if (!id) return;
   cntDraft = {};
+  cntNote = "";
   toast(`✓ Count saved: ${diff.length} product(s) adjusted`);
   await refresh();
   render();
 }
+let adjSaving = false;
 async function saveAdj() {
+  if (adjSaving) return;
   const id = document.getElementById("aprod").value;
   if (!id) {
     toast("Pick product");
     return;
   }
   const p = prod(id);
-  const q = +document.getElementById("aqty").value || 0;
-  const delta = document.getElementById("amode").value === "set" ? q - p.qty : q;
+  const q = document.getElementById("aqty").valueAsNumber;
+  const exact = document.getElementById("amode").value === "set";
+  if (!Number.isFinite(q) || (exact && q < 0)) return toast("Enter a valid quantity");
+  const delta = exact ? q - p.qty : q;
   if (delta === 0) {
     toast("No change");
     return;
@@ -936,10 +985,14 @@ async function saveAdj() {
     ": " +
     document.getElementById("an").value
   ).replace(/:\s*$/, "");
-  if (await call("post", "adjustment", { product_id: +id, qty_delta: delta, note })) {
+  adjSaving = true;
+  try {
+    if (!await call("post", "adjustment", { product_id: +id, qty_delta: delta, expected: p.qty, note })) return;
     toast("✓ Adjusted");
     await refresh();
     render();
+  } finally {
+    adjSaving = false;
   }
 }
 let mvQ = "",
@@ -1023,7 +1076,7 @@ stockPages.moves = (box) => {
         t.date,
         nm(l.productId),
         `${t.direction === "out" ? "Sent to" : "Received from"} ${brName(t.otherBranchId)} ${t.transferNo || "#" + t.id}${t.isReversal ? " (reversal)" : ""}`,
-        (t.direction === "out" ? -1 : 1) * l.qty * (t.isReversal ? -1 : 1),
+        (t.direction === "out" ? -1 : 1) * l.qty,
         t.business,
         "transfer",
       ]),
@@ -1137,6 +1190,7 @@ stockPages.reorder = (box) => {
     bizName(roOpt.business),
   );
   box.innerHTML = `<div class="card">
+      <button class="link" onclick="stockPages.report(document.getElementById('skb'))">← Stock report</button>
       <div class="hint">Suggested order = enough to last the cover period at the recent rate of sale, and never less than twice the low-stock alert. Change any quantity before making the order. An order moves no money or stock; receive the goods through Stock in.</div>
       <div class="row">
         <div class="fld xs"><label>Rate over (days)</label><input id="rod" type="number" value="${roOpt.days}"></div>
@@ -1180,7 +1234,7 @@ stockPages.reorder = (box) => {
   stockPages._reorderGroups = [...groups];
 };
 // The goods have come: open Stock in with this supplier and these items (cost = last paid).
-function reorderToStockIn(gi) {
+async function reorderToStockIn(gi) {
   const [sid, items] = stockPages._reorderGroups[gi];
   const lines = items
     .map((x, i) => ({
@@ -1190,6 +1244,7 @@ function reorderToStockIn(gi) {
     }))
     .filter((l) => l.qty > 0);
   if (!lines.length) return toast("Every quantity is 0");
+  if (purchaseDraft?.lines.length && !(await askConfirm("Replace the current Stock in draft with these items?"))) return;
   purchaseDraft = {
     business: roOpt.business,
     supplierId: sid || "",
@@ -1197,7 +1252,7 @@ function reorderToStockIn(gi) {
     date: today(),
     note: "",
   };
-  skTab = "products";
+  skTab = "in";
   render();
 }
 async function reorderToOrder(gi) {

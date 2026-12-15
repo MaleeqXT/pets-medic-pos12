@@ -354,40 +354,40 @@ function drawCollections() {
         "<th>Customer</th><th>What</th><th class='n'>Owes</th><th>Last note</th><th></th>",
         C.today.map(
           (r) =>
-            `<tr><td class="b">${escapeHtml(r.name)}</td><td>${colChip(r.why)}${r.paid ? ` <span class="muted">paid ${formatNumber(r.paid)} since</span>` : ""}</td><td class="n b">${formatNumber(r.balance)}</td><td>${colLast(r.last)}</td><td class="u-nowrap">${colActs(r.party_id, r.balance)}</td></tr>`,
+            `<tr><td class="b">${escapeHtml(r.name)}</td><td>${colChip(r.why)}${r.paid ? ` <span class="muted">paid ${stNumber(r.paid)} since</span>` : ""}</td><td class="n b">${stNumber(r.balance)}</td><td>${colLast(r.last)}</td><td class="u-nowrap">${colActs(r.party_id, r.balance)}</td></tr>`,
         ),
         "Nothing due today.",
       );
   else if (colTab === "week")
     body =
-      `<div class="hint">The ${C.counts.week} biggest balances to chase (${money(C.totals.week)}) that nobody is following yet${C.weekMore ? `; ${C.weekMore} more after these` : ""}. Call, then note what they said: a promise or call-back keeps them off this list until its date.</div>` +
+      `<div class="hint">The ${C.counts.week} biggest balances to chase (${stMoney(C.totals.week)}) that nobody is following yet${C.weekMore ? `; ${C.weekMore} more after these` : ""}. Call, then note what they said: a promise or call-back keeps them off this list until its date.</div>` +
       table(
         "<th>Customer</th><th>Why</th><th class='n'>Owes</th><th>Last contact</th><th></th>",
         C.week.map(
           (r) =>
-            `<tr><td class="b">${escapeHtml(r.name)}</td><td class="u-fs12">${r.reasons.map(escapeHtml).join("<br>")}</td><td class="n b">${formatNumber(r.balance)}</td><td>${colLast(r.last)}${r.lastMessage ? `<div class="muted u-fs11">message sent ${escapeHtml(formatDate(r.lastMessage))}</div>` : ""}</td><td class="u-nowrap">${colActs(r.party_id, r.balance)}</td></tr>`,
+            `<tr><td class="b">${escapeHtml(r.name)}</td><td class="u-fs12">${r.reasons.map(escapeHtml).join("<br>")}</td><td class="n b">${stNumber(r.balance)}</td><td>${colLast(r.last)}${r.lastMessage ? `<div class="muted u-fs11">message sent ${escapeHtml(formatDate(r.lastMessage))}</div>` : ""}</td><td class="u-nowrap">${colActs(r.party_id, r.balance)}</td></tr>`,
         ),
         "Nobody to chase this week.",
       );
   else if (colTab === "promises")
     body =
-      `<div class="hint">Open promises: ${money(C.totals.promised)}, of which ${money(C.totals.promisedPaid)} has come in. A promise is kept when the payments since it was made reach the amount.</div>` +
+      `<div class="hint">Open promises: ${stMoney(C.totals.promised)}, of which ${stMoney(C.totals.promisedPaid)} has come in. A promise is kept when the payments since it was made reach the amount.</div>` +
       table(
         "<th>Customer</th><th class='n'>Promised</th><th>By</th><th class='n'>Paid since</th><th></th><th></th>",
         C.promises.map(
           (r) =>
-            `<tr><td class="b">${escapeHtml(r.name)}</td><td class="n">${formatNumber(r.last.promise_amount)}</td><td>${escapeHtml(formatDate(r.last.promise_date))}</td><td class="n">${formatNumber(r.paid)}</td><td>${colChip(r.status)}${r.status === "broken" ? ` <span class="muted">${r.late}d late</span>` : ""}</td><td class="u-nowrap">${colActs(r.party_id, r.balance)}</td></tr>`,
+            `<tr><td class="b">${escapeHtml(r.name)}</td><td class="n">${stNumber(r.last.promise_amount)}</td><td>${escapeHtml(formatDate(r.last.promise_date))}</td><td class="n">${stNumber(r.paid)}</td><td>${colChip(r.status)}${r.status === "broken" ? ` <span class="muted">${r.late}d late</span>` : ""}</td><td class="u-nowrap">${colActs(r.party_id, r.balance)}</td></tr>`,
         ),
         "No promises noted.",
       );
   else if (colTab === "cleanup")
     body =
-      `<div class="hint">A one-time job, not a daily alarm: customers who stopped buying but still owe, and balances a customer disputes. For each one: confirm the balance with the customer, get a promise, or note "Owner to decide" (settle or write off is the owner's decision in the books). Total ${money(C.totals.cleanup)}.</div>` +
+      `<div class="hint">A one-time job, not a daily alarm: customers who stopped buying but still owe, and balances a customer disputes. For each one: confirm the balance with the customer, get a promise, or note "Owner to decide" (settle or write off is the owner's decision in the books). Total ${stMoney(C.totals.cleanup)}.</div>` +
       table(
         "<th>Customer</th><th>Why</th><th class='n'>Owes</th><th>Last note</th><th></th>",
         C.cleanup.map(
           (r) =>
-            `<tr><td class="b">${escapeHtml(r.name)}</td><td>${colChip(r.why)}${r.reason ? `<div class="muted u-fs11">${escapeHtml(r.reason)}</div>` : ""}</td><td class="n b">${formatNumber(r.balance)}</td><td>${colLast(r.last)}</td><td class="u-nowrap">${colActs(r.party_id, r.balance)}</td></tr>`,
+            `<tr><td class="b">${escapeHtml(r.name)}</td><td>${colChip(r.why)}${r.reason ? `<div class="muted u-fs11">${escapeHtml(r.reason)}</div>` : ""}</td><td class="n b">${stNumber(r.balance)}</td><td>${colLast(r.last)}</td><td class="u-nowrap">${colActs(r.party_id, r.balance)}</td></tr>`,
         ),
         "Nothing to clean up.",
       );
@@ -452,6 +452,16 @@ function fuPick(k) {
   document.getElementById("fu_nl").textContent = need ? "Note (needed)" : "Note (optional)";
 }
 async function saveFollowUp() {
+  const button = document.querySelector('#modal [onclick="saveFollowUp()"]');
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  try {
+    await postFollowUp();
+  } finally {
+    button.disabled = false;
+  }
+}
+async function postFollowUp() {
   const g = (x) => (document.getElementById(x)?.value || "").trim();
   const outcome = document.querySelector("#fuout button.on")?.dataset.k;
   const r = await window.db.addFollowUp({

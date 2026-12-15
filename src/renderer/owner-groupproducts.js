@@ -37,9 +37,15 @@ function gpLastMonth() {
 /** host: an element; opts: { from, to, business, title, monthPicker } */
 async function productsAcrossCard(host, opts) {
   const seq = renderSeq;
+  const request = Symbol();
+  host.request = request;
   host.innerHTML = `<div class="card"><h3>${icon("boxes")} ${escapeHtml(opts.title)}</h3><div class="empty">Adding up every branch…</div></div>`;
   const r = await call("groupProducts", { from: opts.from, to: opts.to, business: opts.business });
-  if (!r || seq !== renderSeq) return;
+  if (!host.isConnected || host.request !== request || seq !== renderSeq) return;
+  if (!r) {
+    host.textContent = "Could not load the product summary. Refresh to retry.";
+    return;
+  }
   gpData = r;
   gpDraw(host, opts);
 }
@@ -47,6 +53,7 @@ async function productsAcrossCard(host, opts) {
 function gpDraw(host, opts) {
   const r = gpData;
   const multi = r.branches.length > 1;
+  if (!multi && gpList === "stuck") gpList = "high";
   const codes = r.branches.map((b) => b.code);
   const t = r.totals;
   const chg =
@@ -86,7 +93,7 @@ function gpDraw(host, opts) {
       )
       .join("")}</tbody>`;
   const picker = opts.monthPicker
-    ? `<div class="fld sm"><label>Month</label><input id="gpm" type="month" value="${gpMonth}" max="${today().slice(0, 7)}" onchange="if(this.value){gpMonth=this.value;gpInsightsCard()}"></div>
+    ? `<div class="fld sm"><label>Month</label><input id="gpm" type="month" value="${gpMonth}" max="${today().slice(0, 7)}" onchange="if(this.value && this.checkValidity()){gpMonth=this.value;gpInsightsCard()}else{this.value=gpMonth}"></div>
        <button class="btn sec sm" onclick="gpMonth=gpLastMonth();gpInsightsCard()">Last month</button>
        <button class="btn sec sm" onclick="gpMonth=today().slice(0,7);gpInsightsCard()">This month</button>`
     : "";

@@ -1352,6 +1352,7 @@ function registerIpc(
   handle('db:stockValueAt', (o = {}) => {
     requireOffice();
     return statements.stockValueAt(db, {
+      includeZero: o.includeZero === true,
       business: bizOpt(o.business),
       to: isDay(o.to) ? o.to : controls.localDay(),
     });

@@ -509,9 +509,9 @@ function xlsxDownload(name, aoa, opts = {}) {
         ? ownSub
           ? {}
           : { subtitle: xlsxSubtitle() }
-        : { title, subtitle: xlsxSubtitle() },
+        : { title, subtitle: opts.subtitle || xlsxSubtitle() },
   );
-  const buf = XLSX_STYLED.build({ accent: docAccent(), sheets: [sheet] });
+  const buf = XLSX_STYLED.build({ accent: docAccent(), sheets: [sheet], financial: opts.financial });
   saveFile(name.replace(/\s+/g, "_") + "_" + today() + ".xlsx", buf);
 }
 // The PDF's built-in fonts have no minus sign, dashes, dots or arrows: swap them for plain ones.
@@ -571,6 +571,7 @@ function pdfDownload(title, head, body, extra) {
   );
   doc.autoTable({
     head: [head],
+    ...(head.length > 12 ? { horizontalPageBreak: true, horizontalPageBreakRepeat: 0 } : {}),
     body: body.map((r) => r.map((v) => (typeof v === "number" ? Math.round(v * 100) / 100 : v))),
     startY: y,
     styles: { fontSize: 8, cellPadding: 1.8 },
@@ -604,12 +605,17 @@ const asNumber = (v) =>
 window.__x = (name) => {
   const r = _reportData[name];
   if (!r) return;
+  if (r.financial) {
+    xlsxDownload(name, [r.head, ...r.rows], { financial: true, subtitle: r.extra + " · " + appData.meta.branch });
+    return;
+  }
   xlsxDownload(name, [r.head, ...r.rows.map((row) => row.map(asNumber))]);
 };
 window.__p = (name) => {
   const r = _reportData[name];
   if (!r) return;
-  const shown = r.rows.map((row) => row.map((v) => (typeof v === "number" ? formatNumber(v) : v)));
+  const shown = r.rows.map((row) => row.map((v, i) =>
+    typeof v !== "number" ? v : r.financial ? stNumber(v, r.head[i] === "Qty" ? 9 : 2) : formatNumber(v)));
   pdfDownload(name, r.head, shown, r.extra);
 };
 
@@ -745,6 +751,7 @@ function stmtHistoryNote(L) {
 }
 const safeName = (s) => String(s || "").replace(/[^\w .-]/g, "");
 async function partyLedgerModal(id, from = "", to = "") {
+  if (from && to && from > to) [from, to] = [to, from];
   const L = await call("partyLedger", id, { from: from || undefined, to: to || undefined });
   if (!L) return;
   const sup = L.party.type === "supplier",
@@ -754,15 +761,15 @@ async function partyLedgerModal(id, from = "", to = "") {
     stmtWhen(r),
     r.ref,
     r.note,
-    r.increase ? formatNumber(r.increase) : "",
-    r.decrease ? formatNumber(r.decrease) : "",
-    formatNumber(r.balance),
+    r.increase ? stNumber(r.increase) : "",
+    r.decrease ? stNumber(r.decrease) : "",
+    stNumber(r.balance),
   ]);
-  setReport(
+  stReport(
     "Statement " + safeName(L.party.name),
     ["Date", "Entry", "Note", inc, dec, "Balance"],
-    [["", "Brought forward", "", "", "", formatNumber(L.broughtForward)], ...rows],
-    `${bizName(L.party.business)}   ${from || "start"} to ${to || today()}   Balance ${formatNumber(L.balance)}${sup ? " (we owe)" : " (owes us)"}`,
+    [["", "Brought forward", "", "", "", stNumber(L.broughtForward)], ...rows],
+    `${bizName(L.party.business)}   ${from || "start"} to ${to || today()}   Balance ${stNumber(L.balance)}${sup ? " (we owe)" : " (owes us)"}`,
   );
   window.__plDoc = { id, from, to };
   openModal(`<h3>Ledger — ${escapeHtml(L.party.name)}</h3>
@@ -783,12 +790,12 @@ async function partyLedgerModal(id, from = "", to = "") {
           </tr>
         </thead>
         <tbody>
-          <tr class="muted"><td></td><td>Brought forward</td><td></td><td></td><td></td><td class="n">${formatNumber(L.broughtForward)}</td>
+          <tr class="muted"><td></td><td>Brought forward</td><td></td><td></td><td></td><td class="n">${stNumber(L.broughtForward)}</td>
           </tr>${L.rows
             .map(
               (
                 r,
-              ) => `<tr${r.reversal ? ' style="color:var(--danger)"' : ""}><td>${escapeHtml(stmtWhen(r))}</td><td>${escapeHtml(r.ref)}</td><td class="muted">${escapeHtml(r.note)}${r.user ? " · " + escapeHtml(r.user) : ""}</td><td class="n">${r.increase ? formatNumber(r.increase) : ""}</td><td class="n">${r.decrease ? formatNumber(r.decrease) : ""}</td><td class="n b">${formatNumber(r.balance)}</td>
+              ) => `<tr${r.reversal ? ' style="color:var(--danger)"' : ""}><td>${escapeHtml(stmtWhen(r))}</td><td>${escapeHtml(r.ref)}</td><td class="muted">${escapeHtml(r.note)}${r.user ? " · " + escapeHtml(r.user) : ""}</td><td class="n">${r.increase ? stNumber(r.increase) : ""}</td><td class="n">${r.decrease ? stNumber(r.decrease) : ""}</td><td class="n b">${stNumber(r.balance)}</td>
       </tr>`,
             )
             .join("")}

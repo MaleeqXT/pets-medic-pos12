@@ -15,7 +15,7 @@ function where({ business, from, to }) {
   }
   if (to) {
     cond.push('datetime <= @to');
-    params.to = to.length === 10 ? to + ' 23:59:59' : to;
+    params.to = to.length === 10 ? to + ' 23:59:59.999' : to;
   }
   return { sql: cond.length ? 'WHERE ' + cond.join(' AND ') : '', params };
 }
@@ -206,7 +206,7 @@ const REF_LABEL = {
   vouchers: 'Voucher',
   stock_transfers: 'Branch transfer',
 };
-const endOf = (d) => (d && d.length === 10 ? d + ' 23:59:59' : d);
+const endOf = (d) => (d && d.length === 10 ? d + ' 23:59:59.999' : d);
 
 /** Statement for one party: brought-forward balance, then every entry with a running balance.
  *  Customer balance = what they owe us; supplier balance = what we owe them (negative = advance). */
@@ -277,7 +277,7 @@ function productLedger(db, productId, { branch_id, from, to } = {}) {
     )
     .all({ id: productId, b: branch_id, from, to: endOf(to) })
     .map((m) => {
-      run = Math.round((run + m.qty_delta) * 1000) / 1000;
+      run = Math.round((run + m.qty_delta) * 1e9) / 1e9;
       return {
         datetime: m.datetime,
         ref: `${REF_LABEL[m.ref_table] || m.ref_table} #${m.ref_id}`,
@@ -947,6 +947,7 @@ function periodSummary(db, { from, to, business } = {}) {
 
 /** Month-by-month summaries for the last `months` months up to `to` (YYYY-MM-DD). */
 function monthlySeries(db, { to, months = 12, business } = {}) {
+  months = Math.max(1, Math.min(36, Math.trunc(Number(months)) || 12));
   const end = to || new Date().toISOString().slice(0, 10);
   let y = Number(end.slice(0, 4)),
     m = Number(end.slice(5, 7));
@@ -956,7 +957,7 @@ function monthlySeries(db, { to, months = 12, business } = {}) {
     const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
     out.unshift({
       month: `${y}-${mm}`,
-      ...periodSummary(db, { from: `${y}-${mm}-01`, to: `${y}-${mm}-${last}`, business }),
+      ...periodSummary(db, { from: `${y}-${mm}-01`, to: i === 0 ? end : `${y}-${mm}-${last}`, business }),
     });
     if (--m === 0) {
       m = 12;
@@ -987,10 +988,10 @@ function ageing(db, { side = 'ar', business, asOf } = {}) {
     SELECT l.party_id, l.business, substr(l.datetime,1,10) AS day, l.debit, l.credit
     FROM ledger l
     WHERE l.account = ? AND l.party_id IS NOT NULL AND l.datetime <= ? AND (? IS NULL OR l.business = ?)
-      AND l.reversed_of IS NULL AND NOT EXISTS (SELECT 1 FROM ledger r WHERE r.reversed_of = l.id)
+      AND l.reversed_of IS NULL AND NOT EXISTS (SELECT 1 FROM ledger r WHERE r.reversed_of = l.id AND r.datetime <= ?)
     ORDER BY l.datetime, l.id`,
     )
-    .all(side, until, business || null, business || null);
+    .all(side, until, business || null, business || null, until);
   const byParty = new Map();
   for (const r of rows) {
     if (!byParty.has(r.party_id))
@@ -1017,7 +1018,7 @@ function ageing(db, { side = 'ar', business, asOf } = {}) {
       if (b.amount - used > 0.004) open.push({ day: b.day, amount: b.amount - used });
     }
     const balance = round2(open.reduce((a, b) => a + b.amount, 0) - paid);
-    if (Math.abs(balance) < 0.5) continue;
+    if (Math.abs(balance) < 0.005) continue;
     const row = {
       party_id: partyId,
       name: names.get(partyId)?.name || '?',
@@ -1042,9 +1043,9 @@ function ageing(db, { side = 'ar', business, asOf } = {}) {
     // The last time money came in (or went out, for a supplier).
     row.lastPaid = db
       .prepare(
-        `SELECT max(substr(datetime,1,10)) d FROM ledger WHERE account = ? AND party_id = ? AND ${side === 'ar' ? 'credit' : 'debit'} > 0 AND ref_table = 'payments'`,
+        `SELECT max(substr(datetime,1,10)) d FROM ledger l WHERE account = ? AND party_id = ? AND l.datetime <= ? AND l.reversed_of IS NULL AND NOT EXISTS (SELECT 1 FROM ledger rev WHERE rev.reversed_of = l.id AND rev.datetime <= ?) AND ${side === 'ar' ? 'credit' : 'debit'} > 0 AND ref_table = 'payments'`,
       )
-      .get(side, partyId).d;
+      .get(side, partyId, until, until).d;
     out.push(row);
   }
   return out.sort((a, b) => b.daysOldest - a.daysOldest || b.balance - a.balance);

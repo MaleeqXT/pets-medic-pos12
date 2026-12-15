@@ -757,6 +757,11 @@ function recordPurchase(db, ctx, input) {
   });
 }
 
+function checkStockSnapshot(expected, actual, product) {
+  if (expected !== undefined && (!Number.isFinite(expected) || Math.abs(actual - expected) > 1e-9))
+    throw new PostingError(`Stock changed for "${product.name}". Refresh and count again.`);
+}
+
 // ---------- physical count (a whole count sheet at once) ----------
 
 /**
@@ -780,8 +785,12 @@ function recordCount(db, ctx, input) {
         throw new PostingError(`"${p.name}" belongs to the other business`);
       if (seen.has(p.id)) throw new PostingError(`"${p.name}" is counted twice`);
       seen.add(p.id);
+      if (typeof l.counted !== 'number' || !Number.isFinite(l.counted))
+        throw new PostingError('Enter a counted quantity, or omit the line');
       const counted = nonNegative(l.counted, `Counted quantity for "${p.name}"`);
-      const delta = round3(counted - stockQty(db, p.id, ctx.branch_id));
+      const onHand = stockQty(db, p.id, ctx.branch_id);
+      checkStockSnapshot(l.expected, onHand, p);
+      const delta = counted - onHand;
       if (Math.abs(delta) < 1e-9) continue;
       ids.push(
         recordAdjustment(db, ctx, {
@@ -813,8 +822,9 @@ function recordAdjustment(db, ctx, input) {
     if (!input.note || !String(input.note).trim())
       throw new PostingError('A stock adjustment needs a reason');
     // Taking stock off cannot leave less than nothing on the shelf (adding is always allowed).
+    const onHand = stockQty(db, p.id, c.branch_id);
+    checkStockSnapshot(input.expected, onHand, p);
     if (qty_delta < 0) {
-      const onHand = stockQty(db, p.id, c.branch_id);
       if (onHand + qty_delta < -1e-9)
         throw new PostingError(
           `"${p.name}": only ${round3(onHand)} in stock — cannot take off ${round3(-qty_delta)}`,

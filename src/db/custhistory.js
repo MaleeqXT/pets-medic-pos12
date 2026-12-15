@@ -14,14 +14,15 @@ const clean = (s) =>
 
 /** The lines of this customer's live bills (reversed bills left out) and returns (as minus lines). */
 function appLines(db, partyId, from, to) {
-  const span = { id: partyId, from: `${from} 00:00:00`, to: `${to} 23:59:59` };
+  const span = { id: partyId, from: `${from} 00:00:00`, to: `${to} 23:59:59.999` };
   const sold = db
     .prepare(
       `SELECT s.id AS bill, substr(s.datetime,1,10) AS date, s.payment_method AS method, s.is_credit,
-        s.subtotal, s.total, p.code, p.name AS product, p.unit, l.qty, l.unit_price AS price, l.line_total
+        s.subtotal, s.total, p.code, p.name AS product, p.unit, l.qty, l.unit_price AS price, l.line_total,
+        round(sum(l.line_total) OVER (PARTITION BY s.id ORDER BY l.id), 2) AS cumulative
       FROM sales s JOIN sale_lines l ON l.sale_id = s.id JOIN products p ON p.id = l.product_id
       WHERE s.customer_id = @id AND s.reversed_of IS NULL
-        AND NOT EXISTS (SELECT 1 FROM sales r WHERE r.reversed_of = s.id)
+        AND NOT EXISTS (SELECT 1 FROM sales r WHERE r.reversed_of = s.id AND r.datetime <= @to)
         AND s.datetime BETWEEN @from AND @to
       ORDER BY s.datetime, s.id, l.id`,
     )
@@ -40,7 +41,10 @@ function appLines(db, partyId, from, to) {
       qty: r.qty,
       price: r.price,
       // the bill discount is shared over the lines, so the lines add up to what the bill came to
-      amount: round2(r.subtotal > 0 ? (r.line_total * r.total) / r.subtotal : r.line_total),
+      amount: r.subtotal > 0
+        ? round2(round2(r.cumulative * r.total / r.subtotal) -
+            round2(round2(r.cumulative - r.line_total) * r.total / r.subtotal))
+        : round2(r.line_total),
     }));
   const back = db
     .prepare(
@@ -49,7 +53,7 @@ function appLines(db, partyId, from, to) {
       FROM sale_returns r JOIN sales s ON s.id = r.sale_id
         JOIN sale_return_lines l ON l.return_id = r.id JOIN products p ON p.id = l.product_id
       WHERE s.customer_id = @id AND r.reversed_of IS NULL
-        AND NOT EXISTS (SELECT 1 FROM sale_returns x WHERE x.reversed_of = r.id)
+        AND NOT EXISTS (SELECT 1 FROM sale_returns x WHERE x.reversed_of = r.id AND x.datetime <= @to)
         AND r.datetime BETWEEN @from AND @to
       ORDER BY r.datetime, r.id, l.id`,
     )

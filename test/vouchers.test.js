@@ -13,6 +13,31 @@ const day = { branch_id: 1, user_id: 1, datetime: '2026-12-01 10:00:00' };
 const PM = 'pets_medic',
   KT = 'khosa_traders';
 
+test('sales insights respect mid-month cutoffs, business and payment reversal dates', () => {
+  const { db, ids } = seed();
+  const later = { ...day, datetime: '2026-12-12 10:00:00' };
+  const pay = transactions.recordPayment(db, day, {
+    business: PM, party_id: ids.farhan, direction: 'in', amount: 9999.75, payment_method: 'Cash',
+  });
+  transactions.reverse(db, later, 'payments', pay.ref_id, 'cancelled');
+  transactions.recordOpd(db, later, {
+    business: PM, payment_method: 'Cash', services: [{ name: 'Checkup', fee: 45.25 }],
+  });
+  const month = (to, business) => reports.monthlySeries(db, { to, months: 2, business }).at(-1);
+  const mid = month('2026-12-05', PM);
+  assert.equal(mid.opd, 0);
+  assert.equal(mid.recovered, 9999.75);
+  const owing = (asOf) => reports.ageing(db, { business: PM, side: 'ar', asOf })
+    .find((p) => p.party_id === ids.farhan);
+  assert.equal(owing('2026-12-05').balance, 0.25);
+  assert.equal(owing('2026-12-05').lastPaid, '2026-12-01');
+  assert.equal(owing('2026-12-12').balance, 10000);
+  assert.equal(owing('2026-12-12').lastPaid, null);
+  assert.equal(month('2026-12-31', PM).opd, 45.25);
+  assert.equal(month('2026-12-31', KT).opd, 0);
+  db.close();
+});
+
 function seed() {
   const db = openDatabase(':memory:');
   const party = db.prepare('INSERT INTO parties (name, type, business) VALUES (?, ?, ?)');

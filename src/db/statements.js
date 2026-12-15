@@ -144,7 +144,7 @@ function cashFlow(db, { business, from, to }) {
     [ap < 0 ? 'Less: paid off what we owed suppliers' : 'Add: bought on credit, not yet paid', ap],
   ].filter((b, i) => i === 0 || Math.abs(b[1]) >= 0.01);
   const explained = round2(bridge.reduce((a, b) => a + b[1], 0));
-  if (Math.abs(fromBusiness - explained) >= 1)
+  if (round2(fromBusiness - explained) !== 0)
     bridge.push([
       'Other (stock sent to branches, refunds, write-offs…)',
       round2(fromBusiness - explained),
@@ -224,18 +224,18 @@ function trialBalanceAt(db, { business, to }) {
 /* ---------------- 3. Stock value at a date ----------------
    Quantity and value from the stock moves up to that day. Each move carries the cost it went in or
    out at, so Σ qty × cost is the stock account in the books on that day, product by product. */
-function stockValueAt(db, { business, to }) {
+function stockValueAt(db, { business, to, includeZero = false }) {
   const rows = db
     .prepare(
       `SELECT p.id, p.code, p.name, p.company, p.unit, p.sale_price, p.business,
-         round(coalesce(sum(m.qty_delta), 0), 4) AS qty,
+         round(coalesce(sum(m.qty_delta), 0), 9) AS qty,
          round(coalesce(sum(m.qty_delta * m.cost), 0), 2) AS value
        FROM products p LEFT JOIN stock_moves m ON m.product_id = p.id AND m.datetime <= @to
        WHERE p.is_service = 0 ${business ? 'AND p.business = @business' : ''}
        GROUP BY p.id ORDER BY p.name`,
     )
     .all({ business, to: endOf(to) })
-    .filter((r) => Math.abs(r.qty) > 1e-9 || Math.abs(r.value) >= 0.01)
+    .filter((r) => includeZero || Math.abs(r.qty) > 1e-9 || Math.abs(r.value) >= 0.01)
     .map((r) => ({
       id: r.id,
       code: r.code,
@@ -283,7 +283,7 @@ function monthsUpTo(to, n) {
   return out;
 }
 function expensesByMonth(db, { business, to, months = 12, branch_id = null }) {
-  const list = monthsUpTo(to, Math.max(1, Math.min(36, Number(months) || 12)));
+  const list = monthsUpTo(to, Math.max(1, Math.min(36, Math.trunc(Number(months)) || 12)));
   const rows = db
     .prepare(
       `SELECT substr(account, 9) AS head, substr(datetime, 1, 7) AS month,
@@ -324,9 +324,10 @@ function expensesByMonth(db, { business, to, months = 12, branch_id = null }) {
     // branches with entries in these books (for the branch filter)
     branches: db
       .prepare(
-        'SELECT id, name FROM branches WHERE id IN (SELECT DISTINCT branch_id FROM ledger) ORDER BY id',
+        `SELECT id, name FROM branches WHERE id IN (SELECT DISTINCT branch_id FROM ledger
+           WHERE account LIKE 'expense:%' ${bizSql(business)}) ORDER BY id`,
       )
-      .all(),
+      .all({ business }),
   };
 }
 

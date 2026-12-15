@@ -166,6 +166,7 @@ function trace(db, dir, spec) {
     for (const s of srcs) {
       const P = {
         ...acc.params,
+        branch_id: Number(spec.branch_id) || null,
         from: spec.from || '0000-00-00',
         to: endOf(spec.to || '9999-12-31'),
         business: spec.business || null,
@@ -177,7 +178,7 @@ function trace(db, dir, spec) {
           `SELECT l.ref_table AS t, l.ref_id AS id, min(l.datetime) AS datetime,
             round(sum(${amount}), 2) AS amount, group_concat(DISTINCT l.account) AS accounts
           FROM ledger l LEFT JOIN parties c ON c.id = l.party_id
-          WHERE ${acc.sql} AND l.datetime BETWEEN @from AND @to
+          WHERE ${acc.sql} AND (@branch_id IS NULL OR l.branch_id = @branch_id) AND l.datetime BETWEEN @from AND @to
             AND (@business IS NULL OR l.business = @business)
             AND (@party IS NULL OR upper(c.name) = @party)
             ${refs ? `AND l.ref_table IN (${refs.map((r) => `'${r.replace(/'/g, '')}'`).join(',')})` : ''}

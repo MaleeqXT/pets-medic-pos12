@@ -48,9 +48,22 @@ reportPages.custhist = (box) => {
     chCust = sel.value;
     chFrom = document.getElementById("chf").value;
     chTo = document.getElementById("cht").value;
+    if (chFrom && chTo && chFrom > chTo) {
+      [chFrom, chTo] = [chTo, chFrom];
+      document.getElementById("chf").value = chFrom;
+      document.getElementById("cht").value = chTo;
+    }
     chRun();
   };
   sel.onchange = run;
+  for (const field of box.querySelectorAll('input[type="date"]')) {
+    field.onkeydown = (e) => { if (e.key === "Enter") run(); };
+    field.oninput = () => {
+      const out = document.getElementById("cho");
+      out.request = null;
+      out.textContent = "Press Show to apply these dates.";
+    };
+  }
   document.getElementById("chgo").onclick = run;
   chRun();
 };
@@ -58,18 +71,25 @@ reportPages.custhist = (box) => {
 async function chRun() {
   const out = document.getElementById("cho");
   if (!out) return;
+  const request = Symbol();
+  out.request = request;
   if (!chCust) {
     chData = null;
     out.innerHTML = '<div class="empty">Choose a customer to see what they bought.</div>';
     return;
   }
+  out.textContent = "Loading customer history…";
   const d = await call("customerPurchases", {
     party_id: Number(chCust),
     from: chFrom,
     to: chTo,
     rp_id: chRp,
   });
-  if (!d || d === true) return;
+  if (!out.isConnected || out.request !== request) return;
+  if (!d || d === true) {
+    out.textContent = "Could not load the history. Press Show to retry.";
+    return;
+  }
   chData = d;
   chDraw();
 }
@@ -114,13 +134,13 @@ function chDraw() {
     ${
       d.lines.length
         ? `<div class="kpi-row">
-        ${tile("Total bought", money(t.amount))}
+        ${tile("Total bought", stMoney(t.amount))}
         ${tile("Bills", t.bills + (t.returns ? ` <small class="muted">+ ${t.returns} return(s)</small>` : ""))}
         ${tile("Products", t.products)}
         ${tile("First bill", escapeHtml(formatDate(t.first)))}
         ${tile("Last bill", escapeHtml(formatDate(t.last)))}
-        ${tile("In Retail Plus", money(t.old), "a")}
-        ${tile("In this app", money(t.here), "a")}
+        ${tile("In Retail Plus", stMoney(t.old), "a")}
+        ${tile("In this app", stMoney(t.here), "a")}
       </div>
       ${chBars(d)}
       <div class="sb" style="margin:10px 0 4px;flex-wrap:wrap;gap:8px">
@@ -143,7 +163,7 @@ function chBars(d) {
   return `<div class="chbars" style="display:flex;align-items:flex-end;gap:2px;height:118px;margin:4px 0 2px;border-bottom:1px solid var(--line)">${d.months
     .map(
       (m) =>
-        `<div title="${chMonth(m.month)}: ${money(m.amount)} in ${m.bills} bill(s)" style="flex:1;min-width:0;max-width:64px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%">
+        `<div title="${chMonth(m.month)}: ${stMoney(m.amount)} in ${m.bills} bill(s)" style="flex:1;min-width:0;max-width:64px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%">
           <div style="font-size:10px;color:var(--muted);white-space:nowrap">${d.months.length <= 14 ? shortAmt(m.amount) : ""}</div>
           <div style="width:72%;height:${Math.max(1, Math.round((Math.max(m.amount, 0) / max) * 92))}px;background:var(--acc);border-radius:4px 4px 0 0"></div>
         </div>`,
@@ -162,10 +182,10 @@ function chTable(d) {
       d.products
         .map(
           (p, i) =>
-            `<tr style="cursor:pointer" title="Show the bills with this product" onclick="chProduct(${i})"><td>${escapeHtml(p.product)}</td><td class="n">${formatQty(p.qty)}</td><td class="muted">${escapeHtml(p.unit)}</td><td class="n">${p.bills}</td><td class="n b">${formatNumber(p.amount)}</td><td class="n muted">${t.amount ? Math.round((p.amount / t.amount) * 100) + "%" : ""}</td><td class="n">${p.avgPrice == null ? "" : formatNumber(p.avgPrice)}</td><td class="n">${p.lastPrice == null ? "" : formatNumber(p.lastPrice)}</td><td>${escapeHtml(formatDate(p.last))}</td></tr>`,
+            `<tr style="cursor:pointer" title="Show the bills with this product" onclick="chProduct(${i})"><td>${escapeHtml(p.product)}</td><td class="n">${formatQty(p.qty)}</td><td class="muted">${escapeHtml(p.unit)}</td><td class="n">${p.bills}</td><td class="n b">${stNumber(p.amount)}</td><td class="n muted">${t.amount ? Math.round((p.amount / t.amount) * 100) + "%" : ""}</td><td class="n">${p.avgPrice == null ? "" : stNumber(p.avgPrice)}</td><td class="n">${p.lastPrice == null ? "" : stNumber(p.lastPrice)}</td><td>${escapeHtml(formatDate(p.last))}</td></tr>`,
         )
         .join(""),
-      `<tr class="b"><td>Total</td><td></td><td></td><td class="n">${t.bills}</td><td class="n">${formatNumber(t.amount)}</td><td colspan="4"></td></tr>`,
+      `<tr class="b"><td>Total</td><td></td><td></td><td class="n">${t.bills}</td><td class="n">${stNumber(t.amount)}</td><td colspan="4"></td></tr>`,
     );
   if (chView === "months")
     return wrap(
@@ -173,16 +193,16 @@ function chTable(d) {
       d.months
         .map(
           (m) =>
-            `<tr><td>${chMonth(m.month)}</td><td class="n">${m.bills}</td><td class="n">${m.old ? formatNumber(m.old) : ""}</td><td class="n">${m.here ? formatNumber(m.here) : ""}</td><td class="n b">${formatNumber(m.amount)}</td></tr>`,
+            `<tr><td>${chMonth(m.month)}</td><td class="n">${m.bills}</td><td class="n">${m.old ? stNumber(m.old) : ""}</td><td class="n">${m.here ? stNumber(m.here) : ""}</td><td class="n b">${stNumber(m.amount)}</td></tr>`,
         )
         .join(""),
-      `<tr class="b"><td>Total</td><td class="n">${d.bills.length}</td><td class="n">${formatNumber(t.old)}</td><td class="n">${formatNumber(t.here)}</td><td class="n">${formatNumber(t.amount)}</td></tr>`,
+      `<tr class="b"><td>Total</td><td class="n">${d.bills.length}</td><td class="n">${stNumber(t.old)}</td><td class="n">${stNumber(t.here)}</td><td class="n">${stNumber(t.amount)}</td></tr>`,
     );
   if (chView === "bills")
     return wrap(
       `<th>Date</th><th>Bill</th><th>Kept in</th><th>Paid by</th><th>Taken by</th><th class="n">Items</th><th class="n">Total</th>`,
       d.bills.map((b) => chBillRow(b)).join(""),
-      `<tr class="b"><td colspan="6">Total</td><td class="n">${formatNumber(t.amount)}</td></tr>`,
+      `<tr class="b"><td colspan="6">Total</td><td class="n">${stNumber(t.amount)}</td></tr>`,
     );
   return wrap(
     `<th>Date</th><th>Bill</th><th>Product</th><th class="n">Quantity</th><th class="n">Price</th><th class="n">Amount</th>`,
@@ -191,10 +211,10 @@ function chTable(d) {
       .reverse()
       .map(
         (l) =>
-          `<tr${l.amount < 0 ? ' style="color:var(--danger)"' : ""}><td>${escapeHtml(formatDate(l.date))}</td><td>${chBillLink(l)}</td><td>${escapeHtml(l.product)}</td><td class="n">${formatQty(l.qty)}</td><td class="n">${l.price == null ? "" : formatNumber(l.price)}</td><td class="n">${formatNumber(l.amount)}</td></tr>`,
+          `<tr${l.amount < 0 ? ' style="color:var(--danger)"' : ""}><td>${escapeHtml(formatDate(l.date))}</td><td>${chBillLink(l)}</td><td>${escapeHtml(l.product)}</td><td class="n">${formatQty(l.qty)}</td><td class="n">${l.price == null ? "" : stNumber(l.price)}</td><td class="n">${stNumber(l.amount)}</td></tr>`,
       )
       .join(""),
-    `<tr class="b"><td colspan="5">Total</td><td class="n">${formatNumber(t.amount)}</td></tr>`,
+    `<tr class="b"><td colspan="5">Total</td><td class="n">${stNumber(t.amount)}</td></tr>`,
   );
 }
 const chBillLink = (b) =>
@@ -202,7 +222,7 @@ const chBillLink = (b) =>
     ? `<a href="#" onclick="histBill('${escapeHtml(String(b.bill))}');return false" title="Open this Retail Plus bill">${escapeHtml(chBillNo(b))}</a>`
     : xpRec(b.table, b.bill, escapeHtml(chBillNo(b)));
 const chBillRow = (b) =>
-  `<tr${b.total < 0 ? ' style="color:var(--danger)"' : ""}><td>${escapeHtml(formatDate(b.date))}</td><td>${chBillLink(b)}</td><td class="muted">${chWhere(b.source)}</td><td>${escapeHtml(b.method)}</td><td class="muted">${escapeHtml(b.taken_by)}</td><td class="n">${b.items}</td><td class="n b">${formatNumber(b.total)}</td></tr>`;
+  `<tr${b.total < 0 ? ' style="color:var(--danger)"' : ""}><td>${escapeHtml(formatDate(b.date))}</td><td>${chBillLink(b)}</td><td class="muted">${chWhere(b.source)}</td><td>${escapeHtml(b.method)}</td><td class="muted">${escapeHtml(b.taken_by)}</td><td class="n">${b.items}</td><td class="n b">${stNumber(b.total)}</td></tr>`;
 
 // One product: every time this customer bought it.
 window.chProduct = (i) => {
@@ -219,10 +239,10 @@ window.chProduct = (i) => {
     .slice()
     .reverse();
   openModal(`<h3>${escapeHtml(p.product)} — ${escapeHtml(d.party.name)}</h3>
-    <p class="muted u-fs12">${formatQty(p.qty)} ${escapeHtml(p.unit)} in ${p.bills} bill(s), ${money(p.amount)} · ${chPeriod(d)}</p>
+    <p class="muted u-fs12">${formatQty(p.qty)} ${escapeHtml(p.unit)} in ${p.bills} bill(s), ${stMoney(p.amount)} · ${chPeriod(d)}</p>
     <div class="tablewrap" style="max-height:56vh"><table>
       <thead><tr><th>Date</th><th>Bill</th><th class="n">Quantity</th><th class="n">Price</th><th class="n">Amount</th></tr></thead>
-      <tbody>${rows.map((l) => `<tr${l.amount < 0 ? ' style="color:var(--danger)"' : ""}><td>${escapeHtml(formatDate(l.date))}</td><td>${escapeHtml(chBillNo(l))}</td><td class="n">${formatQty(l.qty)}</td><td class="n">${l.price == null ? "" : formatNumber(l.price)}</td><td class="n">${formatNumber(l.amount)}</td></tr>`).join("")}</tbody>
+      <tbody>${rows.map((l) => `<tr${l.amount < 0 ? ' style="color:var(--danger)"' : ""}><td>${escapeHtml(formatDate(l.date))}</td><td>${escapeHtml(chBillNo(l))}</td><td class="n">${formatQty(l.qty)}</td><td class="n">${l.price == null ? "" : stNumber(l.price)}</td><td class="n">${stNumber(l.amount)}</td></tr>`).join("")}</tbody>
     </table></div>
     <div class="sb u-mt10"><span></span><button class="btn sec" onclick="closeModal()">Close</button></div>`);
 };

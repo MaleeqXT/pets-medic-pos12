@@ -24,6 +24,7 @@ ownerPages.Reports = (v) => {
       `<div>
           ${subs.length ? `<div class="seg groups" id="rg">${subs.map((x) => `<button class="${x === sub ? "on" : ""}" data-g="${x[0]}" onclick="rTab='${x[2][0][0]}';render()">${x[1]}</button>`).join("")}</div>` : ""}
           <div class="pills" id="rt"${tabs.length < 2 ? " hidden" : ""}>${tabs.map((t) => `<button class="${t[0] === rTab ? "on" : ""}" data-r="${t[0]}">${t[1]}</button>`).join("")}</div>
+          ${g0[0] === "sales" ? '<div class="flex u-mt6" style="justify-content:flex-end"><button class="btn sm sec" id="salesRefresh" onclick="refreshSalesPage(this)">Refresh</button></div>' : ""}
           <div id="rb"></div>
         </div>`,
     ),
@@ -40,6 +41,27 @@ ownerPages.Reports = (v) => {
   );
   reportPages[rTab](box);
 };
+async function refreshSalesPage(button) {
+  if (!button || button.disabled) return;
+  const tab = rTab;
+  button.disabled = true;
+  try {
+    await refresh();
+    if (!button.isConnected || tab !== rTab) return;
+    const bar = document.querySelector("#rb .pbar[data-f]");
+    if (bar) pbGo(bar);
+    else if (tab === "payplan" && document.getElementById("ppb")) ppRun();
+    else if (tab === "custhist") document.getElementById("chgo").click();
+    else reportPages[tab](document.getElementById("rb"));
+  } finally {
+    button.disabled = false;
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !document.querySelector("#modalbg.show, #xp.on") &&
+      !document.querySelector("#rb input:focus, #rb select:focus") && ["sales","opd","company","insights"].includes(rTab))
+    refreshSalesPage(document.getElementById("salesRefresh"));
+});
 // Reports in four groups, so the owner picks a subject first, then the report.
 // [key, pill label, business it belongs to (none = both)]
 const REPORT_GROUPS = [
@@ -135,8 +157,17 @@ function pbGo(elm) {
   const b = elm.closest(".pbar");
   const f = document.getElementById(b.dataset.f),
     t = document.getElementById(b.dataset.t);
+  if (["salesRun", "compRun", "opdRun", "bankRun"].includes(b.dataset.fn)) {
+    for (const input of [f, t]) {
+      input.required = true;
+      if (!input.reportValidity()) return;
+    }
+  }
   if (f.value && t.value && f.value > t.value) [f.value, t.value] = [t.value, f.value];
-  if (f.value && t.value) PBAR = { from: f.value, to: t.value };
+  if (f.value && t.value) {
+    PBAR = { from: f.value, to: t.value };
+    if (["plRun", "cashFlowRun"].includes(b.dataset.fn)) stDay = t.value;
+  }
   b.querySelectorAll(".pquick button").forEach((q) =>
     q.classList.toggle("on", pbIs(q.dataset.q, f.value, t.value)),
   );
@@ -158,13 +189,18 @@ const dateStepper = (inputAttrs, go, label = "") =>
       <input type="date" ${inputAttrs} max="${today()}" aria-label="${label || "Date"}">
       <button type="button" class="dsb" title="Day after" aria-label="Day after" onclick="${go(1)}">${icon("chevron-right")}</button>
     </div><button type="button" class="btn sec sm dtoday" onclick="${go(null)}">Today</button></div></div>`;
-const dayBar = (id, fn, label = "Date") =>
+const dayBar = (id, fn, label = "Date", date = today()) =>
   `<div class="pbar day" data-d="${id}" data-fn="${fn}">
-      ${dateStepper(`id="${id}" value="${today()}" onchange="if(this.value)pbDay(this,0)"`, (n) => `pbDay(this,${n})`, label)}
+      ${dateStepper(`id="${id}" value="${date > today() ? today() : date}" onchange="pbDay(this,0)"`, (n) => `pbDay(this,${n})`, label)}
     </div>`;
 function pbDay(elm, n) {
   const b = elm.closest(".pbar"),
     inp = document.getElementById(b.dataset.d);
+  if (n === 0 && !inp.value) {
+    inp.required = true;
+    inp.reportValidity();
+    return;
+  }
   let d = n === null ? today() : addDays(inp.value || today(), n);
   if (d > today()) d = today();
   inp.value = d;
@@ -338,29 +374,38 @@ reportPages.pl = (box) => {
 window.plRun = async () => {
   const f = document.getElementById("pf").value,
     t = document.getElementById("pt").value,
-    a = await loadAccounts(f, t);
+    a = await stRead("plo", "accounts", { from: f, to: t });
+  if (!a) return;
   const cats = Object.entries(a.expenseByCat || {}).sort((x, y) => y[1] - x[1]);
   const rows = [
-    ["Retail sales", formatNumber(a.retailRev)],
-    ["OPD medicines", formatNumber(a.opdPR)],
-    ["OPD services & consultation", formatNumber(a.svcRev)],
-    ["Total revenue", formatNumber(a.revenue)],
-    ["Cost of goods sold", formatNumber(-a.cogs)],
-    ["Inventory adjustments", formatNumber(a.adjVal)],
-    ["Gross profit", formatNumber(a.grossProfit)],
-    ["Other income", formatNumber(a.otherIncome)],
-    ...cats.map(([c, x]) => ["  " + c, formatNumber(-x)]),
-    ["Operating expenses", formatNumber(-a.expenses)],
-    ["NET PROFIT", formatNumber(a.netProfit)],
+    ["Retail sales", stNumber(a.retailRev)],
+    ["OPD medicines", stNumber(a.opdPR)],
+    ["OPD services & consultation", stNumber(a.svcRev)],
+    ["Total revenue", stNumber(a.revenue)],
+    ["Cost of goods sold", stNumber(-a.cogs)],
+    ["Inventory adjustments", stNumber(a.adjVal)],
+    ["Gross profit", stNumber(a.grossProfit)],
+    ["Other income", stNumber(a.otherIncome)],
+    ...cats.map(([c, x]) => ["  " + c, stNumber(-x)]),
+    ["Operating expenses", stNumber(-a.expenses)],
+    ["NET PROFIT", stNumber(a.netProfit)],
   ];
-  setReport(
+  stReport(
     "Profit and Loss",
     ["Line", "Amount"],
     rows,
     f + " to " + t + (bizF ? "   " + bizName(bizF) : ""),
   );
-  const r = (l, x, c = "") =>
-    `<div class="acct ${c}"><span>${l}</span><span class="${x < 0 ? "neg" : ""}">${formatNumber(x)}</span>
+  const income = ["revenue:retail", "revenue:opd", "revenue:opd_products"];
+  const gross = [...income, "cogs", "stock_adjust"];
+  const breakdown = {
+    "Retail sales": [income[0]], "OPD services": [income[1]], "OPD medicines": [income[2]],
+    "Total revenue": income, "Cost of products sold": ["cogs"], "Inventory adjustments": ["stock_adjust"],
+    "Gross profit": gross, "Other income (incl. discounts received)": ["revenue:other"],
+    "Operating expenses": ["expense:*"], "NET PROFIT": [...gross, "revenue:other", "expense:*"],
+  };
+  const r = (l, x, c = "", accounts = breakdown[l]) =>
+    `<div class="acct ${c}"><span>${stTrace(l, accounts, t, f, "cr")}</span><span class="${x < 0 ? "neg" : ""}">${stNumber(x)}</span>
       </div>`;
   document.getElementById("plo").innerHTML =
     expBar("Profit and Loss") +
@@ -368,43 +413,53 @@ window.plRun = async () => {
         <div class="b">Income</div>${r("Retail sales", a.retailRev)}${r("OPD medicines", a.opdPR)}${r("OPD services", a.svcRev)}${r("Total revenue", a.revenue, "tot")}
         <div class="b u-mt8">Cost of goods sold</div>${r("Cost of products sold", -a.cogs)}${a.adjVal !== 0 ? r("Inventory adjustments", a.adjVal) : ""}${r("Gross profit", a.grossProfit, "tot")}
     ${a.otherIncome ? r("Other income (incl. discounts received)", a.otherIncome) : ""}
-        <div class="b u-mt8">Expenses</div>${cats.map(([c, x]) => r(escapeHtml(c), -x)).join("")}${r("Operating expenses", -a.expenses, "tot")}${r("NET PROFIT", a.netProfit, "tot")}
+        <div class="b u-mt8">Expenses</div>${cats.map(([c, x]) => r(c, -x, "", ["expense:" + c])).join("")}${r("Operating expenses", -a.expenses, "tot")}${r("NET PROFIT", a.netProfit, "tot")}
         <p class="muted u-fs11">Money the owner took out (drawings) is not an expense; it is on the balance sheet.</p>
       </div>` +
     (bizF === "pets_medic" ? '<div id="tpmo" class="u-mt12"></div>' : "");
   // Clinics: the branch summary in the T.P.M format (was its own report) for the same dates.
-  if (bizF === "pets_medic") tpmRun(f, t, "tpmo");
+  if (bizF === "pets_medic") tpmRun(f, t, "tpmo", a);
 };
 
-reportPages.bs = async (box) => {
-  const a = await loadAccounts(),
-    re = a.retained;
+reportPages.bs = (box) => {
+  box.innerHTML = `<div class="card">${stAsOf("bst", "bsRun")}<div id="bso"></div></div>`;
+  bsRun();
+};
+window.bsRun = async () => {
+  const to = document.getElementById("bst").value;
+  const a = await stRead("bso", "accounts", { to });
+  if (!a) return;
+  const box = document.getElementById("bso");
+  const re = a.retained;
   const moneyRows = Object.entries(a.money || {}).filter((e) => e[1]);
   const equity = a.capital - a.drawings + re;
-  setReport(
+  stReport(
     "Balance Sheet",
     ["Item", "Amount"],
     [
-      ...moneyRows.map(([m, x]) => [m, formatNumber(x)]),
-      ["Inventory", formatNumber(a.inv)],
-      ["Receivable", formatNumber(a.ar)],
-      ["Advance to suppliers", formatNumber(a.supAdv)],
-      ["Salary advances to staff", formatNumber(a.staffAdv)],
-      ["Due from other business", formatNumber(a.dueFrom)],
-      ["Total assets", formatNumber(a.assets)],
-      ["Payable", formatNumber(a.ap)],
-      ["Advance from customers", formatNumber(a.custAdv)],
-      ["Due to other business", formatNumber(a.dueTo)],
-      ["Opening capital", formatNumber(a.capital)],
-      ["Less drawings", formatNumber(-a.drawings)],
-      ["Retained earnings", formatNumber(re)],
-      ["Total liab+equity", formatNumber(a.liabilities + equity)],
+      ...moneyRows.map(([m, x]) => [m, stNumber(x)]),
+      ["Inventory", stNumber(a.inv)],
+      ["Receivable", stNumber(a.ar)],
+      ["Advance to suppliers", stNumber(a.supAdv)],
+      ["Salary advances to staff", stNumber(a.staffAdv)],
+      ["Due from other business", stNumber(a.dueFrom)],
+      ["Stock sent to other branches", stNumber(a.branchDue)],
+      ["Total assets", stNumber(a.assets)],
+      ["Payable", stNumber(a.ap)],
+      ["Advance from customers", stNumber(a.custAdv)],
+      ["Owed to staff", stNumber(a.owedStaff)],
+      ["Stock received from other branches", stNumber(a.branchOwed)],
+      ["Due to other business", stNumber(a.dueTo)],
+      ["Opening capital", stNumber(a.capital)],
+      ["Less drawings", stNumber(-a.drawings)],
+      ["Retained earnings", stNumber(re)],
+      ["Total liab+equity", stNumber(a.liabilities + equity)],
     ],
-    "As of " + today() + (bizF ? "   " + bizName(bizF) : ""),
+    "As of " + to + (bizF ? "   " + bizName(bizF) : ""),
   );
   const line = (l, x, show = true) =>
     show
-      ? `<div class="acct"><span>${l}</span><span class="${x < 0 ? "neg" : ""}">${formatNumber(x)}</span>
+      ? `<div class="acct"><span>${l}</span><span class="${x < 0 ? "neg" : ""}">${stNumber(x)}</span>
         </div>`
       : "";
   box.innerHTML =
@@ -412,20 +467,20 @@ reportPages.bs = async (box) => {
     `<div class="card">
         <div class="bs">
           <div>
-            <div class="b">Assets</div>${moneyRows.map(([m, x]) => line(escapeHtml(m), x)).join("") || line("Cash", 0)}${line("Inventory (at cost)", a.inv)}${line("Accounts receivable", a.ar)}
+            <div class="b">Assets</div>${moneyRows.map(([m, x]) => line(stTrace(m, ["money:" + m], to), x)).join("") || line("Cash", 0)}${line(stTrace("Inventory (at cost)", ["inventory"], to), a.inv)}${line("Accounts receivable", a.ar)}
       ${line("Advance paid to suppliers", a.supAdv, a.supAdv > 0)}${line("Salary advances to staff", a.staffAdv, a.staffAdv > 0)}${line(bizF ? "Owed to us by the other business" : "Between the businesses (net)", a.dueFrom, a.dueFrom > 0)}${line("Stock sent to other branches", a.branchDue, a.branchDue > 0)}
-            <div class="acct tot"><span>Total assets</span><span>${formatNumber(a.assets)}</span>
+            <div class="acct tot"><span>Total assets</span><span>${stNumber(a.assets)}</span>
             </div>
           </div>
           <div>
             <div class="b">Liabilities &amp; Equity</div>${line("Accounts payable", a.ap)}${line("Advance from customers", a.custAdv, a.custAdv > 0)}${line("Owed to staff", a.owedStaff, a.owedStaff > 0)}
       ${line(bizF ? "Owed by us to the other business" : "Between the businesses (net)", a.dueTo, a.dueTo > 0)}${line("Stock received from other branches", a.branchOwed, a.branchOwed > 0)}
-      ${line("Opening capital", a.capital)}${line("Less: drawings (owner took out)", -a.drawings, a.drawings !== 0)}${line("Retained earnings", re)}
-            <div class="acct tot"><span>Total liab. &amp; equity</span><span>${formatNumber(a.liabilities + equity)}</span>
+      ${line("Opening capital", a.capital)}${line("Less: drawings (owner took out)", -a.drawings, a.drawings !== 0)}${line(stTrace("Retained earnings", ["revenue:*", "expense:*", "stock_adjust", "cogs"], to, undefined, "cr"), re)}
+            <div class="acct tot"><span>Total liab. &amp; equity</span><span>${stNumber(a.liabilities + equity)}</span>
             </div>
           </div>
         </div>
-        <p class="u-mt8">${Math.abs(a.difference) < 1 ? `<span class="chip ok">${icon("check-lg")} Balanced</span>` : '<span class="chip danger">Off by ' + formatNumber(a.difference) + "</span>"} <span class="muted u-fs11">Opening balances are set in Settings.</span></p>
+        <p class="u-mt8">${Math.abs(a.difference) < 0.005 ? `<span class="chip ok">${icon("check-lg")} Balanced</span>` : '<span class="chip danger">Off by ' + stNumber(a.difference) + "</span>"} <span class="muted u-fs11">Opening balances are set in Settings.</span></p>
       </div>`;
 };
 
@@ -467,13 +522,14 @@ function monthEnd(ym) {
 const percentChange = (a, b) =>
   !b ? (a ? "new" : "—") : (((a - b) / Math.abs(b)) * 100).toFixed(1) + "%";
 // Month by month (with Retail Plus months): drawn at the bottom of Insights & forecast.
+let trendMonths = 12, trendDate = "", trendHistory = true;
 function trendCard(box) {
   box.innerHTML = `<div class="card">
       <h3>${icon("bar-chart")} Month by month</h3>
       <div class="row">
-        <div class="fld sm"><label>Up to</label><input id="trt" type="date" value="${today()}"></div>
-        <div class="fld xs"><label>Months</label><input id="trn" type="number" value="12" min="2" max="36"></div>
-        <div class="fld" style="flex:0 0 auto"><label>&nbsp;</label><label class="flex u-fs12"><input type="checkbox" id="trh" checked class="u-w-auto"> include Retail Plus history</label>
+        <div class="fld sm"><label>Up to</label><input id="trt" type="date" required max="${today()}" value="${trendDate || today()}" onchange="trendRun()"></div>
+        <div class="fld xs"><label>Months</label><input id="trn" type="number" required value="${trendMonths}" onkeydown="if(event.key==='Enter')trendRun()" min="2" max="36"></div>
+        <div class="fld" style="flex:0 0 auto"><label>&nbsp;</label><label class="flex u-fs12"><input type="checkbox" id="trh" ${trendHistory ? "checked" : ""} onchange="trendRun()" class="u-w-auto"> include Retail Plus history</label>
         </div>
         <div class="fld xs u-self-end"><button class="btn sm" onclick="trendRun()">Show</button>
         </div>
@@ -483,18 +539,28 @@ function trendCard(box) {
   trendRun();
 }
 window.trendRun = async () => {
-  const to = document.getElementById("trt").value,
-    months = Math.max(2, Math.min(36, +document.getElementById("trn").value || 12));
+  const output = document.getElementById("tro");
+  const date = document.getElementById("trt"), count = document.getElementById("trn");
+  const request = Symbol();
+  output.request = request;
+  if (!date.reportValidity() || !count.reportValidity()) {
+    output.textContent = "Select a valid date and 2 to 36 months.";
+    return;
+  }
+  const to = trendDate = date.value, months = trendMonths = +count.value;
+  trendHistory = document.getElementById("trh").checked;
+  output.textContent = "Loading monthly totals…";
   const res = await call("monthly", { to, months, business: bizF || undefined });
-  if (!res) return;
-  const byMonth = new Map();
-  if (document.getElementById("trh").checked && res.history)
-    for (const h of res.history.months) byMonth.set(h.month, { ...h, src: "Retail Plus" });
-  // A month the new app has activity for replaces the Retail Plus figure for that month.
-  for (const m of res.app)
-    if (m.revenue || m.expenses || m.purchases || m.recovered)
-      byMonth.set(m.month, { ...m, src: "This app" });
-  const list = [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month)).slice(-months);
+  if (!output.isConnected || output.request !== request) return;
+  if (!res) { output.textContent = "Could not load totals. Press Show to retry."; return; }
+  const history = new Map((trendHistory && res.history ? res.history.months : []).map((h) => [h.month, h]));
+  const list = res.app.map((m) => {
+    const hasData = m.revenue || m.sales || m.opd || m.grossProfit || m.expenses || m.netProfit ||
+      m.purchases || m.recovered || m.supplierPaid || m.salesBills || m.opdVisits;
+    return !hasData && history.has(m.month)
+      ? { ...history.get(m.month), src: "Retail Plus" }
+      : { ...m, src: "This app" };
+  });
   const cols = [
     ["sales", "Sales"],
     ["opd", "OPD"],
@@ -506,23 +572,23 @@ window.trendRun = async () => {
     ["supplierPaid", "Supplier paid"],
   ];
   const val = (m, k) => (m[k] == null ? null : m[k]);
-  setReport(
+  stReport(
     "Monthly trend",
     ["Month", "Source", ...cols.map((c) => c[1])],
     list.map((m) => [
       m.month,
       m.src,
-      ...cols.map(([k]) => (val(m, k) == null ? "" : formatNumber(m[k]))),
+      ...cols.map(([k]) => (val(m, k) == null ? "" : stNumber(m[k]))),
     ]),
-    bizF ? bizName(bizF) : "Both businesses",
+    `${stSub()} · ${months} months through ${formatDate(to)}`,
   );
   const max = Math.max(1, ...list.map((m) => (m.sales || 0) + (m.opd || 0)));
   const bars = list
     .map((m) => {
       const v = (m.sales || 0) + (m.opd || 0);
-      return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0" title="${escapeHtml(m.month)}: ${formatNumber(v)}">
-          <div style="font-size:10px" class="muted">${v >= 1e5 ? (v / 1e5).toFixed(1) + "L" : formatNumber(Math.round(v / 1000)) + "k"}</div>
-          <div style="width:70%;height:${Math.round((v / max) * 140)}px;background:${m.src === "Retail Plus" ? "#9fb7cf" : "var(--brand)"};border-radius:3px 3px 0 0"></div>
+      return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:54px" title="${escapeHtml(m.month)}: ${stNumber(v)}">
+          <div style="font-size:10px" class="muted">${v >= 1e5 ? (v / 1e5).toFixed(1) + "L" : shortAmt(v)}</div>
+          <div style="width:70%;height:${Math.max(0, Math.round((v / max) * 140))}px;background:${m.src === "Retail Plus" ? "#9fb7cf" : "var(--brand)"};border-radius:3px 3px 0 0"></div>
           <div style="font-size:10px">${escapeHtml(m.month.slice(2))}</div>
         </div>`;
     })
@@ -530,11 +596,11 @@ window.trendRun = async () => {
   const hist = res.history
     ? `Retail Plus history: ${escapeHtml(res.history.sources.join(", "))}`
     : `No Retail Plus history imported yet: Settings → Retail Plus history.`;
-  document.getElementById("tro").innerHTML =
+  output.innerHTML =
     expBar("Monthly trend") +
     `<div class="card">
         <h3>Sales + OPD per month <span class="chip">grey = Retail Plus</span> <span class="chip ok">green = this app</span></h3>
-        <div style="display:flex;align-items:flex-end;gap:4px;height:180px;border-bottom:1px solid var(--line)">${bars || '<div class="empty">No months yet</div>'}</div>
+        <div style="display:flex;align-items:flex-end;gap:4px;overflow-x:auto;height:200px;border-bottom:1px solid var(--line)">${bars || '<div class="empty">No months yet</div>'}</div>
       </div>
       <div class="tablewrap">
         <table>
@@ -556,7 +622,7 @@ window.trendRun = async () => {
                     ? ' <span class="pos">▲</span>'
                     : ' <span class="neg">▼</span>'
                   : "";
-              return `<td class="n">${v == null ? '<span class="muted">—</span>' : formatNumber(v) + arrow}</td>`;
+              return `<td class="n">${v == null ? '<span class="muted">—</span>' : stNumber(v) + arrow}</td>`;
             })
             .join("")}</tr>`,
       )
@@ -948,18 +1014,33 @@ window.histTableRun = async (offset) => {
 };
 
 reportPages.sales = (box) => {
-  box.innerHTML = `<div class="card">${range("sf", "st", "salesRun")}<div id="so"></div></div>`;
+  box.innerHTML = `<div class="card">${range("sf", "st", "salesRun")}
+    <div class="row u-mt8">
+      <div class="fld"><label>Find sale</label><input id="saleQuery" type="search" placeholder="Bill, customer, product or code" oninput="salesRun()"></div>
+      <div class="fld sm"><label>Entry</label><select id="saleKind" onchange="salesRun()"><option value="">All entries</option><option value="sale">Sales</option><option value="return">Returns</option><option value="reversal">Reversals</option></select></div>
+      <div class="fld sm"><label>Payment</label><select id="saleMethod" onchange="salesRun()"><option value="">All methods</option>${[...new Set(bizRows(appData.sales).map(s=>s.mop).filter(Boolean))].map(m=>`<option>${escapeHtml(m)}</option>`).join("")}</select></div>
+      <button class="btn sm sec u-self-end" id="saleClear" onclick="for(const id of ['saleQuery','saleKind','saleMethod'])document.getElementById(id).value='';salesRun()">Clear</button>
+    </div><div id="so"></div></div>`;
   salesRun();
 };
 window.salesRun = () => {
   const f = document.getElementById("sf").value,
     t = document.getElementById("st").value,
-    list = bizRows(appData.sales).filter((s) => s.date >= f && s.date <= t);
+    query = document.getElementById("saleQuery").value.trim().toLowerCase(),
+    kind = document.getElementById("saleKind").value,
+    method = document.getElementById("saleMethod").value;
+  const list = bizRows(appData.sales).filter((s) => {
+    if (s.date < f || s.date > t || (method && s.mop !== method)) return false;
+    if (kind && kind !== (s.isReversal ? "reversal" : s.isReturn ? "return" : "sale")) return false;
+    return !query || [entryTag(s), "#" + s.id, custName(s.customerId), s.note,
+      ...s.lines.map(l => prod(l.productId)).flatMap(p => [p?.code, p?.name])]
+      .some(v => String(v || "").toLowerCase().includes(query));
+  });
   const rev = list.reduce((a, s) => a + saleRev(s), 0),
     cog = list.reduce((a, s) => a + saleCOGS(s), 0);
-  setReport(
+  stReport(
     "Sales",
-    ["Date", "Entry", "Customer", "Total", "Profit", "Pay"],
+    ["Date", "Entry", "Customer", "Total", "Profit", "Pay", "Time", "Note"],
     list
       .slice()
       .reverse()
@@ -967,17 +1048,17 @@ window.salesRun = () => {
         s.date,
         entryTag(s),
         custName(s.customerId),
-        formatNumber(saleRev(s)),
-        formatNumber(saleRev(s) - saleCOGS(s)),
-        s.isReversal ? "REVERSAL" : s.mop,
+        stNumber(saleRev(s)),
+        stNumber(saleRev(s) - saleCOGS(s)),
+        s.isReversal ? "REVERSAL" : s.mop, s.time, s.note,
       ]),
-    f + " to " + t + "   Sales " + formatNumber(rev) + "  Profit " + formatNumber(rev - cog),
+    `${stSub()} · ${f} to ${t} · ${[kind,method,query].filter(Boolean).join(" ")}   Sales ` + stNumber(rev) + "  Profit " + stNumber(rev - cog),
   );
-  const days = Math.round((new Date(t) - new Date(f)) / 864e5) + 1;
+
   document.getElementById("so").innerHTML =
-    insightStrip(days, "period", 3) +
+    `<div class="sb u-mt8"><b>${list.length} entries · ${formatDate(f)} – ${formatDate(t)}</b><button class="btn sm sec" onclick="document.querySelector('#rt [data-r=insights]').click()">Insights &amp; forecast</button></div>` +
     expBar("Sales") +
-    `<div class="flex" style="justify-content:flex-end;gap:16px;padding:4px"><span>Sales: <b>${money(rev)}</b></span><span>Profit: <b>${money(rev - cog)}</b></span>
+    `<div class="flex" style="justify-content:flex-end;gap:16px;padding:4px"><span>Sales: <b>${stMoney(rev)}</b></span><span>Profit: <b>${stMoney(rev - cog)}</b></span>
       </div>
       <div class="tablewrap">
         <table>
@@ -991,7 +1072,7 @@ window.salesRun = () => {
               .reverse()
               .map(
                 (s) =>
-                  `<tr${revStyle(s)}><td>${xpDay(s.date, formatDate(s.date))} ${escapeHtml(s.time)}</td><td>${xpRec(s.table || "sales", s.id, escapeHtml(entryTag(s)))}</td><td>${escapeHtml(custName(s.customerId))}${s.isReversal || s.isReturn ? " — " + escapeHtml(s.note) : ""}</td><td class="n">${formatNumber(saleRev(s))}</td><td class="n">${formatNumber(saleRev(s) - saleCOGS(s))}</td><td>${s.isReversal ? '<span class="chip danger">reversal</span>' : escapeHtml(s.mop)}</td>
+                  `<tr${revStyle(s)}><td>${xpDay(s.date, formatDate(s.date))} ${escapeHtml(s.time)}</td><td>${xpRec(s.table || "sales", s.id, escapeHtml(entryTag(s)))}</td><td>${escapeHtml(custName(s.customerId))}${s.isReversal || s.isReturn ? " — " + escapeHtml(s.note) : ""}</td><td class="n">${stNumber(saleRev(s))}</td><td class="n">${stNumber(saleRev(s) - saleCOGS(s))}</td><td>${s.isReversal ? '<span class="chip danger">reversal</span>' : escapeHtml(s.mop)}</td>
               </tr>`,
               )
               .join("") || '<tr><td colspan=6 class="empty">No sales</td></tr>'
@@ -1007,7 +1088,7 @@ reportPages.company = (box) => {
 window.compRun = () => {
   const f = document.getElementById("cf").value,
     t = document.getElementById("ct").value;
-  const map = {};
+  const map = Object.create(null);
   const add = (pid, quantity, amt) => {
     const p = prod(pid);
     const co = (p && p.company) || "(none)";
@@ -1017,21 +1098,21 @@ window.compRun = () => {
   };
   bizRows(appData.sales)
     .filter((s) => s.date >= f && s.date <= t)
-    .forEach((s) => s.lines.forEach((l) => add(l.productId, l.qtyBase, l.amount)));
+    .forEach((s) => netSaleLines(s).forEach((l) => add(l.productId, l.qtyBase, l.amount)));
   bizRows(appData.opd)
     .filter((o) => o.date >= f && o.date <= t)
     .forEach((o) => (o.products || []).forEach((l) => add(l.productId, l.qtyBase, l.amount)));
   const rows = Object.entries(map).sort((a, b) => b[1].amt - a[1].amt);
   const tot = rows.reduce((a, r) => a + r[1].amt, 0);
-  setReport(
+  stReport(
     "Sales by company",
     ["Company", "Qty", "Amount"],
-    rows.map((r) => [r[0], formatQty(r[1].qty), formatNumber(r[1].amt)]),
-    f + " to " + t + "   Total " + formatNumber(tot),
+    rows.map((r) => [r[0], formatQty(r[1].qty), stNumber(r[1].amt)]),
+    f + " to " + t + "   Total " + stNumber(tot),
   );
   document.getElementById("co").innerHTML =
     expBar("Sales by company") +
-    `<p class="muted u-fs11">Line amounts before any whole-bill discount.</p>
+    `<p class="muted u-fs11">Net sales after discounts and returns.</p>
       <div class="tablewrap">
         <table>
           <thead>
@@ -1043,12 +1124,12 @@ window.compRun = () => {
               .map(
                 (
                   r,
-                ) => `<tr><td>${escapeHtml(r[0])}</td><td class="n">${formatQty(r[1].qty)}</td><td class="n">${formatNumber(r[1].amt)}</td>
+                ) => `<tr><td>${escapeHtml(r[0])}</td><td class="n">${formatQty(r[1].qty)}</td><td class="n">${stNumber(r[1].amt)}</td>
       </tr>`,
               )
               .join("") || '<tr><td colspan=3 class="empty">No sales</td></tr>'
           }
-            <tr class="b"><td>Total</td><td></td><td class="n">${formatNumber(tot)}</td>
+            <tr class="b"><td>Total</td><td></td><td class="n">${stNumber(tot)}</td>
             </tr>
           </tbody>
         </table>
@@ -1065,31 +1146,31 @@ window.opdRun = () => {
   const list = bizRows(appData.opd)
     .filter((o) => o.date >= f && o.date <= t)
     .reverse();
-  const byDoc = {},
-    bySvc = {};
+  const byDoc = Object.create(null),
+    bySvc = Object.create(null);
   list.forEach((o) => {
     const d = o.doctor || "—";
     byDoc[d] = (byDoc[d] || 0) + opdTotal(o);
     o.services.forEach((s) => (bySvc[s.name] = (bySvc[s.name] || 0) + s.fee));
     if (opdProdRev(o)) bySvc["Medicines"] = (bySvc["Medicines"] || 0) + opdProdRev(o);
   });
-  setReport(
+  stReport(
     "OPD",
     ["Date", "Patient", "Doctor", "Services", "Pay", "Total"],
     list.map((o) => [
       o.date,
       o.patientName || "walk-in",
       o.doctor,
-      o.services.map((s) => s.name).join(" + "),
+      [...o.services.map((s) => s.name), ...(o.products.length ? ["Medicines"] : [])].join(" + "),
       o.isReversal ? "REVERSAL" : o.mop,
-      formatNumber(opdTotal(o)),
+      stNumber(opdTotal(o)),
     ]),
     f + " to " + t,
   );
   const tbl = (obj) =>
     `<table><tbody>${
       Object.entries(obj)
-        .map(([d, x]) => `<tr><td>${escapeHtml(d)}</td><td class="n">${formatNumber(x)}</td></tr>`)
+        .map(([d, x]) => `<tr><td>${escapeHtml(d)}</td><td class="n">${stNumber(x)}</td></tr>`)
         .join("") || '<tr><td class="muted">none</td></tr>'
     }</tbody></table>`;
   document.getElementById("opo").innerHTML =
@@ -1103,7 +1184,7 @@ window.opdRun = () => {
         </div>
       </div>
       <div class="card">
-        <h3>Visits</h3>
+        <h3>Visits · ${stMoney(list.reduce((sum,o) => sum + opdTotal(o),0))}</h3>
         <div class="tablewrap">
           <table>
             <thead>
@@ -1115,7 +1196,7 @@ window.opdRun = () => {
                 .map(
                   (
                     o,
-                  ) => `<tr${revStyle(o)}><td>${xpDay(o.date, formatDate(o.date))}</td><td>${xpRec("opd", o.id, escapeHtml(o.patientName || "walk-in"))}</td><td>${escapeHtml(o.doctor)}</td><td>${escapeHtml(o.services.map((s) => s.name).join(" + "))}${o.products.length ? " + medicines" : ""}</td><td>${o.isReversal ? '<span class="chip danger">reversal</span>' : escapeHtml(o.mop)}</td><td class="n">${formatNumber(opdTotal(o))}</td>
+                  ) => `<tr${revStyle(o)}><td>${xpDay(o.date, formatDate(o.date))}</td><td>${xpRec("opd", o.id, escapeHtml(o.patientName || "walk-in"))}</td><td>${escapeHtml(o.doctor)}</td><td>${escapeHtml(o.services.map((s) => s.name).join(" + "))}${o.products.length ? " + medicines" : ""}</td><td>${o.isReversal ? '<span class="chip danger">reversal</span>' : escapeHtml(o.mop)}</td><td class="n">${stNumber(opdTotal(o))}</td>
       </tr>`,
                 )
                 .join("") || '<tr><td colspan=6 class="empty">none</td></tr>'
@@ -1284,36 +1365,29 @@ window.cashRun = () => {
 };
 
 // Clinics branch summary in the T.P.M format, drawn under Profit & loss for the same dates.
-window.tpmRun = async (f, t, outId) => {
-  const a = await loadAccounts(f, t);
-  const retail = a.retailRev,
-    opd = a.svcRev + a.opdPR;
-  const fixed = appData.settings.fixedCats || [];
-  const isFixed = (c) => fixed.some((fc) => c.toLowerCase().includes(fc.toLowerCase()));
-  const exps = bizRows(appData.expenses).filter((e) => e.date >= f && e.date <= t);
-  const dailyExp = exps.filter((e) => !isFixed(e.cat)).reduce((x, e) => x + e.amount, 0);
-  const fixedBreak = {};
-  fixed.forEach(
-    (fc) =>
-      (fixedBreak[fc] = exps
-        .filter((e) => e.cat.toLowerCase().includes(fc.toLowerCase()))
-        .reduce((x, e) => x + e.amount, 0)),
-  );
-  const supPay = bizRows(appData.payments)
-    .filter((p) => p.direction === "out" && p.date >= f && p.date <= t)
-    .reduce((x, p) => x + p.amount, 0);
+window.tpmRun = (f, t, outId, a) => {
+  const retail = a.retailRev, opd = a.svcRev + a.opdPR;
+  const fixed = [...new Set((appData.settings.fixedCats || []).filter(Boolean))];
+  const fixedBreak = Object.fromEntries(fixed.map((name) => [name, 0]));
+  let dailyExp = 0;
+  for (const [category, amount] of Object.entries(a.expenseByCat)) {
+    const head = fixed.find((name) => category.toLowerCase().includes(name.toLowerCase()));
+    if (head) fixedBreak[head] += amount;
+    else dailyExp += amount;
+  }
+  const supPay = a.supplierPaid;
   const totalSale = retail + opd - a.expenses;
   const rows = [
-    ["OPD Sale", formatNumber(opd)],
-    ["Food & Acc. Sale", formatNumber(retail)],
-    ["Daily Expense", formatNumber(dailyExp)],
-    ...fixed.map((fc) => [fc, formatNumber(fixedBreak[fc])]),
-    ["Supplier Payment", formatNumber(supPay)],
-    ["Cash & wallets in hand", formatNumber(a.cash)],
-    ["Total Branch Sale", formatNumber(totalSale)],
-    ["Over All Profit", formatNumber(a.netProfit)],
+    ["OPD Sale", stNumber(opd)],
+    ["Food & Acc. Sale", stNumber(retail)],
+    ["Daily Expense", stNumber(dailyExp)],
+    ...fixed.map((fc) => [fc, stNumber(fixedBreak[fc])]),
+    ["Supplier Payment", stNumber(supPay)],
+    ["Cash & wallets in hand", stNumber(a.cash)],
+    ["Total Branch Sale", stNumber(totalSale)],
+    ["Over All Profit", stNumber(a.netProfit)],
   ];
-  setReport(
+  stReport(
     "Monthly T.P.M",
     ["Head", "Amount"],
     rows,
@@ -1324,11 +1398,11 @@ window.tpmRun = async (f, t, outId) => {
   out.innerHTML =
     expBar("Monthly T.P.M") +
     `<div class="card">
-        <h3>${escapeHtml(appData.meta.branch)} — monthly summary (T.P.M format)</h3>
+        <h3>${escapeHtml(appData.meta.branch)} — T.P.M summary · ${formatDate(f)} to ${formatDate(t)}</h3>
         <table>
           <tbody>${rows
             .map(
-              (r) => `<tr><td>${r[0]}</td><td class="n b">${r[1]}</td>
+              (r) => `<tr><td>${escapeHtml(r[0])}</td><td class="n b">${r[1]}</td>
       </tr>`,
             )
             .join("")}</tbody>
@@ -1356,8 +1430,11 @@ const cellVal = (v) => (typeof v === "number" ? formatNumber(v) : escapeHtml(v ?
 window.excRun = async () => {
   const f = document.getElementById("xf").value,
     t = document.getElementById("xt").value;
+  const output = document.getElementById("xo");
+  const request = Symbol();
+  output.request = request;
   const list = await call("exceptions", { from: f, to: t, business: bizF || undefined });
-  if (!list) return;
+  if (!list || !output.isConnected || output.request !== request) return;
   const bad = list.filter((x) => x.rows.length);
   const flat = [];
   bad.forEach((x) =>
@@ -1378,7 +1455,7 @@ window.excRun = async () => {
     flat,
     f + " to " + t + (bizF ? "   " + bizName(bizF) : ""),
   );
-  document.getElementById("xo").innerHTML =
+  output.innerHTML =
     expBar("Exceptions") +
     `<div class="flex" style="flex-wrap:wrap;margin:6px 0">${list.map((x) => `<a href="#exc_${x.key}" class="chip ${x.rows.length ? "danger" : "ok"}" style="text-decoration:none;margin:2px">${escapeHtml(x.title)}: ${x.rows.length || icon("check-lg")}</a>`).join("")}</div>` +
     bad
@@ -1407,23 +1484,24 @@ window.excRun = async () => {
 async function productLedgerModal(id, from = "", to = "") {
   const L = await call("productLedger", id, { from: from || undefined, to: to || undefined });
   if (!L) return;
-  setReport(
+  stReport(
     "Stock card " + safeName(L.product.name),
-    ["Date", "Entry", "In", "Out", "Balance"],
+    ["Date", "Entry", "In", "Out", "Cost", "Balance"],
     [
-      ["", "Brought forward", "", "", formatNumber(L.broughtForward)],
+      ["", "Brought forward", "", "", "", stNumber(L.broughtForward, 9)],
       ...L.rows.map((r) => [
         r.datetime.slice(0, 16),
         r.ref,
-        r.qtyIn ? formatQty(r.qtyIn) : "",
-        r.qtyOut ? formatQty(r.qtyOut) : "",
-        formatNumber(r.balance),
+        r.qtyIn ? stNumber(r.qtyIn, 9) : "",
+        r.qtyOut ? stNumber(r.qtyOut, 9) : "",
+        r.cost,
+        stNumber(r.balance, 9),
       ]),
     ],
-    `${L.product.code}   ${from || "start"} to ${to || today()}   On hand ${formatNumber(L.balance)}`,
+    `${L.product.code}   ${from || "start"} to ${to || today()}   On hand ${stNumber(L.balance, 9)}`,
   );
   openModal(`<h3>Stock card — ${escapeHtml(L.product.name)}</h3>
-    <p class="muted u-fs12">${escapeHtml(L.product.code)} · ${escapeHtml(L.product.unit || "")} · average cost ${formatNumber(L.product.cost)} · ${escapeHtml(appData.meta.branch)}</p>
+    <p class="muted u-fs12">${escapeHtml(L.product.code)} · ${escapeHtml(L.product.unit || "")} · current average cost ${stNumber(L.product.cost)} · ${escapeHtml(appData.meta.branch)}</p>
     <div class="row">
       <div class="fld sm"><label>From</label><input id="slf" type="date" value="${from}"></div>
       <div class="fld sm"><label>To</label><input id="slt" type="date" value="${to}"></div>
@@ -1438,19 +1516,19 @@ async function productLedgerModal(id, from = "", to = "") {
           </tr>
         </thead>
         <tbody>
-          <tr class="muted"><td></td><td>Brought forward</td><td></td><td></td><td></td><td class="n">${formatNumber(L.broughtForward)}</td>
+          <tr class="muted"><td></td><td>Brought forward</td><td></td><td></td><td></td><td class="n">${stNumber(L.broughtForward, 9)}</td>
           </tr>${L.rows
             .map(
               (
                 r,
-              ) => `<tr${r.reversal ? ' style="color:var(--danger)"' : ""}><td>${escapeHtml(r.datetime.slice(0, 16))}</td><td>${escapeHtml(r.ref)}</td><td class="n pos">${r.qtyIn ? formatQty(r.qtyIn) : ""}</td><td class="n neg">${r.qtyOut ? formatQty(r.qtyOut) : ""}</td><td class="n muted">${formatNumber(r.cost)}</td><td class="n b">${formatNumber(r.balance)}</td>
+              ) => `<tr${r.reversal ? ' style="color:var(--danger)"' : ""}><td>${escapeHtml(r.datetime.slice(0, 16))}</td><td>${escapeHtml(r.ref)}</td><td class="n pos">${r.qtyIn ? stNumber(r.qtyIn, 9) : ""}</td><td class="n neg">${r.qtyOut ? stNumber(r.qtyOut, 9) : ""}</td><td class="n muted">${stNumber(r.cost)}</td><td class="n b">${stNumber(r.balance, 9)}</td>
       </tr>`,
             )
             .join("")}
         </tbody>
       </table>
     </div>
-    <div class="sb u-mt10"><span class="b">On hand: ${formatNumber(L.balance)}</span><button class="btn sec" onclick="closeModal()">Close</button>
+    <div class="sb u-mt10"><span class="b">On hand: ${stNumber(L.balance, 9)}</span><button class="btn sec" onclick="closeModal()">Close</button>
     </div>`);
 }
 
@@ -1508,27 +1586,26 @@ reportPages.ageing = async (box) => {
         reportPages.ageing(box);
       }),
   );
-  const seq = renderSeq;
+  const out = document.getElementById("ago");
   const R = await call("balancesAsOf", {
     side: ageSide,
     business: bizF || undefined,
     asOf: agDate,
   });
-  if (!R || seq !== renderSeq) return;
+  if (!out.isConnected) return;
+  if (!R) { out.textContent = "Unable to load balances. Refresh to retry."; return; }
   const W = agWords();
-  const out = document.getElementById("ago");
-  if (!out) return;
   if (R.source === "none") {
     out.innerHTML = `<div class="hint" id="agnone">${escapeHtml(R.message)}</div>`;
     return;
   }
   const books = R.source === "books";
   const title = `${W.whose} as on ${formatDate(R.asOf)}`;
-  const owing = R.rows.filter((r) => r.balance >= 0.5).sort((a, b) => b.balance - a.balance);
-  const adv = R.rows.filter((r) => r.balance <= -0.5).sort((a, b) => a.balance - b.balance);
+  const owing = R.rows.filter((r) => r.balance >= 0.005).sort((a, b) => b.balance - a.balance);
+  const adv = R.rows.filter((r) => r.balance <= -0.005).sort((a, b) => a.balance - b.balance);
   const zero = R.rows.length - owing.length - adv.length;
   // Excel / PDF: every account, zero and advance too, with its contact details
-  setReport(
+  stReport(
     title,
     [
       W.who,
@@ -1541,25 +1618,25 @@ reportPages.ageing = async (box) => {
       "Last bill",
       "Last paid",
     ],
-    [...owing, ...adv, ...R.rows.filter((r) => Math.abs(r.balance) < 0.5)].map((r) => [
+    [...owing, ...adv, ...R.rows.filter((r) => Math.abs(r.balance) < 0.005)].map((r) => [
       r.name + (r.active ? "" : " (inactive)"),
       r.phone,
       r.whatsapp,
       ...(ageSide === "ar" ? [r.farm] : []),
       r.address,
-      formatNumber(r.balance),
-      ...(books ? AG_BUCKETS.map((b) => formatNumber(r[b[0]])) : []),
+      stNumber(r.balance),
+      ...(books ? AG_BUCKETS.map((b) => stNumber(r[b[0]])) : []),
       r.lastBill ? formatDate(r.lastBill) : "",
       r.lastPaid ? formatDate(r.lastPaid) : "",
     ]),
-    `${bizName(bizF)} · as on ${formatDate(R.asOf)}${books ? "" : " · from the old Retail Plus books"} · owed ${formatNumber(R.totals.owed)}, paid ahead ${formatNumber(R.totals.advance)}`,
+    `${bizName(bizF)} · as on ${formatDate(R.asOf)}${books ? "" : " · from the old Retail Plus books"} · owed ${stNumber(R.totals.owed)}, paid ahead ${stNumber(R.totals.advance)}`,
   );
   const tot = (k) => owing.reduce((a, r) => a + r[k], 0);
   const cls = (k) => (k === "d90_plus" ? "neg b" : k === "d61_90" ? "neg" : "");
   const row = (r) =>
-    `<tr><td>${escapeHtml(r.name)}${r.phone ? `<div class="muted u-fs11">${escapeHtml(r.phone)}</div>` : ""}</td><td class="n b ${r.balance < 0 ? "neg" : ""}">${formatNumber(r.balance)}</td>${books ? AG_BUCKETS.map(([k]) => `<td class="n ${r[k] ? cls(k) : "muted"}">${r[k] ? formatNumber(r[k]) : "—"}</td>`).join("") : ""}
+    `<tr><td>${escapeHtml(r.name)}${r.phone ? `<div class="muted u-fs11">${escapeHtml(r.phone)}</div>` : ""}</td><td class="n b ${r.balance < 0 ? "neg" : ""}">${stNumber(r.balance)}</td>${books ? AG_BUCKETS.map(([k]) => `<td class="n ${r[k] ? cls(k) : "muted"}">${r[k] ? stNumber(r[k]) : "—"}</td>`).join("") : ""}
       <td>${r.lastBill ? escapeHtml(formatDate(r.lastBill)) : '<span class="muted">—</span>'}</td><td>${r.lastPaid ? escapeHtml(formatDate(r.lastPaid)) : '<span class="muted">never</span>'}</td>
-      <td class="u-nowrap"><button class="link" onclick="partyLedgerModal(${r.party_id})">statement</button>${ageSide === "ar" && books && agDate === today() ? ` <button class="link" onclick="reminderModal('balance', ${r.party_id})">${icon("chat-dots")}</button>` : ""}</td></tr>`;
+      <td class="u-nowrap"><button class="link" onclick="partyLedgerModal(${r.party_id},'', '${agDate}')">statement</button>${ageSide === "ar" && books && agDate === today() ? ` <button class="link" onclick="reminderModal('balance', ${r.party_id})">${icon("chat-dots")}</button>` : ""}</td></tr>`;
   out.innerHTML = `<div class="sb" style="margin:8px 0"><span class="muted">${R.rows.length} accounts · ${owing.length} ${ageSide === "ar" ? "owe" : "owed"} · ${adv.length} paid ahead · ${zero} at zero</span>
       <div class="exp"><button class="btn sm sec" onclick='window.__x(${JSON.stringify(title)})'>${icon("download")} Excel</button><button class="btn sm sec" onclick='window.__p(${JSON.stringify(title)})'>${icon("download")} PDF</button><button class="btn sm" id="agall" onclick="statementsModal()">${icon("file-earmark-spreadsheet")} Balances + every statement</button></div></div>
     ${books ? "" : `<div class="hint" id="agold">${icon("clock-history")} ${escapeHtml(R.message)} Accounts opened after that day show 0.</div>`}
@@ -1567,12 +1644,12 @@ reportPages.ageing = async (box) => {
       books
         ? AG_BUCKETS.map(
             ([k, l]) =>
-              `<div class="kpi ${k === "d90_plus" ? "d" : k === "d61_90" ? "w" : ""}"><div class="l">${l}</div><div class="v s">${money(tot(k))}</div></div>`,
+              `<div class="kpi ${k === "d90_plus" ? "d" : k === "d61_90" ? "w" : ""}"><div class="l">${l}</div><div class="v s">${stMoney(tot(k))}</div></div>`,
           ).join("")
         : ""
     }
-      <div class="kpi"><div class="l">${ageSide === "ar" ? "Owed to us" : "We owe"}</div><div class="v s" id="agtot">${money(R.totals.owed)}</div></div>
-      ${R.totals.advance ? `<div class="kpi"><div class="l">Paid ahead</div><div class="v s">${money(R.totals.advance)}</div></div>` : ""}
+      <div class="kpi"><div class="l">${ageSide === "ar" ? "Owed to us" : "We owe"}</div><div class="v s" id="agtot">${stMoney(R.totals.owed)}</div></div>
+      ${R.totals.advance ? `<div class="kpi"><div class="l">Paid ahead</div><div class="v s">${stMoney(R.totals.advance)}</div></div>` : ""}
     </div>
     ${books ? `<div class="hint">Payments are set against the oldest bills first, so the amounts show how old the unpaid part is. Opening balances count from the day these books started.</div>` : ""}
     <div class="tablewrap"><table id="agtable"><thead><tr><th>Name</th><th class="n">Balance</th>${books ? AG_BUCKETS.map((b) => `<th class="n">${b[1]}</th>`).join("") : ""}<th>Last bill</th><th>Last paid</th><th></th></tr></thead>
@@ -1587,7 +1664,7 @@ function statementsModal() {
   const picks = [
     ["Month of that day", agDate.slice(0, 8) + "01", agDate],
     ["Last 3 months", addDays(agDate, -91), agDate],
-    ...(cut ? [["Since the books started", cut, agDate]] : []),
+    ...(cut && cut <= agDate ? [["Since the books started", cut, agDate]] : []),
     ["Everything", "", agDate],
   ];
   openModal(`<h3>${icon("file-earmark-spreadsheet")} ${W.whose} and every statement</h3>
@@ -1602,6 +1679,8 @@ function statementsModal() {
 async function downloadStatements() {
   const from = document.getElementById("stf").value,
     to = document.getElementById("stt").value || today();
+  if (from && from > to) return toast("From must be on or before To");
+  if (to > today()) return toast("Choose a date up to today");
   const btn = document.getElementById("stgo");
   if (btn) btn.disabled = true;
   const opts = { side: ageSide, business: bizF || undefined };
@@ -1748,6 +1827,7 @@ reportPages.bank = (box) => {
   box.innerHTML = `<div class="card">
       <div class="hint">Customers who paid into the bank (recorded at Recovery with method Bank and the reference from their receipt). Give this list to the accountant instead of forwarding each receipt, to tick each reference against the bank statement. Branch files brought in to this PC are included.</div>
       ${range("bkf", "bkt", "bankRun")}
+      <input id="bankQuery" class="u-mt8" type="search" placeholder="Customer, TID, account or branch" aria-label="Filter receipts">
       <div id="bko"></div>
     </div>`;
   bankRun();
@@ -1755,10 +1835,26 @@ reportPages.bank = (box) => {
 window.bankRun = async () => {
   const from = document.getElementById("bkf").value,
     to = document.getElementById("bkt").value;
+  const output = document.getElementById("bko");
+  const token = Symbol();
+  output.request = token;
+  document.getElementById("bankQuery").oninput = null;
+  output.textContent = "Loading bank receipts…";
   const rows = await call("bankReceipts", { from, to, business: bizF || undefined });
-  if (!rows) return;
-  const total = (rows === true ? [] : rows).reduce((a, r) => a + r.amount, 0),
-    list = rows === true ? [] : rows;
+  if (!output.isConnected || output.request !== token) return;
+  if (!rows) { output.textContent = "Unable to load receipts. Press Show to retry."; return; }
+  const search = document.getElementById("bankQuery");
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const filtered = (Array.isArray(rows) ? rows : []).filter(r => !q ||
+      [r.ref, r.account, r.branch, r.customer, r.farm, r.note].some(s => String(s || "").toLowerCase().includes(q)));
+    drawBankReceipts(output, filtered, from, to, q);
+  };
+  search.oninput = draw;
+  draw();
+};
+function drawBankReceipts(output, rows, from, to, q) {
+  const list = rows, total = list.reduce((a, r) => a + r.amount, 0);
   const head = [
     "Date",
     "Business",
@@ -1770,7 +1866,7 @@ window.bankRun = async () => {
     "Branch",
     "Note",
   ];
-  setReport(
+  stReport(
     "Bank receipts",
     head,
     [
@@ -1779,20 +1875,20 @@ window.bankRun = async () => {
         bizName(r.business),
         r.customer,
         r.farm || "",
-        formatNumber(r.amount),
+        stNumber(r.amount),
         r.ref || "",
         r.account || "",
         r.branch || "",
         r.note || "",
       ]),
-      ["", "", "Total", "", formatNumber(total), "", "", "", ""],
+      ["", "", "Total", "", stNumber(total), "", "", "", ""],
     ],
-    `${formatDate(from)} to ${formatDate(to)}`,
+    `${stSub()} · ${formatDate(from)} to ${formatDate(to)}${q ? " · " + q : ""}`,
   );
   const noRef = list.filter((r) => !r.ref).length;
-  document.getElementById("bko").innerHTML =
+  output.innerHTML =
     expBar("Bank receipts") +
-    `<div class="sb u-m-6-0"><span>${list.length} receipt(s)${noRef ? ` · <span class="chip warn">${noRef} without a reference (entered before this was added)</span>` : ""}</span><span class="b">Total ${money(total)}</span>
+    `<div class="sb u-m-6-0"><span>${list.length} receipt(s)${noRef ? ` · <span class="chip warn">${noRef} without a reference (entered before this was added)</span>` : ""}</span><span class="b">Total ${stMoney(total)}</span>
       </div>
     ${
       list.length
@@ -1807,24 +1903,27 @@ window.bankRun = async () => {
       .map(
         (
           r,
-        ) => `<tr><td>${escapeHtml(formatDate(r.date))}</td><td class="muted">${escapeHtml(bizName(r.business))}</td><td>${escapeHtml(r.customer)}</td><td class="muted">${escapeHtml(r.farm || "")}</td><td class="n b">${formatNumber(r.amount)}</td><td>${escapeHtml(r.ref || "—")}</td><td class="muted">${escapeHtml(r.account || "")}</td><td class="muted">${escapeHtml(r.branch || "")}</td><td class="muted">${escapeHtml(r.note || "")}</td>
+        ) => `<tr><td>${escapeHtml(formatDate(r.date))}</td><td class="muted">${escapeHtml(bizName(r.business))}</td><td>${escapeHtml(r.customer)}</td><td class="muted">${escapeHtml(r.farm || "")}</td><td class="n b">${stNumber(r.amount)}</td><td>${escapeHtml(r.ref || "—")}</td><td class="muted">${escapeHtml(r.account || "")}</td><td class="muted">${escapeHtml(r.branch || "")}</td><td class="muted">${escapeHtml(r.note || "")}</td>
       <td>${r.photo ? `<button class="link" title="Receipt photo" onclick="call('openReceipt',${r.id})">${icon("paperclip")}</button>` : r.fromFile ? '<span class="muted" title="Photo is kept on that branch PC">—</span>' : ""}</td>
           </tr>`,
       )
       .join("")}</tbody>
             </table>
           </div>`
-        : '<div class="empty">No bank receipts in this period.</div>'
+        : '<div class="empty">No receipts match this period and search.</div>'
     }`;
 };
 
 /* ---- Supplier payment plan: payables by age, and how to share out the money available.
    A suggestion only (src/payplan.js): nothing is paid or posted from here. ---- */
-let ppBudget = 0;
+let ppBudget = 0, ppBusiness = "";
 reportPages.payplan = async (box) => {
   box.innerHTML = `<div class="card"><div id="ppo"><div class="muted">${icon("hourglass-split")} Reading the books…</div></div></div>`;
+  const output = document.getElementById("ppo");
+  if (ppBusiness !== bizF) { ppBudget = 0; ppBusiness = bizF; }
   const rows = await call("ageing", { side: "ap", business: bizF || undefined, asOf: today() });
-  if (!rows || !document.getElementById("ppo")) return;
+  if (!output.isConnected) return;
+  if (!rows) { output.textContent = "Unable to load supplier balances. Refresh to retry."; return; }
   const p = PAYPLAN.plan(Array.isArray(rows) ? rows : [], ppBudget);
   const B = [
     ["d90_plus", "Over 90"],
@@ -1834,7 +1933,7 @@ reportPages.payplan = async (box) => {
   ];
   const tot = (k) => p.rows.reduce((a, r) => a + (r[k] || 0), 0);
   const title = "Supplier payment plan";
-  setReport(
+  stReport(
     title,
     [
       "Supplier",
@@ -1845,16 +1944,16 @@ reportPages.payplan = async (box) => {
       "Pay now",
       "Left after",
     ],
-    p.rows.map((r) => [
+    [...p.rows.map((r) => [
       r.name,
-      formatNumber(r.balance),
-      ...B.map((b) => formatNumber(r[b[0]])),
+      stNumber(r.balance),
+      ...B.map((b) => stNumber(r[b[0]])),
       r.oldest || "",
       r.lastPaid || "",
-      formatNumber(r.pay),
-      formatNumber(r.after),
-    ]),
-    `As of ${today()}   ${bizF ? bizName(bizF) : ""}   Money available ${formatNumber(p.budget)}`,
+      stNumber(r.pay),
+      stNumber(r.after),
+    ]), ["Total", p.owed, ...B.map(([k]) => tot(k)), "", "", p.planned, p.afterOwed]],
+    `As of ${today()}   ${bizF ? bizName(bizF) : ""}   Money available ${stNumber(p.budget)}`,
   );
   const band = {
     d90_plus: "over 90 days",
@@ -1867,23 +1966,23 @@ reportPages.payplan = async (box) => {
     : !p.budget
       ? "Type the money you can spare and press Work out: the plan pays the oldest debts first."
       : p.afterOwed <= 0
-        ? `${money(p.budget)} clears every supplier${p.left > 0 ? `, with ${money(p.left)} left over` : ""}.`
-        : `${money(p.planned)} is shared out, oldest debts first. ${p.covered && band[p.covered] ? `Everything ${band[p.covered]} is cleared. ` : p.covered ? "Every supplier is cleared. " : "It does not yet clear everything over 90 days. "}${money(p.afterOwed)} stays owed.`;
+        ? `${stMoney(p.budget)} clears every supplier${p.left > 0 ? `, with ${stMoney(p.left)} left over` : ""}.`
+        : `${stMoney(p.planned)} is shared out, oldest debts first. ${p.covered && band[p.covered] ? `Everything ${band[p.covered]} is cleared. ` : p.covered ? "Every supplier is cleared. " : "It does not yet clear everything over 90 days. "}${stMoney(p.afterOwed)} stays owed.`;
   document.getElementById("ppo").innerHTML =
     expBar(title) +
     `<div class="kpi-row">${B.map(
       ([k, l]) => `<div class="kpi ${k === "d90_plus" ? "d" : k === "d61_90" ? "w" : ""}">
         <div class="l">${l}</div>
-        <div class="v s">${money(tot(k))}</div>
+        <div class="v s">${stMoney(tot(k))}</div>
       </div>`,
     ).join("")}
         <div class="kpi">
           <div class="l">We owe suppliers</div>
-          <div class="v s" id="ppowed">${money(p.owed)}</div>
+          <div class="v s" id="ppowed">${stMoney(p.owed)}</div>
         </div>
       </div>
       <div class="row" style="align-items:flex-end;margin-top:6px">
-        <div class="fld sm"><label>Money available to pay now</label><input id="ppb" type="number" min="0" value="${ppBudget || ""}" placeholder="0" onkeydown="if(event.key==='Enter')ppRun()"></div>
+        <div class="fld sm"><label>Money available to pay now</label><input id="ppb" type="number" step="0.01" min="0" value="${ppBudget || ""}" placeholder="0" onkeydown="if(event.key==='Enter')ppRun()"></div>
         <div class="fld xs"><button class="btn" onclick="ppRun()">Work out</button></div>
         <div class="fld u-flex1"><div class="hint u-m0" id="ppverdict">${verdict || "No supplier is owed anything."}</div></div>
       </div>
@@ -1896,16 +1995,18 @@ reportPages.payplan = async (box) => {
             p.rows
               .map(
                 (r) =>
-                  `<tr><td class="b">${escapeHtml(r.name)}</td><td class="n b">${formatNumber(r.balance)}</td>${B.map(([k]) => `<td class="n ${r[k] ? (k === "d90_plus" ? "neg b" : k === "d61_90" ? "neg" : "") : "muted"}">${r[k] ? formatNumber(r[k]) : "—"}</td>`).join("")}<td>${escapeHtml(r.oldest ? formatDate(r.oldest) : "")} <span class="muted">(${r.daysOldest}d)</span></td><td>${escapeHtml(r.lastPaid ? formatDate(r.lastPaid) : "never")}</td><td class="n b pos">${r.pay ? formatNumber(r.pay) : "—"}</td><td class="n">${formatNumber(r.after)}</td><td><button class="link" onclick="partyLedgerModal(${r.party_id})">statement</button></td></tr>`,
+                  `<tr><td class="b">${escapeHtml(r.name)}</td><td class="n b">${stNumber(r.balance)}</td>${B.map(([k]) => `<td class="n ${r[k] ? (k === "d90_plus" ? "neg b" : k === "d61_90" ? "neg" : "") : "muted"}">${r[k] ? stNumber(r[k]) : "—"}</td>`).join("")}<td>${escapeHtml(r.oldest ? formatDate(r.oldest) : "")} <span class="muted">(${r.daysOldest}d)</span></td><td>${escapeHtml(r.lastPaid ? formatDate(r.lastPaid) : "never")}</td><td class="n b pos">${r.pay ? stNumber(r.pay) : "—"}</td><td class="n">${stNumber(r.after)}</td><td><button class="link" onclick="partyLedgerModal(${r.party_id})">statement</button></td></tr>`,
               )
               .join("") || '<tr><td colspan="11" class="empty">Nothing owed to suppliers.</td></tr>'
           }</tbody>
-          ${p.rows.length ? `<tfoot><tr><td class="b">Total</td><td class="n b">${formatNumber(p.owed)}</td>${B.map(([k]) => `<td class="n">${formatNumber(tot(k))}</td>`).join("")}<td></td><td></td><td class="n b">${formatNumber(p.planned)}</td><td class="n b">${formatNumber(p.afterOwed)}</td><td></td></tr></tfoot>` : ""}
+          ${p.rows.length ? `<tfoot><tr><td class="b">Total</td><td class="n b">${stNumber(p.owed)}</td>${B.map(([k]) => `<td class="n">${stNumber(tot(k))}</td>`).join("")}<td></td><td></td><td class="n b">${stNumber(p.planned)}</td><td class="n b">${stNumber(p.afterOwed)}</td><td></td></tr></tfoot>` : ""}
         </table>
       </div>
       <p class="muted" style="font-size:11.5px;margin:8px 0 0">A plan only: nothing is paid or posted here. Record each payment at the counter under Accounts → Suppliers. Payments already made are set against the oldest purchases first, so the columns show how old the unpaid part is.</p>`;
 };
 window.ppRun = () => {
-  ppBudget = Math.max(0, +document.getElementById("ppb").value || 0);
+  const input = document.getElementById("ppb");
+  if (!input.reportValidity()) return;
+  ppBudget = +input.value || 0;
   reportPages.payplan(document.getElementById("rb"));
 };

@@ -9,8 +9,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const PORT = 5188,
-  DEBUG = 9333;
+const stockOnly = process.argv.includes('--stock');
+const financialOnly = process.argv.includes('--financial');
+const salesOnly = process.argv.includes('--sales');
+const PORT = salesOnly ? 5193 : financialOnly ? 5192 : stockOnly ? 5189 : 5188,
+  DEBUG = salesOnly ? 9336 : financialOnly ? 9335 : stockOnly ? 9334 : 9333;
 const EDGE = [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
@@ -21,7 +24,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(url, tries = 60) {
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(url);
+      const r = await fetch(url, { signal: AbortSignal.timeout(1500) });
       if (r.ok) return r;
     } catch {
       /* not up yet */
@@ -707,7 +710,7 @@ const STEPS = [
     oTab = 'Settings'; let h = '';
     for (const [k] of SETTINGS_TABS) { sTab = k; render(); await sleep(800); h += [...document.querySelectorAll('.card h3')].map(x => x.textContent).join('|') + '|'; }
     sTab = 'shop';
-    for (const want of ['This PC', 'Online sync', 'Backups', 'App version', 'Reminder messages', 'Retail Plus history', 'Closing days and months', 'Receipts', 'Doctors'])
+    for (const want of ['This PC', 'Online sync', 'Backups', window.PM_WEB ? 'App version' : 'Update the app', 'Reminder messages', 'Retail Plus history', 'Closing days and months', 'Receipts', 'Doctors'])
       if (!h.includes(want)) throw new Error('missing card ' + want);
     if (h.includes('Payment modes') || h.split('|').includes('Data')) throw new Error('old card still there');
     return true;`,
@@ -1225,10 +1228,12 @@ const STEPS = [
     console.error('Microsoft Edge (or Chrome) not found');
     process.exit(1);
   }
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-edge-'));
+  const transfer = path.join(profile, 'inbound.pmtransfer');
   const server = spawn(process.execPath, [path.join(__dirname, 'ui-serve.js'), String(PORT)], {
     stdio: 'ignore',
+    env: { ...process.env, UI_TRANSFER_FIXTURE: transfer },
   });
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-edge-'));
   const edge = spawn(
     EDGE,
     [
@@ -1244,7 +1249,7 @@ const STEPS = [
   let failed = 0;
   const errors = [];
   try {
-    await waitFor(`http://localhost:${PORT}/`);
+    await waitFor(`http://127.0.0.1:${PORT}/`);
     const targets = await (await waitFor(`http://127.0.0.1:${DEBUG}/json/list`)).json();
     const page = targets.find((t) => t.type === 'page');
     const c = await cdp(page.webSocketDebuggerUrl);
@@ -1257,7 +1262,7 @@ const STEPS = [
         errors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
     });
     await c.send('Runtime.enable');
-    await c.send('Page.navigate', { url: `http://localhost:${PORT}/` });
+    await c.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` });
     await sleep(2500);
     // confirm() / alert() would block a headless page: answer them.
     await c.send('Runtime.evaluate', {
@@ -1266,7 +1271,13 @@ const STEPS = [
         // the app's own dialogs: keep the real ones for the dialog step, answer the rest
         " window.__ask = { askConfirm, askReason }; window.askConfirm = async () => true; window.__reasons = []; window.askReason = async (m) => { __reasons.push(m); return 'test reason'; };",
     });
-    for (const [name, code] of STEPS) {
+    const stockSteps = require('./stock-steps');
+    const financialSteps = require('./financial-steps');
+    const salesSteps = require('./sales-steps');
+    const steps = salesOnly ? salesSteps : financialOnly ? financialSteps : stockOnly ? stockSteps
+      : [...STEPS, ...stockSteps, ...financialSteps, ...salesSteps];
+    for (const [name, code, incoming] of steps) {
+      if (incoming) fs.writeFileSync(transfer, JSON.stringify(incoming));
       const r = await c.send('Runtime.evaluate', {
         expression: `(async () => { ${code} })()`,
         awaitPromise: true,

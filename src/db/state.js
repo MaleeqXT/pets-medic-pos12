@@ -561,6 +561,11 @@ function accounts(db, { from, to, business } = {}) {
   const pl = reports.profitAndLoss(db, { business, from, to });
   const bs = reports.balanceSheet(db, { business, to });
   return {
+    supplierPaid: db.prepare(
+      `SELECT round(coalesce(sum(amount), 0), 2) AS total FROM payments
+       WHERE direction = 'out' AND (@business IS NULL OR business = @business)
+       AND datetime >= @start AND datetime <= @end`,
+    ).get({ business: business || null, start: from || '', end: to ? to + ' 23:59:59.999' : '9999-12-31 23:59:59.999' }).total,
     retailRev: pl.revenueRetail,
     svcRev: pl.revenueOpd,
     opdPR: pl.revenueOpdProducts,

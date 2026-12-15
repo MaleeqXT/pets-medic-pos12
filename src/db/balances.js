@@ -104,7 +104,7 @@ function balancesAsOf(db, { side = 'ar', business, asOf, historyPath } = {}) {
       owed,
       advance,
       net: round2(owed - advance),
-      accounts: rows.filter((r) => Math.abs(r.balance) >= 0.5).length,
+      accounts: rows.filter((r) => Math.abs(r.balance) >= 0.005).length,
     },
   };
 }
@@ -133,7 +133,7 @@ function allStatements(db, { side = 'ar', business, from, to, historyPath } = {}
       marker: !!r.marker,
     }));
     const closing = rows.length ? rows[rows.length - 1].balance : round2(L.broughtForward);
-    if (!rows.length && Math.abs(L.broughtForward) < 0.5) continue;
+    if (!rows.length && Math.abs(L.broughtForward) < 0.005) continue;
     out.push({
       party_id: p.id,
       name: p.name,
