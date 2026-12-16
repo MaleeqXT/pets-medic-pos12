@@ -693,6 +693,7 @@ function returnableLines(orig, list, lineKey, qtyKey) {
     );
   return orig.lines.map((l) => ({
     ...l,
+    returnedQty: back[l.lineId] || 0,
     left: Math.round((l[qtyKey] - (back[l.lineId] || 0)) * 1000) / 1000,
   }));
 }
@@ -959,6 +960,28 @@ const fkeyOf = (id) =>
 function openCounter(id) {
   if (id === "accounts" && recoveryInAccounts()) acKind = "customer"; // Accounts opens on Customers
   cSub = counterOpens(id);
+  render();
+  refreshQuietly();
+}
+// Several people can work on the same books (web version, or the owner and the counter): when a
+// tab is opened, fetch the books again and redraw if someone else saved something meanwhile.
+// Nothing typed since the tab opened is thrown away: then the screen is left as it is.
+let quietRefreshSeq = 0;
+async function refreshQuietly() {
+  const seq = ++quietRefreshSeq,
+    screen = cSub,
+    before = appData?.meta?.booksVersion;
+  let typed = false;
+  const mark = () => (typed = true);
+  document.addEventListener("input", mark, true);
+  try {
+    await refresh();
+  } finally {
+    document.removeEventListener("input", mark, true);
+  }
+  if (seq !== quietRefreshSeq || typed || screen !== cSub || mode !== "counter") return;
+  if (before === undefined || appData?.meta?.booksVersion === before) return;
+  if (document.getElementById("modalbg")?.classList.contains("show")) return;
   render();
 }
 // One key per daily counter screen (F2 = product search, F9 = save).

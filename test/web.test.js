@@ -7,6 +7,8 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const vm = require('node:vm');
 
 const access = require('../src/main/access');
 const { defaultRoles } = require('../src/access/permissions.json');
@@ -231,7 +233,8 @@ test('the app runs in a browser: pages, sign-in, workspaces and downloads', asyn
   const file = await fetch(downloadUrl, { headers: { cookie: a.cookie() } });
   assert.equal(file.status, 200);
   assert.match(file.headers.get('content-disposition'), /^attachment/);
-  assert.ok((await file.arrayBuffer()).byteLength > 1000);
+  const workbook = require('xlsx').read(await file.arrayBuffer(), { type: 'array' });
+  assert.ok(workbook.SheetNames.length > 0);
 
   assert.equal((await a('setWorkspace', 'counter')).data.workspace, 'counter');
   assert.equal((await a('state')).ok, true);
@@ -316,4 +319,48 @@ test('signed-in users can open the browser printout', async (t) => {
     await (await fetch(BASE + printed.web.prints[0], { headers: { cookie: a.cookie() } })).text(),
     /Print me/,
   );
+
+  const state = await a('state');
+  const business = state.data.meta.counterBusiness || 'pets_medic';
+  const created = await a('saveProduct', {
+    code: 'PRINT-AUDIT', name: 'Receipt audit item', unit: 'PCS', business, sale_price: 125.5,
+  });
+  assert.equal(created.ok, true, created.error);
+  assert.equal((await a('setWorkspace', 'counter')).data.workspace, 'counter');
+  const sale = await a('post', 'sale', {
+    business, payment_method: 'Cash', lines: [{ product_id: created.data, qty: 1 }],
+  });
+  assert.equal(sale.ok, true, sale.error);
+  const receipt = await a('printReceipt', 'sales', sale.data);
+  assert.equal(receipt.ok, true, receipt.error);
+  assert.equal(receipt.web.prints.length, 1);
+  const receiptPage = await fetch(BASE + receipt.web.prints[0], { headers: { cookie: a.cookie() } });
+  assert.equal(receiptPage.status, 200);
+  assert.match(await receiptPage.text(), /Receipt audit item/);
+
+  const whatsapp = await a('openWhatsApp', '03000000000', 'POS test & reminder');
+  assert.equal(whatsapp.ok, true, whatsapp.error);
+  assert.deepEqual(whatsapp.web.opens, ['https://wa.me/923000000000?text=POS%20test%20%26%20reminder']);
+});
+
+test('the browser reserves a WhatsApp tab during the click and reports blocked pop-ups', async () => {
+  const events = [];
+  const url = 'https://wa.me/923000000000?text=POS%20test';
+  const tab = { opener: {}, location: { replace: value => events.push(value) }, close: () => events.push('close') };
+  const window = { open: () => { events.push('open'); return tab; } };
+  let respond;
+  let requests = 0;
+  const response = new Promise(resolve => { respond = resolve; });
+  const document = { documentElement: { classList: { add() {} } } };
+  const fetch = () => { requests++; return response; };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/renderer/web-bridge.js'), 'utf8'), { window, document, fetch });
+  const result = window.db.openWhatsApp('03000000000', 'POS test');
+  assert.deepEqual(events, ['open']);
+  assert.equal(tab.opener, null);
+  respond({ json: async () => ({ ok: true, web: { opens: [url] } }) });
+  assert.equal((await result).ok, true);
+  assert.deepEqual(events, ['open', url]);
+  window.open = () => null;
+  assert.match((await window.db.openWhatsApp('03000000000', 'POS test')).error, /Allow pop-ups/);
+  assert.equal(requests, 1);
 });

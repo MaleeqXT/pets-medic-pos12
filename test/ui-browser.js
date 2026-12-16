@@ -10,10 +10,37 @@ const os = require('node:os');
 const path = require('node:path');
 
 const stockOnly = process.argv.includes('--stock');
+const posOnly = process.argv.includes('--pos');
 const financialOnly = process.argv.includes('--financial');
+const dayOnly = process.argv.includes('--daybook');
+const reportsOnly = process.argv.includes('--reports');
 const salesOnly = process.argv.includes('--sales');
-const PORT = salesOnly ? 5193 : financialOnly ? 5192 : stockOnly ? 5189 : 5188,
-  DEBUG = salesOnly ? 9336 : financialOnly ? 9335 : stockOnly ? 9334 : 9333;
+const PORT = posOnly
+    ? 5196
+    : reportsOnly
+      ? 5195
+      : dayOnly
+        ? 5194
+        : salesOnly
+          ? 5193
+          : financialOnly
+            ? 5192
+            : stockOnly
+              ? 5189
+              : 5188,
+  DEBUG = posOnly
+    ? 9339
+    : reportsOnly
+      ? 9338
+      : dayOnly
+        ? 9337
+        : salesOnly
+          ? 9336
+          : financialOnly
+            ? 9335
+            : stockOnly
+              ? 9334
+              : 9333;
 const EDGE = [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
@@ -732,6 +759,35 @@ const STEPS = [
     return true;`,
   ],
   [
+    'Settings: stock threshold and receipt preferences survive reopening the page',
+    `
+    bizF='pets_medic'; sTab='shop'; openOwnerPage('Settings');
+    const el=id=>document.getElementById(id);
+    const wait=async predicate=>{
+      for(let i=0;i<100;i++){if(predicate())return;await sleep(40);}
+      throw Error('Settings change was not saved');
+    };
+    const threshold=el('slo').value;
+    const footer=el('rcf').value;
+    const next=Number(threshold)+1;
+    try {
+      el('slo').value=next;
+      document.querySelector('[onclick="saveBiz()"]').click();
+      await wait(()=>Number(appData.settings.lowStock)===next);
+      el('rcf').value='Receipt verification footer';
+      document.querySelector('[onclick="saveReceipt()"]').click();
+      await wait(()=>appData.settings.receipt.footer==='Receipt verification footer');
+      openOwnerPage('DayBook');
+      openOwnerPage('Settings');
+      if(Number(el('slo').value)!==next || el('rcf').value!=='Receipt verification footer')
+        throw Error('Saved settings missing after reopening');
+      return true;
+    } finally {
+      await call('saveUi',{lowStock:Number(threshold),receiptFooter:footer});
+      await refresh();render();
+    }`,
+  ],
+  [
     'bank receipts report lists it',
     `
     oTab = 'Reports'; rTab = 'bank'; render(); await sleep(600);
@@ -747,13 +803,91 @@ const STEPS = [
     return !!document.querySelector('.brcards .brcard') && !!document.querySelector('.brinsights') && !!document.querySelector('.stackchart');`,
   ],
   [
+    'branches: add, rename, keep/delete, custom dates and Excel controls',
+    `
+    bizF='pets_medic'; grpTab='branches'; brPeriod='month'; openOwnerPage('Group');
+    const el=s=>document.querySelector(s);
+    const wait=async fn=>{
+      for(let i=0;i<125;i++) {
+        const value=fn();
+        if(value)return value;
+        await sleep(40);
+      }
+      throw Error('Timed out '+fn);
+    };
+    const click=async s=>(await wait(()=>el(s))).click();
+    await click('#addBranchBtn');
+    el('#branchName').value='Audit Branch';
+    el('#branchCode').value='AUD-BR';
+    const submit=el('#addBranchForm button[type=submit]');
+    submit.click();submit.click();
+    await wait(()=>appData.meta.branches.some(b=>b.code==='AUD-BR'));
+    if(appData.meta.branches.filter(b=>b.code==='AUD-BR').length!==1)throw Error('duplicate branch');
+    await click('[aria-label="Edit Audit Branch"]');
+    el('#branchName').value='Audit Branch Renamed';
+    await click('#editBranchForm button[type=submit]');
+    await click('[aria-label="Edit Audit Branch Renamed"]');
+    await click('.branch-delete');
+    await click('[data-keep-branch]');
+    if(!el('[data-delete-confirm]').hidden)throw Error('Keep branch');
+    await click('.branch-delete');await click('.branch-delete-action');
+    await wait(()=>!appData.meta.branches.some(b=>b.code==='AUD-BR'));
+    await click('.brperiod button[onclick*="custom"]');
+    await wait(()=>el('#brf'));
+    el('#brf').value=today();el('#brt').value=addDays(today(),-2);
+    const before=renderSeq;await click('[onclick="showBranchRange()"]');
+    if(renderSeq!==before)throw Error('reversed custom dates accepted');
+    el('#brf').value=addDays(today(),-2);el('#brt').value=today();
+    await click('[onclick="showBranchRange()"]');
+    await wait(()=>el('#brf') && brData?.from===addDays(today(),-2));
+    const originalSave=saveFile;
+    try{
+      let names;
+      saveFile=(_name,data)=>{names=XLSX.read(data,{type:'array'}).SheetNames;};
+      await click('[onclick="branchWorkbook()"]');
+      if(!names?.length)throw Error('branch workbook missing');
+    }finally{saveFile=originalSave;}
+    await click('[onclick="branchExcelModal()"]');
+    const originalCall=call;
+    let requested;
+    try{
+      call=async(name,...args)=>{
+        if(name==='exportBranchExcel'){requested=args[0];return true;}
+        return originalCall(name,...args);
+      };
+      el('#bxf').value='';
+      await click('[onclick="saveBranchExcel(this)"]');
+      if(requested)throw Error('empty export was requested');
+      el('#bxf').value=today();
+      await click('[onclick="saveBranchExcel(this)"]');
+      await wait(()=>el('[onclick="saveBranchExcel(this)"]:not(:disabled)'));
+      if(requested?.from!==today() || requested.to!==today() || requested.business!=='pets_medic' || !el('#modalbg.show'))
+        throw Error('branch export dates, business or cancelled save');
+    }finally{call=originalCall;closeModal();}
+    brPeriod='month';
+    return true;`,
+  ],
+  [
     'owner report page and its downloads',
     `
     openOwnerPage('OwnerReport'); await sleep(1500);
     if (document.querySelectorAll('.or-kpi').length !== 6) throw new Error('kpis');
     if (!document.getElementById('orVerdict').textContent.trim()) throw new Error('verdict');
-    for (const v of ['prev', 'cmp', 'cur']) { orView = v; orRender(); await sleep(200); }
-    orExcel(); orPdf();
+    for (const v of ['prev', 'cmp', 'cur']) {
+      document.querySelector('.or-seg button[onclick*="'+v+'"]').click();
+      if (orView !== v) throw Error('view '+v);
+    }
+    document.querySelector('.or-head button[onclick="render()"]').click();
+    for(let i=0;i<100 && !document.querySelector('#orKpis .or-kpi');i++) await sleep(50);
+    const saved=saveFile, downloads=[];
+    try {
+      saveFile=(name,buf)=>downloads.push({name,buf});
+      document.querySelector('[onclick="orExcel()"]').click();
+      document.querySelector('[onclick="orPdf()"]').click();
+      const workbook=XLSX.read(downloads[0].buf,{type:'array'});
+      if(!workbook.SheetNames.includes('Headlines') || !downloads.every(d=>d.name.includes(orBiz))) throw Error('workbook or business');
+      if(await downloads[1].buf.slice(0,4).text()!=='%PDF' || reportNumber(105.25)!=='105.25') throw Error('PDF or paisas');
+    } finally { saveFile=saved; }
     return !!document.getElementById('or-flags') && !!document.getElementById('or-cust');`,
   ],
   [
@@ -834,6 +968,46 @@ const STEPS = [
     bill.lines[0].price = 900; const before = appData.sales.length;
     await saveBill(); await sleep(300);
     return appData.sales.length === before + 1 && __reasons.length === 1 && /list 1,000 → 900/.test(__reasons[0]);`,
+  ],
+  [
+    'sale: repeated save during price approval posts once',
+    `
+    cSub = 'sale'; bill = null; render();
+    const q = document.getElementById('q'); q.value = 'TS1';
+    q.dispatchEvent(new Event('input')); q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    bill.lines[0].price = 901;
+    const before = appData.sales.length, original = askReason;
+    let release;
+    try {
+      askReason = () => new Promise(resolve => { release = resolve; });
+      const first = saveBill(); await sleep(100);
+      const second = saveBill(); await sleep(100);
+      if (!release) throw Error('price approval did not open');
+      release('approved'); await Promise.all([first, second]); await sleep(300);
+      return appData.sales.length === before + 1;
+    } finally { askReason = original; }
+    `,
+  ],
+  [
+    'sale: invalid line blocks the entire bill and the draft remains editable',
+    `
+    cSub = 'sale'; bill = null; render();
+    const q = document.getElementById('q'); q.value = 'TS1';
+    q.dispatchEvent(new Event('input')); q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    const before = appData.sales.length;
+    bill.lines[0].qty = 0; await saveBill();
+    if (appData.sales.length !== before || bill.lines.length !== 1) throw Error('zero quantity saved');
+    bill.lines[0].qty = 1; bill.lines[0].disc = bill.lines[0].price + 1;
+    await saveBill();
+    if (appData.sales.length !== before || bill.lines.length !== 1) throw Error('invalid discount saved');
+    bill.lines[0].disc = 0;
+    const oldPost = window.db.post;
+    try {
+      window.db.post = async () => { throw Error('connection lost'); };
+      try { await saveBill(); } catch {}
+      if (saving || saleInProgress || !bill) throw Error('save failure left screen locked');
+    } finally { window.db.post = oldPost; }
+    bill = null; render(); return true;`,
   ],
   [
     'an expense without a note is refused at the counter',
@@ -1280,6 +1454,16 @@ const STEPS = [
     await c.send('Runtime.enable');
     await c.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` });
     await sleep(2500);
+    for (let attempt = 0; ; attempt++) {
+      const ready = await c.send('Runtime.evaluate', {
+        expression:
+          'typeof appData !== "undefined" && !!appData && !!document.querySelector(".ctabs")',
+        returnByValue: true,
+      });
+      if (ready.result.value) break;
+      if (attempt >= 100) throw new Error('POS did not finish opening');
+      await sleep(100);
+    }
     // confirm() / alert() would block a headless page: answer them.
     await c.send('Runtime.evaluate', {
       expression:
@@ -1290,13 +1474,30 @@ const STEPS = [
     const stockSteps = require('./stock-steps');
     const financialSteps = require('./financial-steps');
     const salesSteps = require('./sales-steps');
-    const steps = salesOnly
-      ? salesSteps
-      : financialOnly
-        ? financialSteps
-        : stockOnly
-          ? stockSteps
-          : [...STEPS, ...stockSteps, ...financialSteps, ...salesSteps];
+    const daySteps = require('./daybook-steps');
+    const reportSteps = require('./report-steps');
+    const posSteps = require('./pos-steps');
+    const steps = posOnly
+      ? posSteps
+      : reportsOnly
+        ? reportSteps
+        : dayOnly
+          ? daySteps
+          : salesOnly
+            ? salesSteps
+            : financialOnly
+              ? financialSteps
+              : stockOnly
+                ? stockSteps
+                : [
+                    ...STEPS,
+                    ...stockSteps,
+                    ...financialSteps,
+                    ...salesSteps,
+                    ...daySteps,
+                    ...reportSteps,
+                    ...posSteps,
+                  ];
     for (const [name, code, incoming] of steps) {
       if (incoming) fs.writeFileSync(transfer, JSON.stringify(incoming));
       const r = await c.send('Runtime.evaluate', {

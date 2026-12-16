@@ -1021,6 +1021,7 @@ function recordSaleReturn(db, ctx, input) {
         .map((l) => [l.id, l]),
     );
     const done = returnedQty(db, 'sale_return_lines', 'sale_line_id', [...saleLines.keys()]);
+    const seen = new Set();
     // A whole-bill discount is shared over the lines in proportion to their value.
     const billFactor = sale.subtotal > 0 ? sale.total / sale.subtotal : 1;
     const lines = (input.lines || [])
@@ -1028,12 +1029,14 @@ function recordSaleReturn(db, ctx, input) {
       .map((l) => {
         const sl = saleLines.get(Number(l.sale_line_id));
         if (!sl) throw new PostingError(`Line ${l.sale_line_id} is not on bill #${sale.id}`);
+        if (seen.has(sl.id)) throw new PostingError('Combine quantities for the same return line');
+        seen.add(sl.id);
         const p = getProduct(db, sl.product_id);
         const qty = positive(l.qty, `Return quantity for "${p.name}"`);
-        const left = round2(sl.qty - (done.get(sl.id) || 0));
+        const left = sl.qty - (done.get(sl.id) || 0);
         if (qty > left + 1e-9)
           throw new PostingError(`"${p.name}": only ${left} left to return on bill #${sale.id}`);
-        const unit_price = sl.qty ? round2((sl.line_total / sl.qty) * billFactor) : 0;
+        const unit_price = sl.qty ? (sl.line_total / sl.qty) * billFactor : 0;
         return { sl, p, qty, unit_price, line_total: round2(qty * unit_price) };
       });
     if (!lines.length) throw new PostingError('Enter the quantity coming back');

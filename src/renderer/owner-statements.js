@@ -53,7 +53,7 @@ async function stRead(id, method, opts) {
   const target = document.getElementById(id);
   target.dataset.statement = method;
   const controls = target.parentElement.querySelector(".pbar, .row");
-  if (!controls.querySelector(".st-refresh") && controls.classList.contains("day"))
+  if (id !== "deo" && !controls.querySelector(".st-refresh") && controls.classList.contains("day"))
     controls.insertAdjacentHTML(
       "beforeend",
       '<button class="btn sm sec st-refresh" onclick="stRefresh()">Refresh</button>',

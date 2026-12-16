@@ -858,7 +858,7 @@ function registerIpc(
   handle('db:savePet', (p) => master.savePet(db, p || {}));
   handle('db:logMessage', (m) => master.logMessage(db, ctx(), m || {}));
   // Opens WhatsApp (desktop app or web) with the message typed in; the person presses Send.
-  handle('db:openWhatsApp', (phone, text) => {
+  handle('db:openWhatsApp', async (phone, text) => {
     const digits = String(phone || '').replace(/\D/g, '');
     const intl = digits.startsWith('92')
       ? digits
@@ -868,7 +868,7 @@ function registerIpc(
           ? '92' + digits
           : digits;
     if (intl.length < 11) throw new Error('No usable WhatsApp number on this account');
-    shell.openExternal(`https://wa.me/${intl}?text=${encodeURIComponent(text || '')}`);
+    await shell.openExternal(`https://wa.me/${intl}?text=${encodeURIComponent(text || '')}`);
     return intl;
   });
 

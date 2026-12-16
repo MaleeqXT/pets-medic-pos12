@@ -91,7 +91,7 @@
     return files ? upload(files, spec.folder) : null;
   }
 
-  function afterCall(web) {
+  function afterCall(web, externalTab) {
     for (const d of web.downloads || []) {
       const a = document.createElement("a");
       a.href = d.url;
@@ -111,7 +111,11 @@
       };
       document.body.appendChild(frame);
     }
-    for (const url of web.opens || []) window.open(url, "_blank", "noopener");
+    const [first, ...rest] = web.opens || [];
+    if (first && externalTab) externalTab.location.replace(first);
+    else if (externalTab) externalTab.close();
+    else if (first) window.open(first, "_blank", "noopener");
+    for (const url of rest) window.open(url, "_blank", "noopener");
   }
 
   // The server runs older code than these screens (it was not restarted after an update). A server
@@ -129,7 +133,14 @@
   }
 
   async function call(name, args) {
+    let externalTab;
     try {
+      // Reserve the WhatsApp tab while the click still has browser permission to open it.
+      if (name === "openWhatsApp") {
+        externalTab = window.open("about:blank", "_blank");
+        if (!externalTab) return { ok: false, error: "Allow pop-ups for this POS page, then try WhatsApp again." };
+        externalTab.opener = null;
+      }
       const picks = await picksFor(name, args);
       const r = await post("/web/ipc", JSON.stringify({ name, args, picks }), "application/json");
       if (name === "state" && r?.ok) restartNotice(r.outOfDate !== false);
@@ -139,11 +150,12 @@
           "Not saved: the server is still running the old version. Restart it, then try again.";
       }
       if (r && r.web) {
-        afterCall(r.web);
+        afterCall(r.web, externalTab);
         delete r.web;
-      }
+      } else if (externalTab) externalTab.close();
       return r;
     } catch (e) {
+      if (externalTab) externalTab.close();
       return {
         ok: false,
         error: e.message || "The app server is not reachable: is it still running?",

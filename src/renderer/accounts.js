@@ -232,7 +232,7 @@ function drawOpenOrders() {
 }
 // The bill on screen saved as a customer order instead of an invoice: nothing is posted.
 async function saveBillAsOrder() {
-  if (saving || !bill) return;
+  if (saving || saleInProgress || !bill) return;
   const lines = bill.lines.filter((l) => lineBase(l) > 0);
   if (!lines.length) {
     toast("Add items first");

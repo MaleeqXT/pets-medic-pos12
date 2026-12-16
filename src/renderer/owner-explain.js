@@ -23,7 +23,7 @@ let dbDay = null; // the Day book page's day
 const explainNumber = (n) =>
   n == null || n === ""
     ? ""
-    : explainStack[0]?.financial
+    : explainStack[0]?.financial || oTab === "DayBook"
       ? stNumber(n)
       : (Math.round(Number(n)) || 0).toLocaleString("en-US");
 const explainQty = (n) =>
@@ -126,6 +126,8 @@ async function xpDraw() {
   const p = xpShell();
   const shade = document.getElementById("xpShade");
   if (!explainStack.length) {
+    XP_SEQ++;
+    XP_LIST = null;
     p.classList.remove("on");
     shade.classList.remove("on");
     return;
@@ -152,7 +154,9 @@ async function xpDraw() {
   body.innerHTML = `<div class="xp-wait">${icon("hourglass-split")} Reading the books…</div>`;
   let html;
   try {
-    html = await XP_VIEWS[v.kind](v);
+    const view = { ...v, download: null };
+    html = await XP_VIEWS[v.kind](view);
+    if (seq === XP_SEQ) XP_LIST = view.download;
   } catch (e) {
     html = `<div class="xp-err">${escapeHtml(e.message || String(e))}</div>`;
   }
@@ -204,11 +208,13 @@ const xpRec = (table, id, text) => explainLink(xpEntryView({ src: xpSelf(), tabl
 const xpDay = (day, text) => explainLink(xpDayView(day, bizF), text);
 const xpEntryView = (r) => ({
   kind: "entry",
-  title: `${r.table ? { sales: "Sale", opd: "OPD visit", expenses: "Expense", payments: "Payment", purchases: "Purchase", vouchers: "Voucher", opening_entries: "Opening", sale_returns: "Sale return", purchase_returns: "Purchase return", adjustments: "Stock adjustment", stock_transfers: "Stock transfer", cash_counts: "Cash count" }[r.table] || r.table : "Record"} #${r.id}`,
+  financial: oTab === "DayBook",
+  title: `${r.table ? { sales: "Sale", opd: "OPD visit", expenses: "Expense", payments: "Payment", purchases: "Purchase", vouchers: "Voucher", opening_entries: "Opening", sale_returns: "Sale return", purchase_returns: "Purchase return", adjustments: "Stock adjustment", stock_transfers: "Stock transfer", cash_counts: "Cash count", staff_advances: "Salary advance", salary_payments: "Salary paid" }[r.table] || r.table : "Record"} #${r.id}`,
   spec: { source: r.src, table: r.table, id: r.id },
 });
 const xpDayView = (day, business) => ({
   kind: "day",
+  financial: true,
   title: `Day book ${formatDate(day)}`,
   spec: { day, business },
 });
@@ -239,7 +245,7 @@ const XP_VIEWS = {
     if (!r) throw new Error("Could not read the books.");
     const multi = new Set(r.rows.map((x) => x.src)).size > 1;
     const sub = `${xpPeriod(v.spec)} · ${(v.spec.accounts || []).map(xpAcc).join(", ")}${v.spec.business ? " · " + bizName(v.spec.business) : ""}${v.spec.source ? " · " + xpBranch(v.spec.source) : ""}${v.spec.party ? " · " + v.spec.party : ""}`;
-    XP_LIST = {
+    v.download = {
       title: v.title,
       sub,
       head: [
@@ -275,7 +281,7 @@ const XP_VIEWS = {
     if (!r) throw new Error("Could not read the books.");
     const multi = new Set(r.rows.map((x) => x.src)).size > 1;
     const sub = `${xpPeriod(v.spec)}${v.spec.business ? " · " + bizName(v.spec.business) : ""}${v.spec.source ? " · " + xpBranch(v.spec.source) : ""}${v.spec.company ? " · range " + v.spec.company : ""}${v.spec.product ? " · " + v.spec.product : ""}${v.spec.customer ? " · " + v.spec.customer : ""}${v.spec.noCost ? " · lines with no cost" : ""}`;
-    XP_LIST = {
+    v.download = {
       title: v.title,
       sub,
       head: [
@@ -324,7 +330,7 @@ const XP_VIEWS = {
     const multi = new Set(r.rows.map((x) => x.src)).size > 1;
     const word = v.spec.side === "ap" ? "We owe" : "Owes us";
     const sub = `${word} on ${formatDate(v.spec.to)}${v.spec.business ? " · " + bizName(v.spec.business) : ""}${v.spec.source ? " · " + xpBranch(v.spec.source) : ""} · minus = paid in advance`;
-    XP_LIST = {
+    v.download = {
       title: v.title,
       sub,
       head: ["Name", ...(multi ? ["Branch"] : []), "Phone", "Balance Rs", "Last entry"],
@@ -352,7 +358,7 @@ const XP_VIEWS = {
     if (!r) throw new Error("Could not read the books.");
     const ar = r.side === "ar";
     const sub = `${r.srcName} · ${xpPeriod(v.spec)} · ${ar ? "plus = they owe more" : "plus = we owe more"}`;
-    XP_LIST = {
+    v.download = {
       title: `Account of ${r.party.name}`,
       sub,
       head: ["Date", "Record", "Amount Rs", "Balance Rs"],
@@ -408,7 +414,7 @@ const XP_VIEWS = {
           `<tr><td>${escapeHtml(k === "created_at" ? "entered on" : k === "datetime" ? "dated" : k.replace(/_/g, " "))}</td><td>${/datetime|created_at/.test(k) ? escapeHtml(xpWhen(String(val))) : k === "business" ? escapeHtml(bizName(val)) : typeof val === "number" ? explainNumber(val) : escapeHtml(String(val))}</td></tr>`,
       )
       .join("");
-    XP_LIST = r.items.length
+    v.download = r.items.length
       ? {
           title: `${r.title} ${r.record.id} ${r.srcName}`,
           sub: r.what,
@@ -423,7 +429,33 @@ const XP_VIEWS = {
             i.cost ?? "",
           ]),
         }
-      : null;
+      : {
+          title: `${r.title} ${x.id} ${r.srcName}`,
+          sub: xpWhen(x.datetime) + " · " + r.what,
+          head:
+            r.table === "cash_counts"
+              ? ["Method", "Expected", "Counted", "Difference", "Note"]
+              : ["Business", "Account", "Party", "Debit", "Credit", "Note"],
+          rows:
+            r.table === "cash_counts"
+              ? [
+                  [
+                    x.payment_method,
+                    x.expected,
+                    x.counted,
+                    Math.round((x.counted - x.expected) * 100) / 100,
+                    x.note || "",
+                  ],
+                ]
+              : r.ledger.map((l) => [
+                  bizName(l.business),
+                  l.account,
+                  l.party || "",
+                  l.debit,
+                  l.credit,
+                  l.note || "",
+                ]),
+        };
     return `<p class="xp-lead"><b>${escapeHtml(r.what)}</b></p>
       <div class="xp-kv"><span>${escapeHtml(r.srcName)}</span><span>${escapeHtml(xpWhen(x.datetime || x.created_at))}</span>${r.user ? `<span>by <b>${escapeHtml(r.user)}</b></span>` : ""}${x.business ? `<span>${escapeHtml(bizName(x.business))}</span>` : ""}${r.party ? `<span>${explainLink({ kind: "statement", title: r.party.name, spec: { source: r.src, party_id: r.party.id } }, escapeHtml(r.party.name))}</span>` : ""}</div>
       ${x.reversed_of ? `<div class="xp-note red">This entry <b>reverses</b> ${explainLink(xpEntryView({ src: r.src, table: r.table, id: x.reversed_of }), `${escapeHtml(r.title)} #${x.reversed_of}`)}${x.note ? ` · reason: ${escapeHtml(x.note)}` : ""}</div>` : ""}
@@ -455,7 +487,7 @@ const XP_VIEWS = {
       );
     };
     const all = r.flatMap((s) => s.records.map((x) => ({ ...x, src: s.src, srcName: s.srcName })));
-    XP_LIST = {
+    v.download = {
       title: `Day book ${d}`,
       sub: `${formatDate(d)}${v.spec.business ? " · " + bizName(v.spec.business) : ""}`,
       head: ["Branch", "Time", "Entered", "Record", "Customer / supplier", "Amount Rs"],
@@ -484,7 +516,10 @@ function dayBookHtml(r, business) {
   return r
     .map((s) => {
       const t = s.totals;
-      const any = s.records.length || s.money.some((m) => m.inn || m.out);
+      const any =
+        s.counts.length ||
+        (s.recordCount ?? s.records.length) ||
+        s.money.some((m) => m.inn || m.out);
       return `<div class="xp-day">
         <div class="xp-sb"><h4 class="u-m0">${escapeHtml(s.srcName)}${s.self ? ' <span class="xp-mut">this PC</span>' : ""}</h4>
           <span class="xp-tag ${s.closed ? "ok" : any ? "bad" : ""}">${s.closed ? `${icon("lock")} Day closed` : any ? `${icon("unlock")} Not closed` : "Nothing entered"}</span></div>
@@ -495,6 +530,8 @@ function dayBookHtml(r, business) {
                 ["Shop sales", t.sales],
                 ["OPD", t.opd],
                 ["Returns", t.returns],
+                ["Purchases", t.purchases],
+                ["Purchase returns", t.purchaseReturns],
                 ["Recovered", t.recovered],
                 ["Expenses", t.expenses],
                 ["Paid to suppliers", t.supplierPaid],
@@ -506,11 +543,11 @@ function dayBookHtml(r, business) {
         }
         ${
           s.money.length
-            ? `<table class="xp-t"><thead><tr><th>Money</th><th class="n">Start of day</th><th class="n">In</th><th class="n">Out</th><th class="n">End of day</th><th class="n">Counted</th></tr></thead><tbody>${s.money
+            ? `<table class="xp-t"><thead><tr><th>Money</th><th class="n">Start of day</th><th class="n">In</th><th class="n">Out</th><th class="n">End of day</th><th class="n">Counted (both businesses)</th></tr></thead><tbody>${s.money
                 .map((m) => {
                   const c = s.counts.filter((k) => k.method === m.method).pop();
-                  const diff = c ? c.counted - m.end : null;
-                  return `<tr><td>${escapeHtml(m.method)}</td><td class="n">${explainNumber(m.start)}</td><td class="n">${explainNumber(m.inn)}</td><td class="n">${explainNumber(m.out)}</td><td class="n"><b>${explainNumber(m.end)}</b></td><td class="n">${c ? `${explainNumber(c.counted)}${Math.abs(diff) >= 1 ? `<div class="${diff < 0 ? "xp-neg" : "xp-mut"}">${diff < 0 ? "short" : "over"} ${explainNumber(Math.abs(diff))}</div>` : ""}` : '<span class="xp-mut">–</span>'}</td></tr>`;
+                  const diff = c ? c.counted - c.expected : null;
+                  return `<tr><td>${escapeHtml(m.method)}</td><td class="n">${explainNumber(m.start)}</td><td class="n">${explainNumber(m.inn)}</td><td class="n">${explainNumber(m.out)}</td><td class="n"><b>${explainNumber(m.end)}</b></td><td class="n">${c ? `${explainLink(xpEntryView({ src: s.src, table: "cash_counts", id: c.id }), stNumber(c.counted))}<div class="xp-mut">Expected ${stNumber(c.expected)}</div>${Math.abs(diff) >= 0.005 ? `<div class="${diff < 0 ? "xp-neg" : "xp-mut"}">${diff < 0 ? "short" : "over"} ${explainNumber(Math.abs(diff))}</div>` : ""}` : '<span class="xp-mut">–</span>'}</td></tr>`;
                 })
                 .join("")}</tbody></table>`
             : ""
@@ -531,9 +568,32 @@ function dayBookHtml(r, business) {
 }
 
 // ---------- Day book page (owner sidebar → Today → Day book) ----------
+async function dbRefresh(btn) {
+  const seq = renderSeq;
+  btn.disabled = true;
+  try {
+    await refresh();
+    if (seq !== renderSeq || !btn.isConnected) return;
+    const bar = document.querySelector("#dbr .pbar, #cbx .pbar");
+    if (!bar) {
+      if (!document.getElementById("dbBody")) return render();
+      return await dbLoadDay(seq);
+    }
+    if (bar.dataset.d) pbDay(bar, 0);
+    else pbGo(bar);
+    if (dbView === "exc") loadDayHealth();
+  } finally {
+    btn.disabled = false;
+  }
+}
+function dbPick(day) {
+  dbDay = !day ? dbDay : day > today() ? today() : day;
+  render();
+}
 let dbView = "day"; // day = every entry of one day · cash = cash book (money only, any dates)
 ownerPages.DayBook = async (v) => {
   const seq = renderSeq;
+  window.__dbData = null;
   // the online head office has no books of its own: only the every-branch view
   const tabs = headOffice()
     ? [["day", "Every entry (one day)"]]
@@ -545,12 +605,14 @@ ownerPages.DayBook = async (v) => {
         ["exc", "Exceptions"],
       ];
   if (!tabs.some((t) => t[0] === dbView)) dbView = "day";
-  const views = `<div class="seg groups u-mb10" id="dbseg">${tabs
+  const views = `<div class="sb u-mb10" style="flex-wrap:wrap"><div class="seg groups" id="dbseg">${tabs
     .map(
       ([k, l]) =>
         `<button class="${dbView === k ? "on" : ""}" onclick="dbView='${k}';render()">${l}</button>`,
     )
-    .join("")}</div>`;
+    .join(
+      "",
+    )}</div><button class="btn sec sm" id="dbRefresh" onclick="dbRefresh(this)">Refresh</button></div>`;
   if (reportPages[dbView]) {
     // day-end, vouchers and exceptions used to be their own menu line (Day-end & checks)
     v.innerHTML = views + '<div id="dbr"></div>';
@@ -565,46 +627,135 @@ ownerPages.DayBook = async (v) => {
   if (!dbDay) {
     // no entries yet: call() gives true, not a day
     const d = await call("ownerLatestDay");
-    dbDay = typeof d === "string" ? d : today();
+    if (seq !== renderSeq) return;
+    dbDay = typeof d === "string" && d <= today() ? d : today();
   }
   if (seq !== renderSeq) return;
   v.innerHTML =
     views +
     `<div id="ntd"></div><div class="card"><div class="daynav">
-      ${dateStepper(`value="${dbDay}" onchange="if(this.value){dbDay=this.value;render()}"`, (n) => (n === null ? "dbDay=today();render()" : `dbDay=addDays(dbDay,${n});render()`))}
+      ${dateStepper(`id="dbDate" required value="${dbDay}" onchange="dbPick(this.value)"`, (n) => (n === null ? "dbPick(today())" : `dbPick(addDays(dbDay,${n}))`))}
       <div class="dexp">
-        <button class="btn sec sm" onclick="dbExport('x')">${icon("download")} Excel</button>
-        <button class="btn sec sm" onclick="dbExport('p')">${icon("download")} PDF</button>
+        <button class="btn sec sm" disabled onclick="dbExport('x')">${icon("download")} Excel</button>
+        <button class="btn sec sm" disabled onclick="dbExport('p')">${icon("download")} PDF</button>
       </div>
     </div>
     <p class="muted" style="margin:8px 0 0">Everything entered on ${escapeHtml(formatDate(dbDay))} for ${escapeHtml(bizName(bizF))}, in every branch whose file is in. Click any entry to see it in full with its postings.</p></div>
+    <div class="row u-mb10" id="dbFilters" hidden>
+      <div class="fld"><label for="dbFind">Search entries</label><input id="dbFind" placeholder="Record, party, user or amount" oninput="dbFilter()"></div>
+      <div class="fld sm"><label for="dbBranch">Branch</label><select id="dbBranch" onchange="dbFilter()"></select></div>
+      <div class="fld sm"><label for="dbType">Record type</label><select id="dbType" onchange="dbFilter()"></select></div>
+      <button class="btn sec sm" onclick="dbFilter(true)">Clear</button>
+    </div>
     <div class="card" id="dbBody"><div class="muted">${icon("hourglass-split")} Reading the books…</div></div>`;
   if (!document.getElementById("xpcss"))
     document.head.appendChild(makeElement(`<style id="xpcss">${XP_CSS}</style>`));
-  needsToday();
-  const r = await call("dayBook", { day: dbDay, business: bizF });
-  if (seq !== renderSeq || !r) return;
-  window.__dbData = r;
-  document.getElementById("dbBody").innerHTML =
-    `<div class="xp-page">${dayBookHtml(r, bizF)}</div>`;
+  await dbLoadDay(seq);
 };
+async function dbLoadDay(seq) {
+  needsToday();
+  const el = (id) => document.getElementById(id);
+  const request = (el("dbBody").request = Symbol());
+  const exports = document.querySelectorAll(".daynav .dexp button");
+  exports.forEach((b) => (b.disabled = true));
+  window.__dbData = null;
+  el("dbBody").innerHTML = '<p class="muted">Reading the books…</p>';
+  const r = await call("dayBook", { day: dbDay, business: bizF });
+  if (seq !== renderSeq || el("dbBody")?.request !== request) return;
+  if (!r) {
+    el("dbBody").textContent = "Could not read this day. Use Refresh to retry.";
+    return;
+  }
+  window.__dbData = r;
+  el("dbFilters").hidden = false;
+  const branch = el("dbBranch").value,
+    type = el("dbType").value;
+  el("dbBranch").replaceChildren(new Option("All branches", ""));
+  r.forEach((s) => el("dbBranch").add(new Option(s.srcName, s.src)));
+  el("dbType").replaceChildren(new Option("All entries", ""));
+  el("dbType").add(new Option("Reversals", "reversal"));
+  for (const type of new Set(r.flatMap((s) => s.records.map((x) => x.table))))
+    el("dbType").add(new Option(prettyKey(type), type));
+  if (r.some((s) => s.src === branch)) el("dbBranch").value = branch;
+  if ([...el("dbType").options].some((o) => o.value === type)) el("dbType").value = type;
+  exports.forEach((b) => (b.disabled = false));
+  dbFilter();
+}
+function dbFilter(clear = false) {
+  const el = (id) => document.getElementById(id);
+  if (!window.__dbData || !el("dbBody")) return;
+  if (clear) for (const key of ["dbFind", "dbBranch", "dbType"]) el(key).value = "";
+  const q = el("dbFind").value.trim().toLowerCase(),
+    type = el("dbType").value,
+    branch = el("dbBranch").value;
+  const data = window.__dbData
+    .filter((s) => !branch || s.src === branch)
+    .map((s) => ({
+      ...s,
+      recordCount: s.records.length,
+      records: s.records.filter(
+        (x) =>
+          (!type || (type === "reversal" ? x.reversal : type === x.table)) &&
+          [x.what, x.party, x.who, x.amount, x.datetime].join(" ").toLowerCase().includes(q),
+      ),
+    }));
+  const n = data.reduce((a, s) => a + s.records.length, 0);
+  el("dbBody").innerHTML =
+    `<p class="muted">${n === 1 ? "1 entry" : n ? n + " entries" : "No matching entries"}${type || q ? " · Summary and money balances cover the full day." : ""}</p><div class="xp-page">${dayBookHtml(data, bizF)}</div>`;
+  el("dbBody").filtered = data;
+}
 function dbExport(k) {
-  const r = window.__dbData;
-  if (!r) return;
-  const head = ["Branch", "Time", "Entered", "Record", "Customer / supplier", "Amount Rs"];
-  const rows = r.flatMap((s) =>
-    s.records.map((x) => [
-      s.srcName,
-      x.datetime.slice(11, 16),
-      x.entered ? xpWhen(x.entered) : "",
-      x.what,
-      x.party || "",
-      x.amount,
-    ]),
-  );
-  const title = `Day book ${formatDate(dbDay)}`;
-  if (k === "x") xlsxDownload(title, [head, ...rows]);
-  else pdfDownload(title, head, rows, `${formatDate(dbDay)} · ${bizName(bizF)}`);
+  const data = document.getElementById("dbBody")?.filtered;
+  if (!data || !window.__dbData) return;
+  const head = ["Branch", "Time", "Entered", "Record", "Customer / supplier", "User", "Amount Rs"];
+  const rows = [];
+  for (const s of data) {
+    rows.push([s.srcName, "", "", s.closed ? "Day closed" : "Day open", "", "", ""]);
+    for (const m of s.money)
+      for (const [label, value] of [
+        ["Start", m.start],
+        ["In", m.inn],
+        ["Out", m.out],
+        ["End", m.end],
+      ])
+        rows.push([s.srcName, "", "", m.method + " · " + label + " (full day)", "", "", value]);
+    for (const c of s.counts)
+      rows.push([
+        s.srcName,
+        c.datetime.slice(11, 16),
+        "",
+        c.method + " counted (both businesses), expected " + stNumber(c.expected),
+        c.note || "",
+        "",
+        c.counted,
+      ]);
+    for (const x of s.records)
+      rows.push([
+        s.srcName,
+        x.datetime.slice(11, 16),
+        xpWhen(x.entered),
+        x.what,
+        x.party || "",
+        x.who || "",
+        x.amount,
+      ]);
+  }
+  const title = "Day book " + dbDay;
+  const extra = [
+    bizName(bizF),
+    document.getElementById("dbType").selectedOptions[0].text,
+    document.getElementById("dbFind").value,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (k === "x") xlsxDownload(title, [head, ...rows], { financial: true, subtitle: extra });
+  else
+    pdfDownload(
+      title,
+      head,
+      rows.map((row) => row.map((v) => (typeof v === "number" ? stNumber(v) : v))),
+      extra,
+    );
 }
 
 const XP_CSS = `

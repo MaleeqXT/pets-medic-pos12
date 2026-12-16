@@ -313,7 +313,17 @@ function cashCountCard(t) {
       </div>
     </div>`);
 }
+let closeDayInProgress = false;
 async function closeDay(day) {
+  if (closeDayInProgress) return;
+  closeDayInProgress = true;
+  try {
+    await closeDayConfirmed(day);
+  } finally {
+    closeDayInProgress = false;
+  }
+}
+async function closeDayConfirmed(day) {
   if (
     !(await askConfirm(
       `Close ${formatDate(day)}? After closing, nothing more can be entered for this day unless it is reopened with a reason.`,
@@ -563,8 +573,17 @@ async function reopenDay(day) {
     render();
   }
 }
+let cashCountInProgress = false;
 async function saveCashCount() {
-  if (saving) return;
+  if (saving || cashCountInProgress) return;
+  cashCountInProgress = true;
+  try {
+    await saveCashCountConfirmed();
+  } finally {
+    cashCountInProgress = false;
+  }
+}
+async function saveCashCountConfirmed() {
   const counts = {};
   document.querySelectorAll(".ccin").forEach((i) => {
     if (i.value !== "") counts[i.dataset.m] = +i.value;
@@ -645,10 +664,10 @@ function saleScreen(v) {
           ${
             kt
               ? ""
-              : `<div class="fld rcvd"><label for="bp">Amount received from customer</label><input id="bp" type="number" min="0" placeholder="type the amount given, e.g. 5000" oninput="drawChange()"></div>
+              : `<div class="fld rcvd"><label for="bp">Amount received from customer</label><input id="bp" type="number" min="0" step="0.01" value="${escapeHtml(bill.received ?? "")}" placeholder="Leave blank if paid in full" oninput="bill.received=this.value;drawChange()"></div>
           <div class="chg" id="bchg" hidden></div>`
           }
-          <div class="fld"><label>Note (optional)</label><input id="bn" placeholder="remarks"></div>
+          <div class="fld"><label for="bn">Note (optional)</label><input id="bn" value="${escapeHtml(bill.note ?? "")}" placeholder="remarks" oninput="bill.note=this.value"></div>
         <button class="savebig${kt ? " slim" : ""}" onclick="saveBill()">Save ${kt ? "invoice" : "sale"} <span class="key">F9</span></button>${ordersOnSale() ? `<button class="saveord" id="saveord" onclick="saveBillAsOrder()" title="Notes the order only: no stock or money moves until it becomes an invoice">${icon("pencil-square")} Save as order <small>(deliver later)</small></button>` : ""}
         </div>
     </aside>
@@ -717,7 +736,7 @@ function saleScreen(v) {
 const custBox = () => document.querySelector("#custfirst .combo input");
 
 async function clearBill() {
-  if (!bill || saving) return;
+  if (!bill || saving || saleInProgress) return;
   const draft = bill;
   if (draft.lines.length) {
     const message = draft.orderId
@@ -730,7 +749,7 @@ async function clearBill() {
     });
     if (!confirmed) return;
   }
-  if (bill !== draft || saving) return;
+  if (bill !== draft || saving || saleInProgress) return;
   bill = null;
   sel = -1;
   resHi = 0;
@@ -960,7 +979,7 @@ function drawBill() {
               <div class="ln">${escapeHtml(p ? p.name : l.productId)}</div>
               ${w ? `<div class="sub">sold by weight</div>` : ""}
             </div>
-            <div class="am">${w ? `<span class="sub">Rs</span><input class="kf amt" id="am${i}" inputmode="decimal" title="Type the amount the customer pays: the weight is worked out" value="${Math.round(lineAmt(l))}" onclick="event.stopPropagation()" onfocus="sel=${i};this.select()" onkeydown="billBoxKey(event)" oninput="setLineAmount(${i},this.value)">` : `<span id="am${i}">${formatNumber(lineAmt(l))}</span>`}<button class="link del" title="Remove" aria-label="Remove" onclick="event.stopPropagation();bill.lines.splice(${i},1);sel=-1;drawBill()">${icon("x-lg")}</button>
+            <div class="am">${w ? `<span class="sub">Rs</span><input class="kf amt" id="am${i}" inputmode="decimal" title="Type the amount the customer pays: the weight is worked out" value="${lineAmt(l)}" onclick="event.stopPropagation()" onfocus="sel=${i};this.select()" onkeydown="billBoxKey(event)" oninput="setLineAmount(${i},this.value)">` : `<span id="am${i}">${stNumber(lineAmt(l))}</span>`}<button class="link del" title="Remove" aria-label="Remove" onclick="event.stopPropagation();bill.lines.splice(${i},1);sel=-1;drawBill()">${icon("x-lg")}</button>
             </div>
             <div class="edit" onclick="event.stopPropagation()"><label>Price ${w ? "per " + escapeHtml(p.unit || "KG") : "each"} <input class="kf" id="pr${i}" inputmode="decimal" value="${l.price}" onfocus="sel=${i};this.select()" onkeydown="billBoxKey(event)" oninput="bill.lines[${i}].price=+this.value||0;updateBillTotal()"></label><label>Discount <input class="kf" id="ds${i}" inputmode="decimal" value="${l.disc || 0}" onfocus="sel=${i};this.select()" onkeydown="billBoxKey(event)" oninput="bill.lines[${i}].disc=+this.value||0;updateBillTotal()"></label>
             </div>
@@ -996,11 +1015,11 @@ function updateBillTotal() {
     t += a;
     const e = document.getElementById("am" + i);
     if (e && e.tagName === "INPUT") {
-      if (document.activeElement !== e) e.value = Math.round(a);
-    } else if (e) e.textContent = formatNumber(a);
+      if (document.activeElement !== e) e.value = a;
+    } else if (e) e.textContent = stNumber(a);
   });
   const e = document.getElementById("btot");
-  if (e) e.textContent = money(t);
+  if (e) e.textContent = stMoney(t);
   drawChange(t);
 }
 /* Price and Discount boxes are always on every bill line (owner, 2026-12-07; they used to hide
@@ -1049,8 +1068,10 @@ function billTotal() {
 }
 function drawChange(total) {
   const box = document.getElementById("bchg"),
-    pr = document.getElementById("bp")?.value ?? "";
-  if (!box) return;
+    received = document.getElementById("bp");
+  if (!box || !received) return;
+  received.disabled = bill?.mop === "Credit";
+  const pr = received.value;
   const t = total ?? billTotal();
   if (!bill || bill.mop === "Credit" || !t) {
     box.hidden = true;
@@ -1067,8 +1088,8 @@ function drawChange(total) {
   box.className = "chg" + (d < 0 ? " short" : "");
   box.innerHTML =
     d >= 0
-      ? `<span>Change to return</span><b>${money(d)}</b>`
-      : `<span>Still to pay (credit)</span><b>${money(-d)}</b>`;
+      ? `<span>Change to return</span><b>${stMoney(d)}</b>`
+      : `<span>Still to pay (credit)</span><b>${stMoney(-d)}</b>`;
 }
 // The payment buttons on the bill. Khosa Traders (owner, 2026-12-08): almost every invoice is on
 // credit, so Credit comes first, is chosen on a new bill and is the big button; only Bank and
@@ -1099,11 +1120,38 @@ function drawPay() {
   drawChange();
 }
 let saving = false;
+let saleInProgress = false;
 async function saveBill() {
-  if (saving) return;
-  const lines = bill.lines.filter((l) => lineBase(l) > 0);
+  if (saving || saleInProgress) return;
+  saleInProgress = true;
+  try {
+    await saveBillValidated();
+  } finally {
+    saleInProgress = false;
+  }
+}
+async function saveBillValidated() {
+  const received = document.getElementById("bp");
+  if (bill.mop !== "Credit" && received && !received.reportValidity()) return;
+  const lines = bill.lines;
   if (!lines.length) {
     toast("Add items first");
+    return;
+  }
+  const invalid = lines.find(
+    (l) =>
+      !Number.isFinite(lineBase(l)) ||
+      lineBase(l) <= 0 ||
+      !Number.isFinite(l.price) ||
+      l.price < 0 ||
+      !Number.isFinite(l.disc ?? 0) ||
+      (l.disc ?? 0) < 0 ||
+      (l.disc ?? 0) > lineBase(l) * l.price + 0.005,
+  );
+  if (invalid) {
+    toast(
+      "Check quantity, price and discount for " + (prod(invalid.productId)?.name || "the item"),
+    );
     return;
   }
   const cust = document.getElementById("bc").value;
@@ -1175,22 +1223,26 @@ async function saveBill() {
   }
   if (cust && !(await creditLimitOk(cust, total - paid))) return;
   saving = true;
-  const id = await call("post", "sale", {
-    business: billBiz(),
-    customer_id: cust ? +cust : null,
-    payment_method: bill.mop,
-    paid: bill.mop === "Credit" ? null : paid,
-    note: (document.getElementById("bn")?.value || "").trim(),
-    discount_reason: discountReason,
-    lines: lines.map((l) => ({
-      product_id: l.productId,
-      qty: lineBase(l),
-      unit_price: l.price,
-      discount: l.disc || 0,
-      price_reason: changed.includes(l) ? priceReason : null,
-    })),
-  });
-  saving = false;
+  let id;
+  try {
+    id = await call("post", "sale", {
+      business: billBiz(),
+      customer_id: cust ? +cust : null,
+      payment_method: bill.mop,
+      paid: bill.mop === "Credit" ? null : paid,
+      note: (document.getElementById("bn")?.value || "").trim(),
+      discount_reason: discountReason,
+      lines: lines.map((l) => ({
+        product_id: l.productId,
+        qty: lineBase(l),
+        unit_price: l.price,
+        discount: l.disc || 0,
+        price_reason: changed.includes(l) ? priceReason : null,
+      })),
+    });
+  } finally {
+    saving = false;
+  }
   if (!id) return;
   if (bill.orderId) await call("orderStatus", bill.orderId, "done", { done_ref: "sales #" + id });
   bill = null;
@@ -1222,7 +1274,7 @@ function askReturn() {
 }
 let saleReturnDraft = null;
 function returnModal(id) {
-  const s = appData.sales.find((x) => !x.isReturn && x.id === id);
+  const s = appData.sales.find((x) => x.business === billBiz() && !x.isReturn && x.id === id);
   if (!s) {
     toast(`Bill #${id || "?"} not found`);
     return;
@@ -1240,7 +1292,8 @@ function returnModal(id) {
     sale: s,
     lines: returnableLines(s, appData.sales, "saleLineId", "qtyBase").map((l) => ({
       ...l,
-      unit: l.qtyBase ? Math.round((l.amount / l.qtyBase) * factor * 100) / 100 : 0,
+      left: Math.max(0, l.qtyBase - l.returnedQty),
+      unit: l.qtyBase ? (l.amount / l.qtyBase) * factor : 0,
       back: 0,
     })),
   };
@@ -1288,9 +1341,13 @@ function returnModal(id) {
   setTimeout(() => document.querySelector("#modal .rq")?.focus(), 50);
 }
 function rtnTot() {
-  const t = saleReturnDraft.lines.reduce((a, l) => a + Math.min(l.back, l.left) * l.unit, 0);
+  const t =
+    saleReturnDraft.lines.reduce(
+      (a, l) => a + Math.round(Math.max(0, Math.min(l.back, l.left)) * l.unit * 100),
+      0,
+    ) / 100;
   const e = document.getElementById("rtot");
-  if (e) e.textContent = money(t);
+  if (e) e.textContent = stMoney(t);
 }
 async function saveReturn() {
   if (saving || !saleReturnDraft) return;
@@ -1387,7 +1444,7 @@ function opdScreen(v) {
             .join("")}</select>
           </div>
           <div class="fld" id="opet"></div>
-          <div class="fld xs"><label>Received</label><input id="opd_paid" type="number" placeholder="full"></div>
+          <div class="fld xs"><label for="opd_paid">Received</label><input id="opd_paid" type="number" min="0" step="0.01" value="${escapeHtml(visit.received ?? "")}" placeholder="full" oninput="visit.received=this.value"></div>
         </div>
         <div class="row">
           <div class="fld xs"><label>Weight (kg)</label><input id="ow" type="number" step="0.1" min="0" value="${escapeHtml(visit.weight)}"></div>
@@ -1396,7 +1453,7 @@ function opdScreen(v) {
           <div class="fld"><label>Treatment</label><input id="otr" value="${escapeHtml(visit.treatment)}" placeholder="what was done / prescribed"></div>
         </div>
         <div class="row">
-          <div class="fld"><label>Note / diagnosis</label><input id="on"></div>
+          <div class="fld"><label for="on">Note / diagnosis</label><input id="on" value="${escapeHtml(visit.note ?? "")}" oninput="visit.note=this.value"></div>
           <div class="fld sm"><label>Next visit / vaccine due</label><input id="ond" type="date" value="${escapeHtml(visit.nextDue)}"></div>
           <div class="fld sm"><label>Due for</label><input id="onf" list="onfl" value="${escapeHtml(visit.nextDueFor)}" placeholder="e.g. Rabies vaccine"><datalist id="onfl">${["Vaccination", "Rabies vaccine", "Deworming", "Booster", "Check-up", "Stitches removal"].map((s) => `<option value="${s}">`).join("")}</datalist>
           </div>
@@ -1481,6 +1538,7 @@ function drawVisitPet() {
   };
 }
 function opdScreenRepay() {
+  document.getElementById("opd_paid").disabled = visit.mop === "Credit";
   document.getElementById("opay").innerHTML = appData.settings.paymentModes
     .map(
       (m, i) =>
@@ -1542,19 +1600,47 @@ function drawVL() {
 }
 // Counter mode has no cost data, so the medicine price defaults to the product's sale price.
 function pickVL(i, id) {
-  visit.products[i].productId = id ? +id : "";
+  const line = visit.products[i];
+  const productId = id ? +id : "";
+  if (line.productId === productId) return;
+  line.productId = productId;
   const p = prod(id);
-  if (p && !visit.products[i].price) visit.products[i].price = p.retail;
+  line.price = p?.retail ?? 0;
   drawVL();
 }
 function updateVisitTotal() {
-  const sv = (visit.consultFee || 0) + visit.services.reduce((a, s) => a + (s.fee || 0), 0),
-    pv = visit.products.reduce((a, l) => a + l.qty * l.price, 0);
   const e = document.getElementById("ot");
-  if (e) e.textContent = money(sv + pv);
+  if (e)
+    e.textContent = stMoney(
+      visitTotal([{ fee: visit.consultFee }, ...visit.services], visit.products),
+    );
+}
+function visitTotal(services, medicines) {
+  const fees = services.reduce((sum, service) => sum + Math.round(service.fee * 100), 0);
+  const stock = medicines.reduce((sum, line) => sum + Math.round(line.qty * line.price * 100), 0);
+  return (fees + stock) / 100;
 }
 async function saveVisit() {
-  if (saving) return;
+  if (saving || visitInProgress) return;
+  visitInProgress = true;
+  try {
+    await saveVisitValidated();
+  } finally {
+    visitInProgress = false;
+  }
+}
+let visitInProgress = false;
+async function saveVisitValidated() {
+  const received = document.getElementById("opd_paid");
+  if (visit.mop !== "Credit" && !received.reportValidity()) return;
+  if (
+    visit.consultFee < 0 ||
+    visit.services.some((s) => s.fee < 0) ||
+    visit.products.some((l) => l.productId && (l.qty <= 0 || l.price < 0))
+  ) {
+    toast("Check the service fees and medicine quantities and prices");
+    return;
+  }
   const services = [
     ...(visit.consultFee > 0 ? [{ name: "Consultation", fee: visit.consultFee }] : []),
     ...visit.services.filter((s) => s.fee > 0),
@@ -1564,9 +1650,8 @@ async function saveVisit() {
     toast("Add a fee, service or medicine");
     return;
   }
-  const total =
-    services.reduce((a, s) => a + s.fee, 0) + meds.reduce((a, l) => a + l.qty * l.price, 0);
-  const pr = document.getElementById("opd_paid").value;
+  const total = visitTotal(services, meds);
+  const pr = received.value;
   let paid = visit.mop === "Credit" ? 0 : pr === "" ? total : +pr || 0,
     change = 0;
   if (paid > total) {
@@ -1963,8 +2048,17 @@ function supPayScreen(v) {
   acOpen = null;
   setTimeout(() => document.getElementById("sa")?.focus(), 50);
 }
+let supplierPaymentInProgress = false;
 async function saveSupPay() {
-  if (saving) return;
+  if (saving || supplierPaymentInProgress) return;
+  supplierPaymentInProgress = true;
+  try {
+    await saveSupPayValidated();
+  } finally {
+    supplierPaymentInProgress = false;
+  }
+}
+async function saveSupPayValidated() {
   const id = document.getElementById("ss").value;
   if (!id) {
     toast("Pick supplier");
@@ -2025,6 +2119,7 @@ async function recoveryScreen(v) {
   if (seq !== renderSeq) return; // the cashier moved to another screen while this loaded
   recAges = new Map((ages || []).map((a) => [a.party_id, a]));
 
+  const eligible = customersFor(shownBusiness());
   const cust = appData.parties
     .filter(
       (p) =>
@@ -2070,7 +2165,15 @@ async function recoveryScreen(v) {
 
   const pick = page
     ? `<input type="hidden" id="rc" value="${open.id}">`
-    : `<div class="fld"><label>Customer (who owes)</label><select id="rc" data-search onchange="rcBal()">${cust.length ? cust.map((c) => `<option value="${c.id}">${escapeHtml(c.name)} — owes ${formatNumber(c.balance)}</option>`).join("") : '<option value="">— nobody owes a balance —</option>'}</select>
+    : `<div class="fld"><label for="rc">Customer</label><select id="rc" data-search onchange="rcBal()"><option value="">${eligible.length ? "Choose a customer" : "No active customers"}</option>${eligible
+        .slice()
+        .sort((a, b) => (b.balance > 0) - (a.balance > 0) || a.name.localeCompare(b.name))
+        .map(
+          (c) =>
+            `<option value="${c.id}">${escapeHtml(c.name)} — ${c.balance > 0 ? "owes " + stMoney(c.balance) : c.balance < 0 ? "advance " + stMoney(-c.balance) : "no balance"}</option>`,
+        )
+        .join("")}</select>
+          ${eligible.length ? "" : '<button class="link" onclick="newRecoveryCustomer()">+ New customer</button>'}
           </div>`;
   const head = page
     ? `<div class="scrh">
@@ -2103,7 +2206,7 @@ async function recoveryScreen(v) {
         <div class="row">
           <div class="fld xs"><label>Discount</label><input id="rd" type="number" placeholder="0" title="Discount given to settle the balance"></div>
           <div class="fld"><label>Note</label><input id="rn"></div>
-          <div class="fld xs u-self-end"><button class="btn r" onclick="saveRecovery()">${icon("floppy")} Save</button>
+          <div class="fld xs u-self-end"><button class="btn r" id="rcSave" onclick="saveRecovery()">${icon("floppy")} Save</button>
           </div>
         </div>
         <div id="rbank"></div>
@@ -2168,12 +2271,24 @@ async function recoveryScreen(v) {
 
   left.appendChild(recoveryInsights(cust, overdue, daysOf));
   // opened from Accounts with a customer chosen: pick them
-  if (acOpen && cust.some((c) => c.id === acOpen)) document.getElementById("rc").value = acOpen;
+  const selectable = eligible.some((c) => c.id === Number(acOpen));
+  const defaultCustomer = cust.find((c) => c.active);
+  document.getElementById("rc").value = selectable ? acOpen : (defaultCustomer?.id ?? "");
   acOpen = null;
   makeSearchable(document.getElementById("rc"));
   rcBal();
   rcBank();
-  setTimeout(() => document.getElementById("ra")?.focus(), 50);
+  if (document.getElementById("rc").value) document.getElementById("ra")?.focus();
+}
+
+function newRecoveryCustomer() {
+  profileModal(null, {
+    type: "customer",
+    business: shownBusiness(),
+    onSaved: (id) => {
+      if (cSub === "recovery") acOpen = id;
+    },
+  });
 }
 
 // ---- Recovery lists: the same rows on the screen and in the full-screen view ----
@@ -2458,11 +2573,22 @@ function rcBank() {
     <div class="muted u-fs11">Check the money has reached the bank before saving. The same reference cannot be entered twice.</div>`;
 }
 async function rcPickReceipt() {
+  const label = document.getElementById("rbp");
+  const customer = document.getElementById("rc");
+  const customerId = customer?.value;
+  if (!label || !customerId) return;
   const r = await call("pickReceipt");
-  if (!r || r === true) return;
+  if (
+    !r ||
+    r === true ||
+    !label.isConnected ||
+    !customer.isConnected ||
+    customer.value !== customerId
+  )
+    return;
   rcReceipt = r;
-  const s = document.getElementById("rbp");
-  if (s) s.textContent = r.name;
+  rcReceipt.customerId = customerId;
+  label.textContent = r.name;
 }
 function pickRec(id) {
   const s = document.getElementById("rc");
@@ -2474,23 +2600,41 @@ function rcBal() {
   const id = document.getElementById("rc")?.value,
     info = document.getElementById("rbi");
   if (!info) return;
+  if (rcReceipt && rcReceipt.customerId !== id) {
+    rcReceipt = null;
+    const label = document.getElementById("rbp");
+    if (label) label.textContent = "optional";
+  }
   const p = party(id);
   const late = p && (recAges.get(p.id)?.daysOldest || 0) > OVERDUE_DAYS;
+  document.getElementById("rcSave").disabled = !p;
   info.innerHTML = p
-    ? `Balance owed by <b>${escapeHtml(p.name)}</b>: <b>${money(p.balance)}</b>${late ? ` <span class="chip danger">late ${recAges.get(p.id).daysOldest} days</span>` : ""}`
-    : "";
+    ? p.balance > 0
+      ? `Balance owed by <b>${escapeHtml(p.name)}</b>: <b>${stMoney(p.balance)}</b>${late ? ` <span class="chip danger">late ${recAges.get(p.id).daysOldest} days</span>` : ""}`
+      : `${p.balance < 0 ? "Advance held: " + stMoney(-p.balance) + ". " : "No outstanding balance. "}A new payment will be recorded as an advance.`
+    : "Choose a customer to record a payment.";
   loadRecStatement(p ? p.id : null);
 }
+let recoveryInProgress = false;
 async function saveRecovery() {
-  if (saving) return;
-  const id = document.getElementById("rc").value;
+  if (saving || recoveryInProgress) return;
+  recoveryInProgress = true;
+  try {
+    await saveRecoveryValidated();
+  } finally {
+    recoveryInProgress = false;
+  }
+}
+async function saveRecoveryValidated() {
+  const customer = document.getElementById("rc");
+  const id = customer.value;
   if (!id) {
     toast("Pick customer");
     return;
   }
   const amt = +document.getElementById("ra").value || 0,
     disc = +document.getElementById("rd").value || 0;
-  if (amt + disc <= 0) {
+  if (amt < 0 || disc < 0 || amt + disc <= 0) {
     toast("Enter amount");
     return;
   }
@@ -2499,23 +2643,14 @@ async function saveRecovery() {
     document.getElementById("rn").focus();
     return;
   }
-  const p = party(id);
-  if (
-    amt + disc > p.balance &&
-    !(await askConfirm(
-      `${p.name} owes ${formatNumber(p.balance)} but you entered ${formatNumber(amt)}.\nThe extra becomes an advance. Continue?`,
-    ))
-  )
-    return;
-  const method = document.getElementById("rm").value,
-    bankRef = (document.getElementById("rbr")?.value || "").trim();
+  const method = document.getElementById("rm").value;
+  const bankRef = (document.getElementById("rbr")?.value || "").trim();
   if (method === "Bank" && amt > 0 && !bankRef) {
     toast("Enter the bank reference / TID from the receipt", 2500);
     document.getElementById("rbr")?.focus();
     return;
   }
-  saving = true;
-  const r = await call("post", "payment", {
+  const payment = {
     party_id: +id,
     direction: "in",
     amount: amt,
@@ -2529,8 +2664,27 @@ async function saveRecovery() {
           receipt_token: rcReceipt?.token,
         }
       : {}),
-  });
-  saving = false;
+  };
+  // the balance as it is now: someone else may have saved a payment or reversed one meanwhile
+  await refresh();
+  if (!customer.isConnected) return;
+  const p = party(id);
+  if (!p) return toast("This customer is no longer in the list");
+  if (
+    amt + disc > p.balance &&
+    !(await askConfirm(
+      `${p.name} owes ${formatNumber(p.balance)} but you entered ${formatNumber(amt)}.\nThe extra becomes an advance. Continue?`,
+    ))
+  )
+    return;
+  if (!customer.isConnected || customer.value !== id || saving) return;
+  saving = true;
+  let r;
+  try {
+    r = await call("post", "payment", payment);
+  } finally {
+    saving = false;
+  }
   if (!r) return;
   rcReceipt = null;
   toast("✓ Recovery saved");

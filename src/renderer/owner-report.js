@@ -54,7 +54,7 @@ const orShort = (n) =>
       : Math.abs(n) >= 1e3
         ? Math.round(n / 1e3) + "k"
         : String(Math.round(n));
-const reportNumber = (n) => (n == null ? "–" : Math.round(n).toLocaleString("en-US"));
+const reportNumber = (n) => (n == null ? "–" : stNumber(n));
 const orPct = (a, b) => (b ? ((a - b) / Math.abs(b)) * 100 : 0);
 function orDelta(a, b, goodUp = true) {
   if (a == null || b == null || (!a && !b)) return "";
@@ -82,7 +82,7 @@ ownerPages.OwnerReport = async (v) => {
   const seq = renderSeq;
   if (orPage === "dayend") {
     // the same day-end report as Day book → Day-end: one day's sales, OPD, expenses and money
-    v.innerHTML = orPageTabs() + '<div id="orde"></div>';
+    v.innerHTML = orPageTabs() + '<button class="btn sec sm" onclick="orRefreshDay(this)">Refresh</button><div id="orde"></div>';
     reportPages.dayend(document.getElementById("orde"));
     return;
   }
@@ -100,7 +100,11 @@ ownerPages.OwnerReport = async (v) => {
     opts.prev = orCmp === "custom" && orPrevR ? orPrevR : orCmp === "year" ? "year" : "before";
   }
   const r = await call("ownerReport", opts);
-  if (seq !== renderSeq || !r) return;
+  if (seq !== renderSeq) return;
+  if (!r) {
+    v.innerHTML = orPageTabs() + '<div class="card">Could not load the business report. <button class="btn sec sm" onclick="render()">Retry</button></div>';
+    return;
+  }
   orData = r;
   orBr = r.branch || null; // a branch whose file has gone falls back to all branches
   orCur = { from: r.cur.from, to: r.cur.to };
@@ -116,11 +120,21 @@ ownerPages.OwnerReport = async (v) => {
   orRender();
 };
 
+async function orRefreshDay(button) {
+  button.disabled = true;
+  try {
+    await refresh();
+    if (button.isConnected) await deRun();
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function orRender() {
   const page = document.getElementById("orPage");
   if (!page || !orData) return;
   const r = orData;
-  const hasKT = orHas(r.khosa_traders) && orBiz !== "pets_medic";
+  const hasKT = orBiz === "khosa_traders" || (orBiz === "both" && orHas(r.khosa_traders));
   const hasPM = r.clinics.length > 0 && orBiz !== "khosa_traders";
   if (orBiz !== "both") orCustBiz = orBiz;
   // a period wholly before these books began: the Retail Plus figures come first
@@ -261,7 +275,7 @@ function orHeader(r, hasKT) {
   const pre = orPresets();
   const hit = pre.find((p) => p[1] === r.cur.from && p[2] === r.cur.to);
   const d = (id, val, on) =>
-    `<input type="date" id="${id}" value="${val}" onchange="${on}" aria-label="${id}">`;
+    `<input type="date" required id="${id}" value="${val}" onchange="if(!this.value){this.value=this.defaultValue;return;}${on}" aria-label="${id}">`;
   const before = r.cur.wholeMonths
     ? r.cur.from.slice(0, 7) === r.cur.to.slice(0, 7)
       ? "The month before"
@@ -306,6 +320,7 @@ function orHeader(r, hasKT) {
               `<button class="${orView === k ? "on" : ""}" onclick="orView='${k}';orRender()">${l}</button>`,
           )
           .join("")}</div>
+        <button class="or-btn" onclick="render()">Refresh</button>
         <button class="or-btn" onclick="orExcel()">${icon("download")} Excel</button>
         <button class="or-btn" onclick="orPdf()">${icon("download")} PDF</button>
       </div>
@@ -1304,7 +1319,7 @@ function orCust(r) {
     </div>
     <div class="or-card">
       <div class="or-chips" id="orSegChips"></div>
-      <div class="or-sb"><input type="search" id="orQCust" placeholder="Search customer" oninput="orCustTable()"><span class="or-mut" id="orCustCount"></span></div>
+      <div class="or-sb"><input type="search" id="orQCust" placeholder="Name, phone or branch" aria-label="Search customers" oninput="orCustTable()"><span class="or-mut" id="orCustCount"></span></div>
       <div class="or-scroll" style="max-height:420px"><table class="or-t" id="orTbCust"></table></div>
     </div>`;
   const segRows = segs
@@ -1346,6 +1361,7 @@ function orCustTable() {
   const r = orData,
     C = r.customers[orCustBiz] || [];
   const segs = Object.keys(SEG_COLORS).filter((s) => C.some((c) => c.seg === s));
+  if (!segs.includes(orSeg)) orSeg = null;
   document.getElementById("orSegChips").innerHTML =
     `<button class="or-chip ${orSeg ? "" : "on"}" onclick="orSeg=null;orCustTable()">All (${C.length})</button>` +
     segs
@@ -1354,9 +1370,9 @@ function orCustTable() {
           `<button class="or-chip ${orSeg === s ? "on" : ""}" onclick="orSeg='${s}';orCustTable()"><span class="or-dot" style="background:${SEG_COLORS[s]}"></span>${s} (${C.filter((c) => c.seg === s).length})</button>`,
       )
       .join("");
-  const q = (document.getElementById("orQCust")?.value || "").toLowerCase();
+  const q = (document.getElementById("orQCust")?.value || "").trim().toLowerCase();
   const rows = C.filter(
-    (c) => (!orSeg || c.seg === orSeg) && (!q || c.name.toLowerCase().includes(q)),
+    (c) => (!orSeg || c.seg === orSeg) && [c.name, c.phone, c.branch].join(" ").toLowerCase().includes(q),
   );
   document.getElementById("orCustCount").textContent =
     `${rows.length} customer(s) · Rs ${reportNumber(orSum(rows, (c) => c.end))} owed at the end of ${periodLabel("cur")}`;
@@ -1913,6 +1929,9 @@ function orSheets() {
       })
       .sort((x, y) => y[2] - x[2]),
   ]);
+  const productKey = p => JSON.stringify([p.company, p.name, p.unit]);
+  const previousSales = new Map(kt.prev.products.map(p => [productKey(p), p.value]));
+  const currentProducts = new Set(kt.cur.products.map(productKey));
   add("KT products", [
     [
       "Product",
@@ -1934,8 +1953,10 @@ function orSheets() {
       p.cost,
       p.value - p.cost,
       p.value && p.cost ? Math.round(((p.value - p.cost) / p.value) * 1000) / 10 : "",
-      kt.prev.products.find((x) => x.name === p.name)?.value || 0,
+      previousSales.get(productKey(p)) || 0,
     ]),
+    ...kt.prev.products.filter(p => !currentProducts.has(productKey(p))).map(p =>
+      [p.name, p.company, p.unit, 0, 0, 0, 0, "", p.value]),
   ]);
   add(
     "KT payments",
@@ -2101,6 +2122,12 @@ function orSheets() {
     ],
     "Every figure is a sum of entries in these books. A difference other than 0 means the books do not balance.",
   );
+  if (r.old) {
+    const history = [["From", "To", "Sales", "Collected", "Gross profit", "Expenses", "Net profit", "Supplier payments"]];
+    for (const period of [r.old.prev, r.old.cur].filter(Boolean))
+      history.push([period.from, period.to, period.sales, period.recovered, period.grossProfit, period.expenses, period.netProfit, period.supplierPaid]);
+    add("Retail Plus history", history, "Historical totals for both businesses combined.");
+  }
   return orBiz === "both" ? out : orSheetsFor(out, orBiz);
 }
 // The Excel / PDF keep to the business on screen: the other business's sheets and rows go.
@@ -2131,7 +2158,7 @@ function orExcel() {
       footer: title,
     }),
   );
-  saveFile(`Business_report_${orFile()}.xlsx`, XLSX_STYLED.build({ accent: docAccent(), sheets }));
+  saveFile(`Business_report_${orBiz}_${orFile()}.xlsx`, XLSX_STYLED.build({ accent: docAccent(), sheets, financial: true }));
 }
 // The whole report as a printable PDF: landscape A4, every section, page numbers.
 // The report's colour: Pets Medic green, Khosa Traders blue (owner, 2026-12-15), as on screen.
@@ -2150,7 +2177,7 @@ function orPdf() {
   doc.rect(0, 0, W, 30, "F");
   doc.setTextColor(255);
   doc.setFontSize(16);
-  doc.text(`Business report — The Pets Medic & Khosa Traders${orBranchTag(" · ")}`, 14, 13);
+  doc.text(`Business report — ${orBiz === "both" ? "The Pets Medic & Khosa Traders" : bizName(orBiz)}${orBranchTag(" · ")}`, 14, 13);
   doc.setFontSize(10);
   doc.text(
     `${periodLabel("cur")} (${formatDate(r.cur.from)} to ${formatDate(r.cur.to)}) compared with ${periodLabel("prev")} (${formatDate(r.prev.from)} to ${formatDate(r.prev.to)})`,
@@ -2195,9 +2222,7 @@ function orPdf() {
       body: rows.map((row) =>
         row.map((v) =>
           isNum(v)
-            ? Math.abs(v) < 100 && v % 1
-              ? v.toFixed(1)
-              : Math.round(v).toLocaleString("en-US")
+            ? reportNumber(v)
             : pdfText(v ?? ""),
         ),
       ),
@@ -2234,7 +2259,7 @@ function orPdf() {
     doc.text(head, 14, H - 6);
     doc.text(`Page ${i} of ${n}`, W - 14, H - 6, { align: "right" });
   }
-  saveFile(`Business_report_${orFile()}.pdf`, doc.output("blob"));
+  saveFile(`Business_report_${orBiz}_${orFile()}.pdf`, doc.output("blob"));
   toast("✓ Saved the PDF report (in Downloads)", 3500);
 }
 

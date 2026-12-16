@@ -448,7 +448,35 @@ const userName = (src, id) =>
     : (src.prepare('SELECT name FROM users WHERE id = ?').get(id) || {}).name || null;
 
 // Everything on one day, branch by branch.
-function dayBook(db, dir, { day, business }) {
+// The local cash book uses postings, including payroll, journal lines and both legs of transfers.
+function cashBook(db, { from, to, business }) {
+  const p = { from, to: endOf(to), business: business || null };
+  const where = "account LIKE 'money:%' AND (@business IS NULL OR business = @business)";
+  const opening = db
+    .prepare(
+      `SELECT substr(account,7) method, round(sum(debit-credit),2) balance
+    FROM ledger WHERE ${where} AND datetime < @from GROUP BY account`,
+    )
+    .all(p);
+  const rows = db
+    .prepare(
+      `SELECT datetime, ref_table AS "table", ref_id AS id,
+    substr(account,7) method, debit, credit FROM ledger
+    WHERE ${where} AND datetime BETWEEN @from AND @to ORDER BY datetime, ledger.id`,
+    )
+    .all(p);
+  const details = new Map();
+  for (const row of rows) {
+    const key = row.table + ':' + row.id;
+    if (!details.has(key)) details.set(key, describe(db, row.table, row.id));
+    Object.assign(row, details.get(key));
+  }
+  return { opening, rows };
+}
+
+function dayBook(db, dir, spec) {
+  if (spec.view === 'cash') return cashBook(db, spec);
+  const { day, business } = spec;
   return sourceList(
     db,
     dir,
@@ -476,7 +504,7 @@ function dayBook(db, dir, { day, business }) {
         const got = s.db
           .prepare(
             `SELECT id, datetime, created_at, user_id, ${amt} AS amount FROM ${t}
-            WHERE datetime BETWEEN @from AND @to AND (@business IS NULL OR business = @business) ORDER BY datetime, id`,
+            WHERE datetime BETWEEN @from AND @to AND (@business IS NULL OR business = @business ${t === 'vouchers' ? 'OR to_business = @business' : ''}) ORDER BY datetime, id`,
           )
           .all(P);
         for (const g of got)
@@ -490,7 +518,7 @@ function dayBook(db, dir, { day, business }) {
             ...describe(s.db, t, g.id),
           });
       }
-      recs.sort((a, b) => (a.datetime < b.datetime ? -1 : 1));
+      recs.sort((a, b) => a.datetime.localeCompare(b.datetime));
       const money = s.db
         .prepare(
           `SELECT substr(account, 7) AS method, round(sum(debit), 2) AS inn, round(sum(credit), 2) AS out
@@ -506,7 +534,7 @@ function dayBook(db, dir, { day, business }) {
         .all(P);
       const counts = s.db
         .prepare(
-          `SELECT id, datetime, payment_method AS method, counted, expected, note FROM cash_counts WHERE datetime BETWEEN @from AND @to ORDER BY datetime`,
+          `SELECT id, datetime, payment_method AS method, counted, expected, note FROM cash_counts WHERE datetime BETWEEN @from AND @to ORDER BY datetime, id`,
         )
         .all(P);
       const close = s.db
@@ -523,6 +551,8 @@ function dayBook(db, dir, { day, business }) {
         records: recs,
         totals: {
           sales: sumOf('sales'),
+          purchases: sumOf('purchases'),
+          purchaseReturns: sumOf('purchase_returns'),
           opd: sumOf('opd'),
           expenses: sumOf('expenses'),
           returns: sumOf('sale_returns'),
@@ -544,7 +574,9 @@ function dayBook(db, dir, { day, business }) {
         // Every money method with a balance or a movement: start + in − out = end.
         money: [
           ...new Set(
-            [...before.filter((b) => Math.abs(b.bal) >= 0.5), ...money].map((m) => m.method),
+            [...before.filter((b) => Math.abs(b.bal) >= 0.005), ...money, ...counts].map(
+              (m) => m.method,
+            ),
           ),
         ].map((method) => {
           const m = money.find((x) => x.method === method) || { inn: 0, out: 0 };
@@ -582,6 +614,8 @@ function dayEnd(db, dir, { day, business, branch }) {
         retail: 0,
         opd: 0,
         expenses: 0,
+        revenue: 0,
+        otherIncome: 0,
         grossProfit: 0,
         netProfit: 0,
         cash: 0,
@@ -675,7 +709,7 @@ function dayEndOf(db, dir, { day, business, branch }) {
           }));
         const counts = s.db
           .prepare(
-            `SELECT c.datetime, c.payment_method AS mop, c.counted, c.expected, c.note, u.name AS user
+            `SELECT c.id, c.datetime, c.payment_method AS mop, c.counted, c.expected, c.note, u.name AS user
           FROM cash_counts c LEFT JOIN users u ON u.id = c.user_id
           WHERE c.datetime BETWEEN @from AND @to ORDER BY c.id`,
           )
@@ -703,6 +737,9 @@ function dayEndOf(db, dir, { day, business, branch }) {
           retail: sum(sales, 'total'),
           opd: sum(opd, 'total'),
           expenses: sum(expenses, 'amount'),
+          // from the ledger, so the day-end ties to the Profit & loss of that day
+          revenue: r2(pl.revenue),
+          otherIncome: r2(pl.otherIncome),
           grossProfit: r2(pl.grossProfit),
           netProfit: r2(pl.netProfit),
           cash: r2(cash),

@@ -203,11 +203,12 @@ function newStockReceipt() {
   setTimeout(() => q.focus(), 50);
 }
 async function rcvPickBill() {
+  const label = document.getElementById("rvbp");
+  if (!label) return;
   const r = await call("pickReceipt");
-  if (!r || r === true) return;
+  if (!r || r === true || !label.isConnected) return;
   rcvBill = r;
-  const s = document.getElementById("rvbp");
-  if (s) s.textContent = r.name;
+  label.textContent = r.name;
 }
 function drawRcvSearch(qq) {
   const box = document.getElementById("rvr");
@@ -255,8 +256,10 @@ function drawRcvLines() {
 }
 async function saveStockReceipt() {
   if (saving) return;
-  const lines = rcvDraft.lines.filter((l) => l.qty > 0);
+  const lines = rcvDraft.lines;
   if (!lines.length) return toast("Add at least one product with its quantity");
+  const invalid = lines.find((l) => !Number.isFinite(l.qty) || l.qty <= 0);
+  if (invalid) return toast(`Enter a positive quantity for ${prod(invalid.productId)?.name || "the product"}`);
   const missing = lines.find((l) => prod(l.productId)?.expiryReq && !l.expiry);
   if (missing) return toast(`Enter the expiry date of ${prod(missing.productId).name}`);
   saving = true;

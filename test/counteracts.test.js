@@ -119,6 +119,7 @@ test('clearing an invoice draft leaves its order open and resets the sale form',
   const state = {
     bill: draft,
     saving: false,
+    saleInProgress: false,
     sel: 1,
     resHi: 2,
     askConfirm: async (message) => {
@@ -130,6 +131,10 @@ test('clearing an invoice draft leaves its order open and resets the sale form',
     },
   };
   const clear = vm.runInNewContext(counter.slice(start, end) + ';clearBill', state);
+  state.saleInProgress = true;
+  await clear();
+  assert.equal(state.bill, draft);
+  state.saleInProgress = false;
   await clear();
   assert.equal(state.bill, draft);
   assert.equal(renders, 0);

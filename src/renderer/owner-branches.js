@@ -289,19 +289,43 @@ function branchExcelModal() {
   openModal(`<h3>${icon("file-earmark-spreadsheet")} ${escapeHtml(appData.meta.branch)} in Excel</h3>
     <p class="muted u-fs12">Sales, ${isKT() ? "" : "OPD, "}expenses, recoveries, money by method and stock on hand of ${escapeHtml(bizName(bizF))}, one sheet each.</p>
     <div class="row">
-      <div class="fld sm"><label>From</label><input id="bxf" type="date" value="${today()}"></div>
-      <div class="fld sm"><label>To</label><input id="bxt" type="date" value="${today()}"></div>
+      <div class="fld sm"><label for="bxf">From</label><input id="bxf" type="date" value="${today()}" required></div>
+      <div class="fld sm"><label for="bxt">To</label><input id="bxt" type="date" value="${today()}" required></div>
     </div>
     <div class="sb u-mt12"><span></span>
-      <div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveBranchExcel()">Save…</button></div>
+      <div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveBranchExcel(this)">Save…</button></div>
     </div>`);
 }
-async function saveBranchExcel() {
-  const from = document.getElementById("bxf").value,
-    to = document.getElementById("bxt").value;
-  closeModal();
-  const f = await call("exportBranchExcel", { from, to, business: bizF });
-  if (f && f !== true) toast("✓ Saved " + f, 4000);
+function readBranchRange(fromId, toId) {
+  const from = document.getElementById(fromId);
+  const to = document.getElementById(toId);
+  if (!from.reportValidity() || !to.reportValidity()) return null;
+  if (from.value > to.value) {
+    toast("The From date must be on or before the To date");
+    to.focus();
+    return null;
+  }
+  return { from: from.value, to: to.value };
+}
+async function saveBranchExcel(button) {
+  const range = readBranchRange("bxf", "bxt");
+  if (!range || button.disabled) return;
+  const { from, to } = range;
+  button.disabled = true;
+  try {
+    const f = await call("exportBranchExcel", { from, to, business: bizF });
+    if (!f || f === true) return;
+    if (button.isConnected) closeModal();
+    toast("✓ Saved " + f, 4000);
+  } finally {
+    button.disabled = false;
+  }
+}
+function showBranchRange() {
+  const range = readBranchRange("brf", "brt");
+  if (!range) return;
+  brRange = range;
+  render();
 }
 
 // ---- period ----
@@ -311,7 +335,7 @@ function branchPeriodBar(r) {
       <div class="seg">${BR_PERIODS.map(([k, l]) => `<button class="${k === brPeriod ? "on" : ""}" onclick="brPeriod='${k}';render()">${l}</button>`).join("")}</div>
       ${
         custom
-          ? `<input id="brf" type="date" value="${r.from}"><input id="brt" type="date" value="${r.to}"><button class="btn sm" onclick="brRange={from:document.getElementById('brf').value,to:document.getElementById('brt').value};render()">Show</button>`
+          ? `<input id="brf" aria-label="From" type="date" value="${r.from}" required><input id="brt" aria-label="To" type="date" value="${r.to}" required><button class="btn sm" onclick="showBranchRange()">Show</button>`
           : ""
       }
       <span class="muted">${escapeHtml(formatDate(r.from))} – ${escapeHtml(formatDate(r.to))}${r.previous ? `, compared with ${escapeHtml(formatDate(r.previous.from))} – ${escapeHtml(formatDate(r.previous.to))}` : ""}</span>

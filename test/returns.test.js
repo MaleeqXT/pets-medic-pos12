@@ -76,6 +76,27 @@ const line = (db, saleId, productId) =>
     .prepare('SELECT id FROM sale_lines WHERE sale_id = ? AND product_id = ?')
     .get(saleId, productId).id;
 
+test('sale returns keep weighed quantity and reject repeated lines in one refund', () => {
+  const { db, ids } = seed();
+  const qty = 0.769231;
+  const sale = transactions.recordSale(db, day, {
+    business: 'pets_medic',
+    payment_method: 'Cash',
+    lines: [{ product_id: ids.food, qty, unit_price: 650, price_reason: 'test rate' }],
+  });
+  const sale_line_id = line(db, sale.ref_id, ids.food);
+  const payload = { sale_id: sale.ref_id, refund_method: 'Cash', note: 'return' };
+  assert.throws(() => transactions.recordSaleReturn(db, day, {
+    ...payload, lines: [{ sale_line_id, qty }, { sale_line_id, qty }],
+  }), /same return line/);
+  const returned = transactions.recordSaleReturn(db, day, {
+    ...payload, lines: [{ sale_line_id, qty }],
+  });
+  assert.equal(db.prepare('SELECT refund FROM sale_returns WHERE id = ?').get(returned.ref_id).refund, 500);
+  near(transactions.stockQty(db, ids.food, 1), 10, 'returned stock');
+  db.close();
+});
+
 test('sale returns: refund, on account, partial, over-return, reversals', () => {
   const { db, ids } = seed();
   // 2 food @1500 + 4 collars @250 = 4000, bill discount 400 → 3600 (factor 0.9)

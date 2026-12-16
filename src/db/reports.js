@@ -542,7 +542,7 @@ function exceptions(db, { from, to, business, branch_id, cutoff } = {}) {
     for (const r of db
       .prepare(
         `SELECT id, kind, amount, substr(created_at,1,16) AS entered FROM opening_entries
-        WHERE julianday(substr(created_at,1,10)) - julianday(@cutoff) > 7 AND ${biz()}`,
+        WHERE julianday(substr(created_at,1,10)) - julianday(@cutoff) > 7 AND created_at BETWEEN @from AND @to AND ${biz()}`,
       )
       .all({ ...P, cutoff })) {
       late.push({
@@ -568,7 +568,7 @@ function exceptions(db, { from, to, business, branch_id, cutoff } = {}) {
       .prepare(
         `SELECT substr(c.datetime,1,16) AS "when", c.payment_method AS method, c.expected, c.counted, round(c.counted - c.expected, 2) AS difference, u.name AS user, c.note
       FROM cash_counts c LEFT JOIN users u ON u.id = c.user_id
-      WHERE c.branch_id = @branch AND c.datetime BETWEEN @from AND @to AND abs(c.counted - c.expected) >= 1 ORDER BY c.datetime DESC`,
+      WHERE c.branch_id = @branch AND c.datetime BETWEEN @from AND @to AND abs(c.counted - c.expected) >= 0.005 ORDER BY c.datetime DESC`,
       )
       .all(P),
   );

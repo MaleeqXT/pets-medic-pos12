@@ -918,6 +918,18 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   methods are not checked; reversals and opening entries never are. Setting `ui.controls.cashNeverNegative` (default on; Settings →
   Shop → Counter controls). Test books that pay cash with none switch it off (staff, stockmanagement, evaluation tests,
   `test/ui-serve.js` fresh books); `test/cashdrawer.test.js` and a ui-browser step test the rule itself.
+- **Whole-project audit** (2026-12-16): fixed a Recovery screen that kept an old balance after someone
+  else saved or reversed a payment. It asked "the extra becomes an advance" and refused a correct
+  payment. Now `saveRecoveryValidated` reloads the books before it checks the balance, and opening a
+  counter tab redraws when `meta.booksVersion` (state.js) changed and nothing has been typed
+  (`refreshQuietly`, core.js). New tests: `test/recovery.test.js` (credit sale → cash part → bank rest;
+  ledger, party balance, statement, ageing, Who owes, bank receipts agree; missing / duplicate / case- and
+  space-changed bank references refused; a reversed payment frees its reference), `test/backup.test.js`
+  (backup = one complete file incl. WAL rows, restore by copy reconciles, pruning, daily once, a failing
+  second folder is reported). The app has **no Restore button**: restore = close the app, copy a backup
+  over `petsmedic.sqlite`. Day-end (merged with "Day-end for every branch"): figures in rupees and paisa
+  (`stNumber`), "Total sales" = the ledger revenue of each branch (`revenue` / `otherIncome` from
+  `drill.dayEnd`), every sale / OPD / expense / count links to its record, plus an Expense breakdown card.
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test
   without Electron: `npm run ui-test` (headless Edge over CDP against `test/ui-serve.js`).
 

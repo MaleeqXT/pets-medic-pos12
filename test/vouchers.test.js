@@ -44,6 +44,48 @@ test('sales insights respect mid-month cutoffs, business and payment reversal da
   db.close();
 });
 
+test('cash book includes actual payroll payments in time order and reconciles with the day book', () => {
+  const { db } = seed();
+  const drill = require('../src/db/drill');
+  const staff = require('../src/db/staff');
+  const id = staff.saveStaff(db, day, { name:'Test staff', business: PM, role:'staff', salary: 100 });
+  const date = '2026-12-01';
+  const at = time => ({ ...day, datetime: date + ' ' + time });
+  transactions.recordVoucher(db, at('18:00:00'), {
+    kind: 'cashout', business: PM, amount: 50.25, destination:'other_business',
+    taken_by:'Ali', note:'Evening transfer',
+  });
+  staff.recordAdvance(db, day, { staff_id: id, amount: 10.25, payment_method: 'Cash' });
+  staff.paySalary(db, at('16:00:00'), {
+    staff_id: id, month: '2026-12', payment_method:'Cash', paid:89.75, advance_cut:10.25,
+  });
+  const cash = business => drill.dayBook(db, '', { view:'cash', business, from:date, to:date });
+  const local = business => drill.dayBook(db, '', { day:date, business })[0];
+  const pm = cash(PM);
+  assert.deepEqual(pm.rows.map(r => r.credit), [10.25, 89.75, 50.25]);
+  assert.equal(pm.opening[0].balance - pm.rows.reduce((sum,r) => sum + r.credit,0), local(PM).money[0].end);
+  assert.equal(cash(KT).rows[0].debit, 50.25);
+  assert.equal(local(KT).records[0].table, 'vouchers');
+  db.close();
+});
+
+test('day book retains a small opening and reconciles drawer differences against both businesses', () => {
+  const { db } = seed();
+  const drill = require('../src/db/drill');
+  transactions.recordVoucher(db, cut, {
+    kind:'transfer', business:PM, from_method:'Cash', to_method:'Bank', amount:0.25,
+  });
+  transactions.recordCashCount(db, day, { counts: { Cash:120000, Safe:0 } });
+  const date = '2026-12-01';
+  const local = drill.dayBook(db, '', { day:date, business: PM })[0];
+  assert.equal(local.money.find(r => r.method === 'Bank').start, 0.25);
+  assert.equal(local.money.find(r => r.method === 'Safe').end, 0);
+  assert.equal(local.counts[0].expected,119999.75);
+  const checks = reports.exceptions(db, { from:date, to:date, business:PM, branch_id:1 });
+  assert.equal(checks.find(r => r.key === 'cash_variance').rows[0].difference, 0.25);
+  db.close();
+});
+
 function seed() {
   const db = openDatabase(':memory:');
   const party = db.prepare('INSERT INTO parties (name, type, business) VALUES (?, ?, ?)');

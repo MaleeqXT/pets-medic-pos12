@@ -119,25 +119,22 @@ async function dataHealthCard() {
   const total = list.reduce((n, g) => n + g.rows.length, 0);
   const group = (g) => {
     const [tab, what] = DH_OPEN[g.key] || ["Products", ""];
-    const rows = g.rows.slice(0, 60);
+    const rows = g.rows;
     const days = g.key === "unclosed_days";
     const body = rows
       .map((r) =>
         days
-          ? `<tr><td>${escapeHtml(formatDate(r.name))}</td></tr>`
+          ? `<tr><td>${xpDay(r.name, escapeHtml(formatDate(r.name)))}</td></tr>`
           : `<tr><td>${escapeHtml(r.code)}</td><td>${escapeHtml(r.name)}</td><td>${bizLabel(r.business)}</td><td>${escapeHtml(r.detail || "")}</td></tr>`,
       )
       .join("");
     const head = days ? "<th>Day</th>" : "<th>Code</th><th>Name</th><th>Business</th><th>Note</th>";
-    const more =
-      g.rows.length > rows.length
-        ? `<p class="muted u-fs12">…and ${g.rows.length - rows.length} more</p>`
-        : "";
-    const go = `oTab='${tab}';${tab === "Reports" ? "rTab='exc';" : ""}render()`;
+    const go = days ? "dbView='day';openOwnerPage('DayBook')" :
+      tab === "Stock" ? "skTab='in';openOwnerPage('Stock')" : "openOwnerPage('Products')";
     return `<details class="dh"${g.rows.length ? "" : " hidden"}>
         <summary><b>${escapeHtml(g.title)}</b> <span class="chip warn">${g.rows.length}</span><span class="muted" style="font-size:12px;margin-left:6px">${escapeHtml(what)}</span></summary>
-        <div class="dhbody"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>${more}
-          <button class="btn sm sec" onclick="${go}">Open ${tab === "Reports" ? "Exceptions" : tab} ${icon("arrow-right")}</button></div>
+        <div class="dhbody"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
+          <button class="btn sm sec" onclick="${go}">Open ${days ? "Day book" : tab === "Stock" ? "Stock in" : tab} ${icon("arrow-right")}</button></div>
       </details>`;
   };
   const chip = total

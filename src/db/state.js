@@ -509,6 +509,16 @@ function loadState(db, { office, role = null, person = null }) {
 
   return {
     meta: {
+      // Changes whenever money, stock or the accounts change (the ledger and stock moves only
+      // grow), so a screen can tell that someone else saved something meanwhile.
+      booksVersion: db
+        .prepare(
+          `SELECT (SELECT coalesce(max(id), 0) FROM ledger) || '.' ||
+                  (SELECT coalesce(max(id), 0) FROM stock_moves) || '.' ||
+                  (SELECT count(*) FROM parties)`,
+        )
+        .pluck()
+        .get(),
       business: 'The Pets Medic',
       businessNames: BUSINESS_NAMES,
       branch: branch ? branch.name : '?',
