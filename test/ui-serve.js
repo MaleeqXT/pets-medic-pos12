@@ -86,6 +86,17 @@ if (process.env.UI_DB) {
   if (fs.existsSync(hist)) fs.copyFileSync(hist, path.join(tmp, 'retailplus_history.sqlite'));
 }
 const db = openDatabase(dbPath, { backupDir: path.join(tmp, 'backups') });
+// Fresh test books have no cash, and the screen steps pay cash out: the cash-drawer rule is off
+// here (it has its own step in ui-browser.js and its own test, cashdrawer.test.js).
+if (!process.env.UI_DB) {
+  const ui = JSON.parse(
+    db.prepare("SELECT value FROM settings WHERE key = 'ui'").pluck().get() || '{}',
+  );
+  ui.controls = { ...(ui.controls || {}), cashNeverNegative: false };
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ui', ?)").run(
+    JSON.stringify(ui),
+  );
+}
 registerIpc(db, { dbPath, backupDir: path.join(tmp, 'backups'), requireLogin: false });
 require('../src/main/preload');
 const api = fakeElectron.exposed.db;

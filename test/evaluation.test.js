@@ -57,6 +57,11 @@ const at = (datetime) => ({ branch_id: 1, user_id: 1, datetime });
 const cutoffCtx = at('2026-11-30 23:59:59');
 function books() {
   const db = openDatabase(':memory:');
+  // these books are about something else: they pay cash without first having any (the
+  // cash-drawer rule has its own test, cashdrawer.test.js)
+  db.prepare(
+    'INSERT OR REPLACE INTO settings (key, value) VALUES (\'ui\', \'{"controls":{"cashNeverNegative":false}}\')',
+  ).run();
   master.setCutoff(db, '2026-11-30');
   const mk = (name, type, opening) =>
     master.saveParty(db, cutoffCtx, { name, type, business: 'khosa_traders', opening });

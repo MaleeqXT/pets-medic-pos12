@@ -8,7 +8,15 @@ const transactions = require('../src/db/transactions');
 const reports = require('../src/db/reports');
 
 const at = (datetime, user_id = 2) => ({ branch_id: 1, user_id, datetime });
-const fresh = () => openDatabase(':memory:');
+// these books are about something else: they pay cash without first having any (the
+// cash-drawer rule has its own test, cashdrawer.test.js)
+const fresh = () => {
+  const db = openDatabase(':memory:');
+  db.prepare(
+    'INSERT OR REPLACE INTO settings (key, value) VALUES (\'ui\', \'{"controls":{"cashNeverNegative":false}}\')',
+  ).run();
+  return db;
+};
 const bal = (db, acc) =>
   db
     .prepare('SELECT coalesce(sum(debit) - sum(credit), 0) b FROM ledger WHERE account = ?')

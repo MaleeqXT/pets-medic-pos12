@@ -135,8 +135,47 @@ function post(db, ctx, build) {
         }).lastInsertRowid,
     );
 
+    assertCashInDrawer(db, fullCtx, ref_table, entries);
     return { ...result, entries, ledger_ids };
   })();
+}
+
+// Cash never goes below zero (owner, 2026-12-16): an entry that takes cash out of the drawer is
+// refused when the branch's drawer (both businesses together, as at the day count) does not hold
+// that much. Bank, JazzCash and the other methods are not a drawer and are not checked.
+// Corrections never get stuck: reversals and opening entries are not checked. The owner can
+// switch the rule off in Settings → Shop → Counter controls (ui.controls.cashNeverNegative).
+function assertCashInDrawer(db, ctx, refTable, entries) {
+  if (refTable === 'opening_entries' || entries.some((e) => e.reversed_of != null)) return;
+  const cash = entries.filter((e) => e.account === 'money:Cash');
+  const out = round2(cash.reduce((a, e) => a + e.credit - e.debit, 0));
+  if (out <= 0) return;
+  let ui = {};
+  try {
+    ui = JSON.parse(
+      db.prepare("SELECT value FROM settings WHERE key = 'ui'").pluck().get() || '{}',
+    );
+  } catch {
+    ui = {};
+  }
+  if (ui.controls && ui.controls.cashNeverNegative === false) return;
+  const left = round2(
+    db
+      .prepare(
+        `SELECT coalesce(sum(debit) - sum(credit), 0) FROM ledger
+        WHERE account = 'money:Cash' AND branch_id = ? AND datetime <= ?`,
+      )
+      .pluck()
+      .get(ctx.branch_id, ctx.datetime),
+  );
+  if (left < -0.001) {
+    const had = round2(left + out);
+    const rs = (n) => Math.round(n).toLocaleString('en-PK');
+    throw new PostingError(
+      `Only Rs ${rs(Math.max(0, had))} cash is in the drawer, so Rs ${rs(out)} cannot be paid out in cash. ` +
+        'Pay the rest by another method (Bank, JazzCash…), or first record the cash that came in.',
+    );
+  }
 }
 
 module.exports = {

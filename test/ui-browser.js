@@ -84,6 +84,22 @@ const STEPS = [
     'counter opens',
     `return document.querySelectorAll('.ctabs button').length >= 5 && !document.getElementById('status');`,
   ],
+  [
+    'cash-drawer rule on: a cash expense from an empty drawer is refused with a clear message',
+    `
+    await window.db.unlock('1234');
+    const keep = { ...(appData.settings.controls || {}) };
+    await window.db.saveUi({ controls: { ...keep, cashNeverNegative: true } });
+    await window.db.lock(); await refresh();
+    const r = await call('post', 'expense', { business: 'pets_medic', category: 'Tea', amount: 99999, payment_method: 'Cash', note: 'drawer test' });
+    const shown = document.getElementById('toast').innerText;
+    await window.db.unlock('1234');
+    await window.db.saveUi({ controls: { ...keep, cashNeverNegative: false } });
+    await window.db.lock(); await refresh();
+    if (r !== null) throw new Error('was saved');
+    if (!/cash is in the drawer/.test(shown)) throw new Error('message on screen: ' + shown);
+    return !appData.expenses.some((e) => e.note === 'drawer test');`,
+  ],
   ['Pets Medic sale through the sale screen', SELL('TS1', 'pets_medic')],
   ['Khosa Traders invoice through the sale screen', SELL('TS2', 'khosa_traders')],
   [

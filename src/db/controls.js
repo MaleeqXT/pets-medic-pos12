@@ -8,6 +8,7 @@ const DEFAULTS = {
   discountPct: 10, // a discount above this % of the bill needs a reason (0 = every discount)
   expenseNote: true, // every expense needs a note ("Miscellaneous" always does)
   counterTodayOnly: true, // the counter reverses only today's entries; older ones need the owner
+  cashNeverNegative: true, // no entry may take out more cash than the drawer holds (ledger.js)
 };
 
 function getControls(db) {
@@ -16,6 +17,7 @@ function getControls(db) {
   if (typeof c.priceReason === 'boolean') out.priceReason = c.priceReason;
   if (typeof c.expenseNote === 'boolean') out.expenseNote = c.expenseNote;
   if (typeof c.counterTodayOnly === 'boolean') out.counterTodayOnly = c.counterTodayOnly;
+  if (typeof c.cashNeverNegative === 'boolean') out.cashNeverNegative = c.cashNeverNegative;
   const pct = Number(c.discountPct);
   if (
     c.discountPct !== undefined &&
@@ -36,6 +38,7 @@ function cleanControls(input = {}) {
     discountPct: Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : DEFAULTS.discountPct,
     expenseNote: !!input.expenseNote,
     counterTodayOnly: !!input.counterTodayOnly,
+    cashNeverNegative: input.cashNeverNegative === undefined ? true : !!input.cashNeverNegative,
   };
 }
 

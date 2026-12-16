@@ -260,7 +260,7 @@ test('the app runs in a browser: pages, sign-in, workspaces and downloads', asyn
     business: 'pets_medic',
     category: 'Tea',
     amount: 50,
-    payment_method: 'Cash',
+    payment_method: 'JazzCash', // the practice books start with no cash in the drawer
     note: 'guests',
   });
   assert.equal(spent.ok, true, spent.error);

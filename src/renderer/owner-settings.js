@@ -94,6 +94,7 @@ function controlsCard() {
       <div class="flex" style="font-size:13px;margin:3px 0">A discount above <input id="ctlDisc" type="number" min="0" max="100" value="${c.discountPct ?? 10}" style="width:64px;margin:0 6px"> % of the bill needs a reason</div>
       ${box("ctlExp", c.expenseNote, "Every expense needs a note (a “Miscellaneous” expense always does)")}
       ${box("ctlToday", c.counterTodayOnly, "The counter can reverse only today's entries (older ones need the owner and show in that day's report)")}
+      ${box("ctlCash", c.cashNeverNegative !== false, "Never pay out more cash than the drawer holds (cash cannot go below zero)")}
       <div class="sb u-mt6"><span class="muted u-fs12">Stock transfers are reversed by the owner only. Every changed price appears in the owner report's red flags.</span><button class="btn" onclick="saveControls()">Save</button></div>
     </div>`);
 }
@@ -106,6 +107,7 @@ async function saveControls() {
         discountPct: +g("ctlDisc").value,
         expenseNote: g("ctlExp").checked,
         counterTodayOnly: g("ctlToday").checked,
+        cashNeverNegative: g("ctlCash").checked,
       },
     })
   ) {

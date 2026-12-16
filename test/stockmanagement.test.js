@@ -13,6 +13,11 @@ const KT = 'khosa_traders';
 
 function books() {
   const db = openDatabase(':memory:');
+  // these books are about something else: they pay cash without first having any (the
+  // cash-drawer rule has its own test, cashdrawer.test.js)
+  db.prepare(
+    'INSERT OR REPLACE INTO settings (key, value) VALUES (\'ui\', \'{"controls":{"cashNeverNegative":false}}\')',
+  ).run();
   branches.setThisBranch(db, 1);
   let n = 0;
   // each entry a minute later, all on one open day

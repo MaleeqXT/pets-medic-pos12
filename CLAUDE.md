@@ -913,6 +913,11 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   clinics' list. Back on the online head office too. **MySQL**: `branchcopies-mysql.js` now runs on every PC (skips its own code), so
   received branches reach phpMyAdmin. On this PC `branch-mysql.json` was missing and `.env` POS_SQLITE_PATH pointed at another
   user folder, so MySQL had stopped following the books; both fixed (local files, not in git).
+- **Cash never below zero** (owner 2026-12-16): `assertCashInDrawer` in `ledger.post()` refuses an entry that takes more
+  `money:Cash` out than the branch holds (both businesses together, as at the day count; up to the entry's datetime). Other
+  methods are not checked; reversals and opening entries never are. Setting `ui.controls.cashNeverNegative` (default on; Settings →
+  Shop → Counter controls). Test books that pay cash with none switch it off (staff, stockmanagement, evaluation tests,
+  `test/ui-serve.js` fresh books); `test/cashdrawer.test.js` and a ui-browser step test the rule itself.
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test
   without Electron: `npm run ui-test` (headless Edge over CDP against `test/ui-serve.js`).
 
