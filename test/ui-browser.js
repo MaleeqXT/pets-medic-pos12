@@ -1274,8 +1274,13 @@ const STEPS = [
     const stockSteps = require('./stock-steps');
     const financialSteps = require('./financial-steps');
     const salesSteps = require('./sales-steps');
-    const steps = salesOnly ? salesSteps : financialOnly ? financialSteps : stockOnly ? stockSteps
-      : [...STEPS, ...stockSteps, ...financialSteps, ...salesSteps];
+    const steps = salesOnly
+      ? salesSteps
+      : financialOnly
+        ? financialSteps
+        : stockOnly
+          ? stockSteps
+          : [...STEPS, ...stockSteps, ...financialSteps, ...salesSteps];
     for (const [name, code, incoming] of steps) {
       if (incoming) fs.writeFileSync(transfer, JSON.stringify(incoming));
       const r = await c.send('Runtime.evaluate', {

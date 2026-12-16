@@ -57,7 +57,9 @@ reportPages.custhist = (box) => {
   };
   sel.onchange = run;
   for (const field of box.querySelectorAll('input[type="date"]')) {
-    field.onkeydown = (e) => { if (e.key === "Enter") run(); };
+    field.onkeydown = (e) => {
+      if (e.key === "Enter") run();
+    };
     field.oninput = () => {
       const out = document.getElementById("cho");
       out.request = null;

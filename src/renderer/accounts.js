@@ -715,7 +715,13 @@ function transfersScreen(v) {
     (b) => b.id !== here && b.business === shownBusiness(),
   );
   if (!trDraft || trDraft.business !== shownBusiness() || trDraft.branch !== here)
-    trDraft = { business: shownBusiness(), branch: here, to: others[0]?.id || "", lines: [], note: "" };
+    trDraft = {
+      business: shownBusiness(),
+      branch: here,
+      to: others[0]?.id || "",
+      lines: [],
+      note: "",
+    };
   if (!others.some((b) => b.id == trDraft.to)) trDraft.to = others[0]?.id || "";
   const step = (n, t) => `<div class="trstep"><span>${n}</span>${t}</div>`;
   v.appendChild(
@@ -863,8 +869,12 @@ function trCheck() {
       : formatQty(left);
   });
   const btn = document.getElementById("trsend");
-  if (btn) btn.disabled = !trDraft.to || !trDraft.lines.length || over.length > 0 ||
-    trDraft.lines.some((l) => !(l.qty > 0));
+  if (btn)
+    btn.disabled =
+      !trDraft.to ||
+      !trDraft.lines.length ||
+      over.length > 0 ||
+      trDraft.lines.some((l) => !(l.qty > 0));
 }
 async function sendTransfer() {
   if (saving) return;

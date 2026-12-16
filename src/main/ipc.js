@@ -1077,6 +1077,10 @@ function registerIpc(
     requireOffice();
     return drill.dayBook(db, branchDir, spec || {});
   });
+  handle('db:dayEnd', (spec) => {
+    requireOffice();
+    return drill.dayEnd(db, branchDir, spec || {});
+  });
   handle('db:combined', (opts) => {
     requireOffice();
     return branches.combined(db, branchDir, opts || {});

@@ -1,6 +1,8 @@
 'use strict';
 module.exports = [
-  ['stock: purchase, add/remove row, paid in full, stock out and supplier return', `
+  [
+    'stock: purchase, add/remove row, paid in full, stock out and supplier return',
+    `
     await window.db.unlock('1234');
     mode = 'office'; bizF = 'pets_medic';
     const saved = await window.db.saveProduct({ code: 'AUDIT1', name: 'Stock audit item', unit: 'PCS', sale_price: 100, low_alert: 10, business: bizF });
@@ -39,8 +41,11 @@ module.exports = [
     t.set('#returnSearch','INV-AUDIT'); t.click('#skb tr:not([hidden]) [onclick^=purReturnModal]');
     t.set('#modal .rq',1); t.set('#prw','Test return');
     t.click('[onclick="savePurReturn()"]'); await t.qty(7);
-    return true;`],
-  ['stock: filtered count, reason, exact count, blank rejection and double click', `
+    return true;`,
+  ],
+  [
+    'stock: filtered count, reason, exact count, blank rejection and double click',
+    `
     const t = stockTest;
     t.tab('count');
     const row = '#cnttab tr[data-id="'+t.id+'"] input';
@@ -54,8 +59,11 @@ module.exports = [
     t.set('#aqty',4); t.click(apply); await t.qty(4);
     t.set('#aprod',t.id); t.set('#aqty',2); t.click(apply); t.click(apply);
     await t.qty(6);
-    return true;`],
-  ['stock: transfer search, excess quantity, remove and report controls', `
+    return true;`,
+  ],
+  [
+    'stock: transfer search, excess quantity, remove and report controls',
+    `
     const t = stockTest;
     t.tab('out'); t.click('.outpick button:last-child');
     t.set('#trq','AUDIT1'); t.click('#trr .resrow'); t.set('#trl input',10);
@@ -75,8 +83,11 @@ module.exports = [
     t.set('#mvk','adjust');
     if (!t.el('#skb').textContent.includes('Shelf audit')) throw Error('missing count in log');
     t.click('#skt [data-s=slow]'); t.set('#sld',21); t.click('#skb [onclick^=slowDays]');
-    return +t.el('#sld').value === 21;`],
-  ['stock: Excel and PDF exports, reorder and receive into stock in draft', `
+    return +t.el('#sld').value === 21;`,
+  ],
+  [
+    'stock: Excel and PDF exports, reorder and receive into stock in draft',
+    `
     const t = stockTest;
     t.tab('reports');
     const old = saveFile, files = [];
@@ -95,8 +106,11 @@ module.exports = [
     await sleep(150);
     if (skTab !== 'in' || !purchaseDraft.lines.some(l=>l.productId===t.id && l.qty===3)) throw Error('reorder draft');
     purchaseDraft = null;
-    return true;`],
-  ['stock: review, reject and approve counter deliveries', `
+    return true;`,
+  ],
+  [
+    'stock: review, reject and approve counter deliveries',
+    `
     const t = stockTest;
     for (let i=0;i<2;i++) {
       const r = await window.db.saveStockReceipt({ business:bizF, bill_no:'Audit '+i, lines:[{product_id:t.id,qty:2}] });
@@ -107,8 +121,11 @@ module.exports = [
     t.click('[onclick^=approveRcvModal]');
     t.set('#rapaid',40); t.click('[onclick="approveRcv()"]'); await t.qty(8);
     const states = appData.stockReceipts.filter(r=>r.billNo.startsWith('Audit ')).map(r=>r.status);
-    return states.includes('approved') && states.includes('rejected');`],
-  ['stock: product card, template, Excel upload preview and import', `
+    return states.includes('approved') && states.includes('rejected');`,
+  ],
+  [
+    'stock: product card, template, Excel upload preview and import',
+    `
     const t = stockTest;
     prView='list'; prRemoved=false; t.tab('products');
     t.click('[onclick="productLedgerModal('+t.id+')"]'); await sleep(400);
@@ -129,8 +146,11 @@ module.exports = [
     for(let n=0;n<50 && !document.querySelector('[onclick="doImport()"]');n++) await sleep(80);
     t.click('[onclick="doImport()"]');
     for(let n=0;n<50 && !appData.products.some(p=>p.code==='UPL1');n++) await sleep(80);
-    return appData.products.some(p=>p.code==='UPL1' && p.name==='Imported test');`],
-  ['stock: credit purchase and supplier order leave the right balance', `
+    return appData.products.some(p=>p.code==='UPL1' && p.name==='Imported test');`,
+  ],
+  [
+    'stock: credit purchase and supplier order leave the right balance',
+    `
     const t=stockTest;
     const result=await window.db.saveParty({type:'supplier',business:bizF,name:'Audit vendor',phone:'03001112222'});
     if(!result.ok) throw Error(result.error);
@@ -146,8 +166,11 @@ module.exports = [
     const row=[...document.querySelectorAll('#skb tbody tr')].find(r=>r.textContent.includes('Stock audit item'));
     row.closest('.card').querySelector('[onclick^=reorderToOrder]').click();
     await sleep(500); await t.qty(9);
-    return appData.orders.some(o=>o.kind==='purchase' && o.partyId===vendor.id);`],
-  ['stock: receive a partial delivery and reject duplicates', `
+    return appData.orders.some(o=>o.kind==='purchase' && o.partyId===vendor.id);`,
+  ],
+  [
+    'stock: receive a partial delivery and reject duplicates',
+    `
     const t=stockTest;
     t.tab('send');
     const open='[onclick="receiveTransfer()"]', save='[onclick="confirmReceive()"]';
@@ -163,9 +186,13 @@ module.exports = [
     t.tab('reports'); t.set('#srq','AUDIT1'); await sleep(250);
     return t.el('#skb tbody').textContent.includes('Stock audit item') && !document.querySelector('#skb tbody .danger');`,
     {
-      format: 'petsmedic-transfer-v1', transfer_no: 'QR-TEST-01',
-      date: new Date().toISOString().slice(0, 10), business: 'pets_medic',
-      from_branch: { id: 2, name: 'Queens Road' }, to_branch: { id: 1, name: 'Satellite Town' },
+      format: 'petsmedic-transfer-v1',
+      transfer_no: 'QR-TEST-01',
+      date: new Date().toISOString().slice(0, 10),
+      business: 'pets_medic',
+      from_branch: { id: 2, name: 'Queens Road' },
+      to_branch: { id: 1, name: 'Satellite Town' },
       lines: [{ code: 'AUDIT1', name: 'Stock audit item', qty: 3, cost: 20, unit: 'PCS' }],
-    }]
+    },
+  ],
 ];

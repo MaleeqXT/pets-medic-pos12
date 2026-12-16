@@ -303,11 +303,18 @@ async function saveStockOut() {
 // Return to a supplier: pick the purchase the goods came on, then the quantities.
 function outToSupplier(b) {
   const returned = new Map();
-  for (const p of bizRows(appData.purchases)) if (p.isReturn)
-    for (const l of p.lines) returned.set(l.purchaseLineId, (returned.get(l.purchaseLineId) || 0) - l.qty);
+  for (const p of bizRows(appData.purchases))
+    if (p.isReturn)
+      for (const l of p.lines)
+        returned.set(l.purchaseLineId, (returned.get(l.purchaseLineId) || 0) - l.qty);
   const list = bizRows(appData.purchases)
-    .filter((p) => !p.isReturn && !p.isReversal && !p.reversedBy &&
-      p.lines.some((l) => l.qty - (returned.get(l.lineId) || 0) > 1e-9))
+    .filter(
+      (p) =>
+        !p.isReturn &&
+        !p.isReversal &&
+        !p.reversedBy &&
+        p.lines.some((l) => l.qty - (returned.get(l.lineId) || 0) > 1e-9),
+    )
     .slice()
     .reverse();
   b.innerHTML = `<div class="card">
@@ -498,7 +505,8 @@ function prtTot() {
 }
 async function savePurReturn() {
   if (oSaving || !purchaseReturnDraft) return;
-  if (purchaseReturnDraft.lines.some((l) => l.back < 0)) return toast("Return quantities cannot be negative");
+  if (purchaseReturnDraft.lines.some((l) => l.back < 0))
+    return toast("Return quantities cannot be negative");
   const over = purchaseReturnDraft.lines.find((l) => l.back > l.left + 1e-9);
   if (over) {
     toast(`${prod(over.productId)?.name}: only ${formatQty(over.left)} can go back`);
@@ -565,8 +573,10 @@ function purchaseLineTotal(input, i) {
   const line = purchaseDraft.lines[i];
   const cells = input.closest("tr").cells;
   cells[4].textContent = formatNumber(line.qty * line.cost);
-  cells[5].textContent = line.cost > 0
-    ? formatNumber(line.cost * (1 + (appData.settings.retailMarkup || 0) / 100)) : "—";
+  cells[5].textContent =
+    line.cost > 0
+      ? formatNumber(line.cost * (1 + (appData.settings.retailMarkup || 0) / 100))
+      : "—";
   ptot();
 }
 function ptot() {
@@ -597,7 +607,8 @@ async function savePurchase() {
     toast("Add item");
     return;
   }
-  if (lines.some((l) => !Number.isFinite(l.cost) || l.cost < 0)) return toast("⚠ A unit cost is missing");
+  if (lines.some((l) => !Number.isFinite(l.cost) || l.cost < 0))
+    return toast("⚠ A unit cost is missing");
   const paid = document.getElementById("ppaid").valueAsNumber;
   if (!Number.isFinite(paid)) return toast("Enter the amount paid, or 0 for credit");
   if (!purchaseDraft.date) return toast("Choose a purchase date");
@@ -660,8 +671,7 @@ stockPages.report = (box) => {
   for (const o of appData.openings) if (o.kind === "stock") move(o.productId, o.qty, 0);
   for (const purchase of appData.purchases)
     for (const l of purchase.lines) move(l.productId, l.qty, 0);
-  for (const sale of appData.sales)
-    for (const l of sale.lines) move(l.productId, 0, l.qtyBase);
+  for (const sale of appData.sales) for (const l of sale.lines) move(l.productId, 0, l.qtyBase);
   for (const visit of appData.opd)
     for (const l of visit.products || []) move(l.productId, 0, l.qtyBase);
   for (const a of appData.adjustments) move(a.productId, 0, 0, a.delta);
@@ -891,8 +901,13 @@ function cntChanges() {
     .filter((p) => cntDraft[p.id] && (cntDraft[p.id].invalid || cntDraft[p.id].value !== ""))
     .map((p) => {
       const { value, expected, invalid } = cntDraft[p.id];
-      return { p, expected, counted: +value, diff: +value - p.qty,
-        invalid: invalid || +value < 0 || Math.abs(expected - p.qty) > 1e-9 };
+      return {
+        p,
+        expected,
+        counted: +value,
+        diff: +value - p.qty,
+        invalid: invalid || +value < 0 || Math.abs(expected - p.qty) > 1e-9,
+      };
     });
 }
 function cntDiff(id, summarize = true) {
@@ -987,7 +1002,15 @@ async function saveAdj() {
   ).replace(/:\s*$/, "");
   adjSaving = true;
   try {
-    if (!await call("post", "adjustment", { product_id: +id, qty_delta: delta, expected: p.qty, note })) return;
+    if (
+      !(await call("post", "adjustment", {
+        product_id: +id,
+        qty_delta: delta,
+        expected: p.qty,
+        note,
+      }))
+    )
+      return;
     toast("✓ Adjusted");
     await refresh();
     render();
@@ -1244,7 +1267,11 @@ async function reorderToStockIn(gi) {
     }))
     .filter((l) => l.qty > 0);
   if (!lines.length) return toast("Every quantity is 0");
-  if (purchaseDraft?.lines.length && !(await askConfirm("Replace the current Stock in draft with these items?"))) return;
+  if (
+    purchaseDraft?.lines.length &&
+    !(await askConfirm("Replace the current Stock in draft with these items?"))
+  )
+    return;
   purchaseDraft = {
     business: roOpt.business,
     supplierId: sid || "",

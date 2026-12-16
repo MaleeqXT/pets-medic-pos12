@@ -132,6 +132,43 @@ test('the head office receives every branch, adds them up, and catches up after 
   await sync.pullOnce({ db: ho, dir, server: srv.url, key: 'admin-key-ho' });
   assert.equal(pmRevenue(ho, dir), 4200, 'nothing counted twice');
 
+  // Day-end for all branches, or one (owner 2026-12-16): each branch from its own books.
+  const drill = require('../src/db/drill');
+  const de = drill.dayEnd(ho, dir, { day: D, business: 'pets_medic' });
+  const by = Object.fromEntries(de.map((b) => [b.src, b]));
+  assert.equal(by.ST.retail, 1500);
+  assert.equal(by.QR.retail, 2000);
+  assert.equal(by.BH.retail, 700);
+  assert.equal(by.ST.sales.length, 3);
+  assert.equal(by.ST.cash, 1500);
+  assert.deepEqual(by.ST.payBy, { Cash: 1500 });
+  assert.equal(
+    de.reduce((x, b) => x + b.retail, 0),
+    4200,
+    'all branches = the group figure',
+  );
+  assert.equal(by.KT, undefined); // Khosa Traders is not one of the clinics
+  // a branch whose books have not come in yet is still listed, empty
+  const fresh = openDatabase(':memory:');
+  const early = drill.dayEnd(fresh, path.join(tmp, 'nothing-here'), {
+    day: D,
+    business: 'pets_medic',
+  });
+  assert.deepEqual(
+    early.map((b) => b.srcName),
+    ['Satellite Town', 'Queens Road', 'Bhalwal'],
+  );
+  assert.deepEqual(
+    early.map((b) => !!b.noBooks),
+    [false, true, true],
+  );
+  assert.equal(drill.dayEnd(ho, dir, { day: D, business: 'khosa_traders' })[0].retail, 9000);
+  const one = drill.dayEnd(ho, dir, { day: D, business: 'pets_medic', branch: 'QR' });
+  assert.deepEqual(
+    one.map((b) => [b.src, b.retail]),
+    [['QR', 2000]],
+  );
+
   // A normal branch PC still skips its own books when it receives.
   const owner = branchPc(4, 'khosa_traders');
   const own = await sync.pullOnce({

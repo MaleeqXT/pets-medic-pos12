@@ -957,7 +957,11 @@ function monthlySeries(db, { to, months = 12, business } = {}) {
     const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
     out.unshift({
       month: `${y}-${mm}`,
-      ...periodSummary(db, { from: `${y}-${mm}-01`, to: i === 0 ? end : `${y}-${mm}-${last}`, business }),
+      ...periodSummary(db, {
+        from: `${y}-${mm}-01`,
+        to: i === 0 ? end : `${y}-${mm}-${last}`,
+        business,
+      }),
     });
     if (--m === 0) {
       m = 12;

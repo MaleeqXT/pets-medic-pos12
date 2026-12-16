@@ -167,12 +167,26 @@ const booksMySql = opts.headOffice
         )
       : null
     : startBooksMySql(db, readMySqlConfig(userData, opts.data ? null : projectConfig) || {});
-const branchCopiesMySql = opts.headOffice
-  ? startBranchCopiesMySql(
+// Every branch this PC receives (online sync or a branch file) goes to MySQL too; on a branch PC
+// its own code is skipped (its own books fill those rows). Practice books are left out.
+const branchCopiesMySql = opts.demo
+  ? null
+  : startBranchCopiesMySql(
       path.join(userData, 'branches'),
       readMySqlConfig(userData, opts.data ? null : projectConfig) || {},
-    )
-  : null;
+      {
+        skip: () =>
+          opts.headOffice
+            ? null
+            : (
+                db
+                  .prepare(
+                    "SELECT code FROM branches WHERE id = coalesce((SELECT value FROM settings WHERE key = 'current_branch_id'), 1)",
+                  )
+                  .get() || {}
+              ).code,
+      },
+    );
 safely(() => autoBackup.onOpen(db, backupDir));
 const hourly = setInterval(() => safely(() => autoBackup.onTimer(db, backupDir)), 60 * 60 * 1000);
 require('../main/preload'); // the list of actions the screens may call (window.db)

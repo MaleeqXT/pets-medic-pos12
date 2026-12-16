@@ -23,23 +23,41 @@ const stNumber = (v, digits = 2) =>
 const stMoney = (v) => escapeHtml(currencySymbol()) + " " + stNumber(v);
 function stReport(name, head, rows, extra) {
   // Preserve product codes and labels verbatim, including numeric codes.
-  const text = /^(?:Code|Product|Customer|Phone|WhatsApp|Farm|Address|Business|Bank reference \/ TID|Into account|Branch|Note|Patient|Doctor|Services|Pay|Time|Entry|Source|Unit)$/;
-  const data = rows.map((row) => row.map((v, i) =>
-    i === 0 || text.test(head[i]) ? v : asNumber(v)));
+  const text =
+    /^(?:Code|Product|Customer|Phone|WhatsApp|Farm|Address|Business|Bank reference \/ TID|Into account|Branch|Note|Patient|Doctor|Services|Pay|Time|Entry|Source|Unit)$/;
+  const data = rows.map((row) =>
+    row.map((v, i) => (i === 0 || text.test(head[i]) ? v : asNumber(v))),
+  );
   _reportData[name] = { head, rows: data, extra, financial: true };
 }
 function stTrace(title, accounts, to, from, sign = "dr", branch = "") {
-  return explainLink({
-    kind: "trace", title, financial: true,
-    spec: { accounts, sign, business: bizF, source: xpSelf(), from, to, branch_id: branch || undefined },
-  }, escapeHtml(title));
+  return explainLink(
+    {
+      kind: "trace",
+      title,
+      financial: true,
+      spec: {
+        accounts,
+        sign,
+        business: bizF,
+        source: xpSelf(),
+        from,
+        to,
+        branch_id: branch || undefined,
+      },
+    },
+    escapeHtml(title),
+  );
 }
 async function stRead(id, method, opts) {
   const target = document.getElementById(id);
   target.dataset.statement = method;
   const controls = target.parentElement.querySelector(".pbar, .row");
   if (!controls.querySelector(".st-refresh") && controls.classList.contains("day"))
-    controls.insertAdjacentHTML("beforeend", '<button class="btn sm sec st-refresh" onclick="stRefresh()">Refresh</button>');
+    controls.insertAdjacentHTML(
+      "beforeend",
+      '<button class="btn sm sec st-refresh" onclick="stRefresh()">Refresh</button>',
+    );
   const token = Symbol();
   target.request = token;
   const business = bizF;
@@ -67,7 +85,8 @@ async function stRead(id, method, opts) {
   }
   if (!target.isConnected || target.request !== token || bizF !== business) return null;
   if (!result || result === true) {
-    target.innerHTML = '<p class="neg" role="alert">Statement unavailable. Check the connection and try again.</p>';
+    target.innerHTML =
+      '<p class="neg" role="alert">Statement unavailable. Check the connection and try again.</p>';
     return null;
   }
   return result;
@@ -308,7 +327,7 @@ window.exmRun = async () => {
     ["Head", ...r.months.map(mLabel), "Total", "Average"],
     [
       ...r.heads.map((h) => [h.head, ...h.byMonth, h.total, h.average]),
-      ["Total", ...r.monthTotals, r.total, Math.round(100 * r.total / r.months.length) / 100],
+      ["Total", ...r.monthTotals, r.total, Math.round((100 * r.total) / r.months.length) / 100],
     ],
     `${mLabel(r.months[0])} to ${formatDate(to)} · ${stSub()} · ${sel.selectedOptions[0].textContent}`,
   );
@@ -326,7 +345,7 @@ window.exmRun = async () => {
               `<tr><td>${stTrace(h.head, ["expense:" + h.head], to, r.months[0] + "-01", "dr", exmBranch)}</td>${h.byMonth.map((v) => `<td class="n${hot(h, v) ? " neg b" : ""}"${hot(h, v) ? ' title="Well above this head\'s monthly average"' : ""}>${v ? stNumber(v) : '<span class="muted">–</span>'}</td>`).join("")}<td class="n b">${stNumber(h.total)}</td><td class="n muted">${stNumber(h.average)}</td></tr>`,
           )
           .join("")}</tbody>
-        <tfoot><tr class="b"><td>Total</td>${r.monthTotals.map((v) => `<td class="n">${stNumber(v)}</td>`).join("")}<td class="n">${stNumber(r.total)}</td><td class="n">${stNumber(Math.round(100 * r.total / r.months.length) / 100)}</td></tr></tfoot>
+        <tfoot><tr class="b"><td>Total</td>${r.monthTotals.map((v) => `<td class="n">${stNumber(v)}</td>`).join("")}<td class="n">${stNumber(r.total)}</td><td class="n">${stNumber(Math.round((100 * r.total) / r.months.length) / 100)}</td></tr></tfoot>
       </table>
     </div>
     <p class="muted u-fs11">From the books, so reversals are already taken off and the totals match Profit & loss. <span class="neg b">Red</span> = a month well above that head's average.</p>`

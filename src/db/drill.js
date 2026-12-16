@@ -559,6 +559,164 @@ function dayBook(db, dir, { day, business }) {
   );
 }
 
+// Day-end of one day for each branch whose books are here (this PC + branch copies), or one
+// branch (`branch` = its code). Same figures as the old this-PC Day-end: sales and returns at
+// their total (reversals carry their own minus), OPD at its amount, expense records, money
+// collected = paid on every bill / visit not on credit, profit from that branch's ledger.
+// Every branch of the business is listed (owner 2026-12-16), also one whose books have not come
+// in yet: that one has `noBooks: true` and zeros.
+function dayEnd(db, dir, { day, business, branch }) {
+  const found = dayEndOf(db, dir, { day, business, branch });
+  const all = db
+    .prepare(
+      'SELECT code, name, business FROM branches WHERE (@b IS NULL OR business = @b) ORDER BY id',
+    )
+    .all({ b: business || null });
+  for (const b of all)
+    if (!found.some((x) => x.src === b.code) && (!branch || branch === b.code))
+      found.push({
+        src: b.code,
+        srcName: b.name,
+        self: false,
+        noBooks: true,
+        retail: 0,
+        opd: 0,
+        expenses: 0,
+        grossProfit: 0,
+        netProfit: 0,
+        cash: 0,
+        payBy: {},
+        sales: [],
+        opdList: [],
+        expenseList: [],
+        counts: [],
+        closed: false,
+      });
+  const order = all.map((b) => b.code);
+  const at = (c) => (order.includes(c) ? order.indexOf(c) : order.length);
+  return found.sort((a, b) => at(a.src) - at(b.src));
+}
+function dayEndOf(db, dir, { day, business, branch }) {
+  const reports = require('./reports');
+  return sourceList(
+    db,
+    dir,
+    branch || null,
+  )((srcs) =>
+    srcs
+      // a branch of the other business is not shown (Khosa Traders in the clinics' day-end)
+      .filter((s) => {
+        if (!business) return true;
+        const b = s.db.prepare('SELECT business FROM branches WHERE code = ?').get(s.code);
+        return !b || !b.business || b.business === business;
+      })
+      .map((s) => {
+        const P = { from: day, to: `${day} 23:59:59.999`, business: business || null };
+        const inDay = `datetime BETWEEN @from AND @to AND (@business IS NULL OR business = @business)`;
+        const party = s.db.prepare('SELECT name FROM parties WHERE id = ?');
+        const who = (id) => (id ? (party.get(id) || {}).name || null : null);
+        const tm = (dt) => String(dt || '').slice(11, 16);
+        const sales = s.db
+          .prepare(`SELECT * FROM sales WHERE ${inDay} ORDER BY datetime, id`)
+          .all(P)
+          .map((x) => ({
+            table: 'sales',
+            id: x.id,
+            time: tm(x.datetime),
+            customer: who(x.customer_id),
+            mop: x.payment_method,
+            total: x.total,
+            paid: x.paid,
+            note: x.note || '',
+            isReversal: x.reversed_of != null,
+            isReturn: false,
+          }));
+        if (hasTable(s.db, 'sale_returns'))
+          for (const x of s.db
+            .prepare(`SELECT * FROM sale_returns WHERE ${inDay} ORDER BY datetime, id`)
+            .all(P))
+            sales.push({
+              table: 'sale_returns',
+              id: x.id,
+              time: tm(x.datetime),
+              customer: who(x.customer_id),
+              mop: x.refund_method === 'Account' ? 'Credit' : x.refund_method,
+              total: -x.total,
+              paid: -x.refund,
+              note: x.note || '',
+              isReversal: x.reversed_of != null,
+              isReturn: true,
+            });
+        sales.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+        const opd = s.db
+          .prepare(`SELECT * FROM opd WHERE ${inDay} ORDER BY datetime, id`)
+          .all(P)
+          .map((x) => ({
+            id: x.id,
+            time: tm(x.datetime),
+            patient: x.patient || '',
+            doctor: x.doctor || '',
+            mop: x.payment_method,
+            total: x.amount,
+            paid: x.paid,
+            isReversal: x.reversed_of != null,
+          }));
+        const expenses = s.db
+          .prepare(`SELECT * FROM expenses WHERE ${inDay} ORDER BY datetime, id`)
+          .all(P)
+          .map((x) => ({
+            id: x.id,
+            time: tm(x.datetime),
+            cat: x.category,
+            note: x.note || '',
+            mop: x.payment_method,
+            amount: x.amount,
+            isReversal: x.reversed_of != null,
+          }));
+        const counts = s.db
+          .prepare(
+            `SELECT c.datetime, c.payment_method AS mop, c.counted, c.expected, c.note, u.name AS user
+          FROM cash_counts c LEFT JOIN users u ON u.id = c.user_id
+          WHERE c.datetime BETWEEN @from AND @to ORDER BY c.id`,
+          )
+          .all(P)
+          .map((c) => ({ ...c, time: tm(c.datetime) }));
+        const payBy = {};
+        let cash = 0;
+        for (const x of [...sales, ...opd]) {
+          payBy[x.mop] = r2((payBy[x.mop] || 0) + x.total);
+          if (x.mop !== 'Credit') cash += x.paid;
+        }
+        const pl = reports.profitAndLoss(s.db, {
+          business: business || undefined,
+          from: day,
+          to: day,
+        });
+        const sum = (l, f) => r2(l.reduce((a, x) => a + x[f], 0));
+        const close = s.db
+          .prepare('SELECT action FROM day_closes WHERE day = ? ORDER BY id DESC LIMIT 1')
+          .get(day);
+        return {
+          src: s.code,
+          srcName: s.name,
+          self: s.self,
+          retail: sum(sales, 'total'),
+          opd: sum(opd, 'total'),
+          expenses: sum(expenses, 'amount'),
+          grossProfit: r2(pl.grossProfit),
+          netProfit: r2(pl.netProfit),
+          cash: r2(cash),
+          payBy,
+          sales,
+          opdList: opd,
+          expenseList: expenses,
+          counts,
+          closed: close ? close.action === 'close' : false,
+        };
+      }),
+  );
+}
+
 // The latest day with an entry (this PC or any branch file): where the owner report opens.
 function latestDay(db, dir) {
   return sourceList(
@@ -576,4 +734,15 @@ function latestDay(db, dir) {
   });
 }
 
-module.exports = { trace, lines, parties, statement, entry, dayBook, latestDay, describe, NAMES };
+module.exports = {
+  trace,
+  lines,
+  parties,
+  statement,
+  entry,
+  dayBook,
+  dayEnd,
+  latestDay,
+  describe,
+  NAMES,
+};

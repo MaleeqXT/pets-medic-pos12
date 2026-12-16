@@ -11,6 +11,9 @@ function formatDate(day) {
 // The utility classes of styles/utilities.css (u-fs12, u-mt6…), for documents printed or saved
 // outside the app window. test/utilities.test.js checks they match the stylesheet.
 const DOC_UTILITIES = `
+.u-ox {
+  overflow-x: auto !important;
+}
 .u-fs11 {
   font-size: 11px !important;
 }

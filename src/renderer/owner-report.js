@@ -67,12 +67,11 @@ const orSum = (a, f = (x) => x) => a.reduce((t, x) => t + (Number(f(x)) || 0), 0
 
 // Reports (menu line, owner 2026-12-15): the business report for any period, and the day-end report.
 let orPage = "period";
-// The day-end report reads this PC's own books: not on the online head office, whose Day book
-// already lists every branch's day.
+// The day-end report reads every branch's books (drill.dayEnd), so the online head office has it too.
 const orPageTabs = () =>
   `<div class="seg groups u-mb10" id="orpg">${[
     ["period", `${icon("graph-up")} Business report (any period)`],
-    ...(headOffice() ? [] : [["dayend", `${icon("calendar-check")} Day-end report`]]),
+    ["dayend", `${icon("calendar-check")} Day-end report`],
   ]
     .map(
       ([k, l]) =>
@@ -81,7 +80,6 @@ const orPageTabs = () =>
     .join("")}</div>`;
 ownerPages.OwnerReport = async (v) => {
   const seq = renderSeq;
-  if (headOffice()) orPage = "period";
   if (orPage === "dayend") {
     // the same day-end report as Day book → Day-end: one day's sales, OPD, expenses and money
     v.innerHTML = orPageTabs() + '<div id="orde"></div>';

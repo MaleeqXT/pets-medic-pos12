@@ -205,9 +205,16 @@ test('statement dates include closing entries, preserve paisas and isolate busin
   const before = accounts(db, opts);
   assert.equal(before.supplierPaid, 15000);
   assert.equal(accounts(db, { ...opts, to: '2026-11-05' }).supplierPaid, 0);
-  for (const [business, amount] of [[PM, 0.25], ['khosa_traders', 9.75]]) {
+  for (const [business, amount] of [
+    [PM, 0.25],
+    ['khosa_traders', 9.75],
+  ]) {
     transactions.recordExpense(db, at(opts.to, '23:59:59.500'), {
-      business, amount, category: 'Fees', note: 'Closing', payment_method: 'Cash',
+      business,
+      amount,
+      category: 'Fees',
+      note: 'Closing',
+      payment_method: 'Cash',
     });
   }
   const after = accounts(db, opts);
@@ -219,8 +226,11 @@ test('statement dates include closing entries, preserve paisas and isolate busin
   near(flow.bridge[0][1], after.netProfit, 'cash flow opening profit');
   const monthly = statements.expensesByMonth(db, { ...opts, months: 1, branch_id: 1 });
   near(monthly.total, after.expenses, 'monthly total');
-  near(monthly.heads.find(h => h.head === 'Fees').total, 0.25, 'fees');
-  assert.deepEqual(monthly.branches.map(b => b.id), [1]);
+  near(monthly.heads.find((h) => h.head === 'Fees').total, 0.25, 'fees');
+  assert.deepEqual(
+    monthly.branches.map((b) => b.id),
+    [1],
+  );
   assert.equal(statements.trialBalanceAt(db, opts).balanced, true);
   db.close();
 });
@@ -229,7 +239,7 @@ test('stock statement includes zero products on request without changing histori
   const { db, food } = seed();
   const opts = { business: PM, to: '2026-11-01' };
   const visible = statements.stockValueAt(db, { ...opts, includeZero: true });
-  assert.equal(visible.rows.find(p => p.id === food).qty, 0);
+  assert.equal(visible.rows.find((p) => p.id === food).qty, 0);
   assert.equal(visible.value, statements.stockValueAt(db, opts).value);
   assert.equal(visible.books, 0);
   db.close();

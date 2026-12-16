@@ -58,3 +58,8 @@
 .u-flex1 {
   flex: 1 !important;
 }
+
+/* a wide table scrolls sideways inside its card */
+.u-ox {
+  overflow-x: auto !important;
+}

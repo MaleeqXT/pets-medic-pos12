@@ -21,8 +21,11 @@ let XP_LIST = null; // what the open list downloads: { title, head, rows, sub }
 let dbDay = null; // the Day book page's day
 // Amounts in whole rupees (item 44); xpQ keeps decimals for quantities.
 const explainNumber = (n) =>
-  n == null || n === "" ? "" : explainStack[0]?.financial ? stNumber(n)
-    : (Math.round(Number(n)) || 0).toLocaleString("en-US");
+  n == null || n === ""
+    ? ""
+    : explainStack[0]?.financial
+      ? stNumber(n)
+      : (Math.round(Number(n)) || 0).toLocaleString("en-US");
 const explainQty = (n) =>
   n == null || n === ""
     ? ""
@@ -176,13 +179,11 @@ function xpFilter(inp) {
 }
 function xpExcel() {
   if (XP_LIST)
-    xlsxDownload(XP_LIST.title, [
-      [XP_LIST.title],
-      [XP_LIST.sub || ""],
-      [],
-      XP_LIST.head,
-      ...XP_LIST.rows,
-    ], { financial: !!explainStack[0]?.financial });
+    xlsxDownload(
+      XP_LIST.title,
+      [[XP_LIST.title], [XP_LIST.sub || ""], [], XP_LIST.head, ...XP_LIST.rows],
+      { financial: !!explainStack[0]?.financial },
+    );
 }
 function xpPdf() {
   if (XP_LIST) pdfDownload(XP_LIST.title, XP_LIST.head, XP_LIST.rows, XP_LIST.sub);

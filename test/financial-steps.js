@@ -1,7 +1,9 @@
 'use strict';
 // Run node test/ui-browser.js --financial against the temporary IPC test database.
 module.exports = [
-  ['Financial statements: live postings and periods', `
+  [
+    'Financial statements: live postings and periods',
+    `
     await window.db.unlock('1234');
     mode='office'; bizF='pets_medic'; oTab='Reports'; rTab='pl'; PBAR=null;
     window.fin = {
@@ -63,8 +65,11 @@ module.exports = [
     await fin.click('#xpBody tr td:nth-last-child(2) [data-xp]','#xpBody .xp-t');
     await fin.click('#xpBack','#xpBody .xp-rows tr');
     await fin.click('#xp [onclick="xpClose()"]');
-    return true;`],
-  ['Financial statements: as-of balances, cash flow, trial balance and exports', `
+    return true;`,
+  ],
+  [
+    'Financial statements: as-of balances, cash flow, trial balance and exports',
+    `
     for(const k of ['bs','tb','stockval']){
       await fin.tab(k);
       await fin.click('#rb [aria-label="Day before"]');
@@ -84,8 +89,11 @@ module.exports = [
     for(const k of ['7','month','last','90','year','yest','today']) await fin.click('#rb [data-q="'+k+'"]');
     await fin.click('#rb .pbar .btn');
     await fin.click('#cfo summary'); await fin.exports();
-    return fin.el('#cfo details').open && fin.el('#cfo').innerText.includes('123.45');`],
-  ['Financial statements: stock search, zero quantities, card and filtered totals', `
+    return fin.el('#cfo details').open && fin.el('#cfo').innerText.includes('123.45');`,
+  ],
+  [
+    'Financial statements: stock search, zero quantities, card and filtered totals',
+    `
     await fin.tab('stockval'); fin.input('#svq','FSZERO');
     if(document.querySelector('#svo [data-product]')) throw Error('zero quantity filter');
     await fin.click('#svonly','#svo [data-product]');
@@ -95,8 +103,11 @@ module.exports = [
     await fin.click('#svo [data-product]','#modalbg.show #slt');
     if(fin.el('#slt').value!==today()) throw Error('stock card date');
     await fin.click('#modal .modal-x');
-    return true;`],
-  ['Financial statements: month limits, branch, business switch, wide Excel and PDF', `
+    return true;`,
+  ],
+  [
+    'Financial statements: month limits, branch, business switch, wide Excel and PDF',
+    `
     await fin.tab('expmonth');
     fin.input('#exn',37); await fin.click('#rb .btn:not(.exp .btn)','#exo .neg');
     fin.input('#exn',36); await fin.click('#rb .row .btn');
@@ -110,8 +121,11 @@ module.exports = [
     await fin.click('.bizseg [data-k=khosa_traders]','#plo .exp');
     if(document.getElementById('tpmo') || !fin.el('#plo').innerText.includes('77.25')) throw Error('business');
     await fin.click('.bizseg [data-k=pets_medic]','#plo .exp');
-    return fin.el('#plo').innerText.includes('123.45');`],
-  ['Financial statements: late replies cannot overwrite a newer range or another tab', `
+    return fin.el('#plo').innerText.includes('123.45');`,
+  ],
+  [
+    'Financial statements: late replies cannot overwrite a newer range or another tab',
+    `
     const original=call;
     let resume;
     try {
@@ -128,5 +142,6 @@ module.exports = [
       rTab='exc'; render(); rTab='bs'; render();
       await fin.wait('#bso .exp');
       return !!document.querySelector('#bso .chip.ok');
-    } finally {resume(); call=original;}`],
+    } finally {resume(); call=original;}`,
+  ],
 ];

@@ -246,19 +246,38 @@ test('count sheet: every difference posted at once, matching lines skipped, all 
   assert.match(notes[0].note, /^Physical count: Month-end count \(counted 3\)/);
   // Prevent an old count from overwriting another counter's intervening sale.
   for (const counted of [null, '', undefined, Infinity]) {
-    assert.throws(() => transactions.recordCount(b.db, b.at(), {
-      business: PM, note: 'Invalid', lines: [{ product_id: a, counted }],
-    }), /counted quantity/);
+    assert.throws(
+      () =>
+        transactions.recordCount(b.db, b.at(), {
+          business: PM,
+          note: 'Invalid',
+          lines: [{ product_id: a, counted }],
+        }),
+      /counted quantity/,
+    );
   }
-  assert.throws(() => transactions.recordCount(b.db, b.at(), {
-    business: PM, note: 'Stale', lines: [
-      { product_id: a, counted: 0, expected: 3 },
-      { product_id: c, counted: 0, expected: 6 },
-    ],
-  }), /Stock changed/);
-  assert.throws(() => transactions.recordAdjustment(b.db, b.at(), {
-    product_id: a, expected: 5, qty_delta: -1, note: 'Stale',
-  }), /Stock changed/);
+  assert.throws(
+    () =>
+      transactions.recordCount(b.db, b.at(), {
+        business: PM,
+        note: 'Stale',
+        lines: [
+          { product_id: a, counted: 0, expected: 3 },
+          { product_id: c, counted: 0, expected: 6 },
+        ],
+      }),
+    /Stock changed/,
+  );
+  assert.throws(
+    () =>
+      transactions.recordAdjustment(b.db, b.at(), {
+        product_id: a,
+        expected: 5,
+        qty_delta: -1,
+        note: 'Stale',
+      }),
+    /Stock changed/,
+  );
   assert.equal(b.qty(a), 3);
   assert.equal(b.qty(c), 5);
   // a bad line saves nothing

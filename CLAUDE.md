@@ -907,6 +907,12 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   - Updater: the same fix (`stage().started` awaited before quitting) came in from the other branch too; theirs is kept.
   - Tests: `test/headoffice.test.js` (4 PCs + real sync server, outage and catch-up, refusal, public address),
     `tests/Feature/BooksSyncTest.php` (branch copy), `ExampleTest` (online redirect). Tests 200, Laravel 18, UI ok.
+- **Day-end for every branch** (owner 2026-12-16): Reports → Day-end report (and Day book → Day-end) has a Branch list
+  = All branches + every branch of the business shown (`drill.dayEnd`, ipc `db:dayEnd`, access `trail`): each branch from its own
+  books (this PC + branch copies); a branch with no books here yet is listed with `noBooks` and a note. Khosa Traders is not in the
+  clinics' list. Back on the online head office too. **MySQL**: `branchcopies-mysql.js` now runs on every PC (skips its own code), so
+  received branches reach phpMyAdmin. On this PC `branch-mysql.json` was missing and `.env` POS_SQLITE_PATH pointed at another
+  user folder, so MySQL had stopped following the books; both fixed (local files, not in git).
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test
   without Electron: `npm run ui-test` (headless Edge over CDP against `test/ui-serve.js`).
 

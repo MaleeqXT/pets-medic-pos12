@@ -1,7 +1,8 @@
 'use strict';
 /**
- * The online head office (owner, 2026-12-16): keeps MySQL (phpMyAdmin) the same as every branch
- * it receives. Online sync writes each branch's live copy to `branches/<CODE>.sqlite`; when a copy
+ * Keeps MySQL (phpMyAdmin) the same as every branch this PC receives (owner, 2026-12-16: the
+ * online head office; the same day "everything connected to the database": every PC with branch
+ * copies). `skip` returns this PC's own branch code, whose rows its own books already fill. Online sync writes each branch's live copy to `branches/<CODE>.sqlite`; when a copy
  * changes, Laravel is told which branch to copy (BooksController / ProductController read the
  * copy themselves, so only "branch QR changed" is sent). Rows are kept apart by `pc_branch`, the
  * branch's own number, exactly as when that branch PC copies its own books.
@@ -12,7 +13,11 @@ const path = require('node:path');
 
 const CODE = /^([A-Za-z0-9-]{1,12})\.sqlite$/;
 
-function startBranchCopiesMySql(dir, { laravelUrl, laravelToken } = {}, { every = 5000 } = {}) {
+function startBranchCopiesMySql(
+  dir,
+  { laravelUrl, laravelToken } = {},
+  { every = 5000, skip = () => null } = {},
+) {
   if (!laravelUrl || !laravelToken) return null;
   const copied = new Map(); // code → stamp of the copy last sent to MySQL
   let busy = false;
@@ -49,6 +54,7 @@ function startBranchCopiesMySql(dir, { laravelUrl, laravelToken } = {}, { every 
       const m = CODE.exec(name);
       if (!m) continue;
       const code = m[1].toUpperCase();
+      if (code === String(skip() || '').toUpperCase()) continue;
       const stamp = stampOf(path.join(dir, name));
       if (copied.get(code) === stamp) continue;
       try {

@@ -17,18 +17,24 @@ test('sales insights respect mid-month cutoffs, business and payment reversal da
   const { db, ids } = seed();
   const later = { ...day, datetime: '2026-12-12 10:00:00' };
   const pay = transactions.recordPayment(db, day, {
-    business: PM, party_id: ids.farhan, direction: 'in', amount: 9999.75, payment_method: 'Cash',
+    business: PM,
+    party_id: ids.farhan,
+    direction: 'in',
+    amount: 9999.75,
+    payment_method: 'Cash',
   });
   transactions.reverse(db, later, 'payments', pay.ref_id, 'cancelled');
   transactions.recordOpd(db, later, {
-    business: PM, payment_method: 'Cash', services: [{ name: 'Checkup', fee: 45.25 }],
+    business: PM,
+    payment_method: 'Cash',
+    services: [{ name: 'Checkup', fee: 45.25 }],
   });
   const month = (to, business) => reports.monthlySeries(db, { to, months: 2, business }).at(-1);
   const mid = month('2026-12-05', PM);
   assert.equal(mid.opd, 0);
   assert.equal(mid.recovered, 9999.75);
-  const owing = (asOf) => reports.ageing(db, { business: PM, side: 'ar', asOf })
-    .find((p) => p.party_id === ids.farhan);
+  const owing = (asOf) =>
+    reports.ageing(db, { business: PM, side: 'ar', asOf }).find((p) => p.party_id === ids.farhan);
   assert.equal(owing('2026-12-05').balance, 0.25);
   assert.equal(owing('2026-12-05').lastPaid, '2026-12-01');
   assert.equal(owing('2026-12-12').balance, 10000);

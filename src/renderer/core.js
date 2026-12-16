@@ -511,7 +511,11 @@ function xlsxDownload(name, aoa, opts = {}) {
           : { subtitle: xlsxSubtitle() }
         : { title, subtitle: opts.subtitle || xlsxSubtitle() },
   );
-  const buf = XLSX_STYLED.build({ accent: docAccent(), sheets: [sheet], financial: opts.financial });
+  const buf = XLSX_STYLED.build({
+    accent: docAccent(),
+    sheets: [sheet],
+    financial: opts.financial,
+  });
   saveFile(name.replace(/\s+/g, "_") + "_" + today() + ".xlsx", buf);
 }
 // The PDF's built-in fonts have no minus sign, dashes, dots or arrows: swap them for plain ones.
@@ -606,7 +610,10 @@ window.__x = (name) => {
   const r = _reportData[name];
   if (!r) return;
   if (r.financial) {
-    xlsxDownload(name, [r.head, ...r.rows], { financial: true, subtitle: r.extra + " · " + appData.meta.branch });
+    xlsxDownload(name, [r.head, ...r.rows], {
+      financial: true,
+      subtitle: r.extra + " · " + appData.meta.branch,
+    });
     return;
   }
   xlsxDownload(name, [r.head, ...r.rows.map((row) => row.map(asNumber))]);
@@ -614,8 +621,15 @@ window.__x = (name) => {
 window.__p = (name) => {
   const r = _reportData[name];
   if (!r) return;
-  const shown = r.rows.map((row) => row.map((v, i) =>
-    typeof v !== "number" ? v : r.financial ? stNumber(v, r.head[i] === "Qty" ? 9 : 2) : formatNumber(v)));
+  const shown = r.rows.map((row) =>
+    row.map((v, i) =>
+      typeof v !== "number"
+        ? v
+        : r.financial
+          ? stNumber(v, r.head[i] === "Qty" ? 9 : 2)
+          : formatNumber(v),
+    ),
+  );
   pdfDownload(name, r.head, shown, r.extra);
 };
 

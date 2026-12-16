@@ -129,6 +129,7 @@ const RULES = {
 
   // admin reports
   dayBook: trail,
+  dayEnd: trail,
   trace: trail,
   traceLines: trail,
   traceParties: trail,

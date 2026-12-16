@@ -41,10 +41,13 @@ function appLines(db, partyId, from, to) {
       qty: r.qty,
       price: r.price,
       // the bill discount is shared over the lines, so the lines add up to what the bill came to
-      amount: r.subtotal > 0
-        ? round2(round2(r.cumulative * r.total / r.subtotal) -
-            round2(round2(r.cumulative - r.line_total) * r.total / r.subtotal))
-        : round2(r.line_total),
+      amount:
+        r.subtotal > 0
+          ? round2(
+              round2((r.cumulative * r.total) / r.subtotal) -
+                round2((round2(r.cumulative - r.line_total) * r.total) / r.subtotal),
+            )
+          : round2(r.line_total),
     }));
   const back = db
     .prepare(

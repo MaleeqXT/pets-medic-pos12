@@ -58,8 +58,12 @@ async function refreshSalesPage(button) {
   }
 }
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !document.querySelector("#modalbg.show, #xp.on") &&
-      !document.querySelector("#rb input:focus, #rb select:focus") && ["sales","opd","company","insights"].includes(rTab))
+  if (
+    !document.hidden &&
+    !document.querySelector("#modalbg.show, #xp.on") &&
+    !document.querySelector("#rb input:focus, #rb select:focus") &&
+    ["sales", "opd", "company", "insights"].includes(rTab)
+  )
     refreshSalesPage(document.getElementById("salesRefresh"));
 });
 // Reports in four groups, so the owner picks a subject first, then the report.
@@ -212,26 +216,57 @@ const payMix = (list) => {
   return m;
 };
 
+// Day-end (owner 2026-12-16): one day for all branches together, or one branch. Each branch's
+// figures come from its own books (this PC + the branch copies, drill.dayEnd), like the Day book.
+let deBranch = "";
 reportPages.dayend = (box) => {
+  const d = today();
   box.innerHTML = `<div class="card">
-      ${dayBar("de", "deRun")}
+      <div class="pbar day" data-d="de" data-fn="deRun">
+        ${dateStepper(`id="de" value="${d}" onchange="pbDay(this,0)"`, (n) => `pbDay(this,${n})`, "Date")}
+        <label class="fld">Branch<select id="deBr" onchange="deBranch=this.value;deRun()"><option value="">All branches</option></select></label>
+      </div>
       <div id="deo"></div>
     </div>`;
   deRun();
 };
+const deSum = (list, f) => list.reduce((a, x) => a + (Number(x[f]) || 0), 0);
 window.deRun = async () => {
-  const d = document.getElementById("de").value,
-    a = await loadAccounts(d, d);
-  const rs = bizRows(appData.sales).filter((s) => s.date === d),
-    ov = bizRows(appData.opd).filter((o) => o.date === d),
-    ex = bizRows(appData.expenses).filter((e) => e.date === d);
-  const retail = rs.reduce((x, s) => x + saleRev(s), 0),
-    opd = ov.reduce((x, o) => x + opdTotal(o), 0),
-    expT = ex.reduce((x, e) => x + e.amount, 0);
-  const cash =
-    rs.reduce((x, s) => x + (s.mop !== "Credit" ? s.paid : 0), 0) +
-    ov.reduce((x, o) => x + (o.mop !== "Credit" ? o.paid : 0), 0);
-  const payBy = payMix([...rs, ...ov]);
+  const d = document.getElementById("de").value;
+  const all = (await call("dayEnd", { day: d, business: bizF || undefined })) || [];
+  const out = document.getElementById("deo"),
+    sel = document.getElementById("deBr");
+  if (!out || !sel || document.getElementById("de").value !== d) return; // left the page, or a newer day
+  if (deBranch && !all.some((b) => b.src === deBranch)) deBranch = "";
+  sel.innerHTML =
+    `<option value="">All branches (${all.length})</option>` +
+    all
+      .map(
+        (b) =>
+          `<option value="${escapeHtml(b.src)}"${b.src === deBranch ? " selected" : ""}>${escapeHtml(b.srcName)}</option>`,
+      )
+      .join("");
+  const list = deBranch ? all.filter((b) => b.src === deBranch) : all;
+  const many = list.length > 1;
+  const retail = deSum(list, "retail"),
+    opd = deSum(list, "opd"),
+    expT = deSum(list, "expenses"),
+    gp = deSum(list, "grossProfit"),
+    np = deSum(list, "netProfit"),
+    cash = deSum(list, "cash");
+  const payBy = {};
+  list.forEach((b) =>
+    Object.entries(b.payBy).forEach(([m, x]) => (payBy[m] = (payBy[m] || 0) + x)),
+  );
+  const where = deBranch ? list[0]?.srcName || deBranch : "All branches";
+  // every branch's rows; each row says its branch when more than one branch is shown
+  const rowsOf = (key) =>
+    list.flatMap((b) => (b[key] || []).map((x) => ({ ...x, _src: b.src, _srcName: b.srcName })));
+  const brTag = (x) => (many ? `<span class="chip">${escapeHtml(x._srcName)}</span> ` : "");
+  const rs = rowsOf("sales"),
+    ov = rowsOf("opdList"),
+    ex = rowsOf("expenseList"),
+    cs = rowsOf("counts");
   setReport(
     "Day-end",
     ["Metric", "Amount"],
@@ -240,23 +275,57 @@ window.deRun = async () => {
       ["OPD", formatNumber(opd)],
       ["Expense", formatNumber(expT)],
       ["Total Sale", formatNumber(retail + opd - expT)],
-      ["Gross profit", formatNumber(a.grossProfit)],
-      ["Net profit", formatNumber(a.netProfit)],
+      ["Gross profit", formatNumber(gp)],
+      ["Net profit", formatNumber(np)],
       ["Money collected", formatNumber(cash)],
       ...Object.entries(payBy).map(([m, x]) => ["  " + m, formatNumber(x)]),
+      ...(many
+        ? [
+            ["", ""],
+            ["Branch", "Total Sale"],
+            ...list.map((b) => [b.srcName, formatNumber(b.retail + b.opd - b.expenses)]),
+          ]
+        : []),
     ],
-    "Date: " + d,
+    "Date: " + d + " · " + where,
   );
-  document.getElementById("deo").innerHTML =
+  const brTable = many
+    ? `<div class="card">
+        <h3>Branch by branch</h3>
+        <div class="u-ox"><table>
+          <thead>
+            <tr><th>Branch</th><th class="n">Foods & Acc.</th><th class="n">OPD</th><th class="n">Expense</th><th class="n">Total Sale</th><th class="n">Profit</th><th class="n">Money collected</th><th>Day</th></tr>
+          </thead>
+          <tbody>${list
+            .map(
+              (b) =>
+                `<tr><td><button class="link" data-br="${escapeHtml(b.src)}" onclick="deBranch=this.dataset.br;deRun()">${escapeHtml(b.srcName)}</button></td><td class="n">${formatNumber(b.retail)}</td><td class="n">${formatNumber(b.opd)}</td><td class="n">${formatNumber(b.expenses)}</td><td class="n b">${formatNumber(b.retail + b.opd - b.expenses)}</td><td class="n">${formatNumber(b.netProfit)}</td><td class="n">${formatNumber(b.cash)}</td><td>${b.noBooks ? '<span class="chip">No data yet</span>' : b.closed ? '<span class="chip ok">Closed</span>' : '<span class="chip warn">Not closed</span>'}</td></tr>`,
+            )
+            .join("")}
+            <tr class="b"><td>All branches</td><td class="n">${formatNumber(retail)}</td><td class="n">${formatNumber(opd)}</td><td class="n">${formatNumber(expT)}</td><td class="n">${formatNumber(retail + opd - expT)}</td><td class="n">${formatNumber(np)}</td><td class="n">${formatNumber(cash)}</td><td></td></tr>
+          </tbody>
+        </table></div>
+      </div>`
+    : "";
+  out.innerHTML =
     expBar("Day-end") +
-    `<div class="card" style="border:1px solid var(--line)">
+    (list.some((b) => b.noBooks)
+      ? `<div class="empty">No data here yet from ${escapeHtml(
+          list
+            .filter((b) => b.noBooks)
+            .map((b) => b.srcName)
+            .join(", "),
+        )}. It comes in by online sync (Settings → This PC → Online sync) or a branch file (Branches & group → Bring in).</div>`
+      : "") +
+    `<p class="muted u-m0">${escapeHtml(where)} · ${escapeHtml(formatDate(d))}</p>
+    <div class="card" style="border:1px solid var(--line)">
         <table>
           <thead>
             <tr><th class="n">Foods & Acc.</th><th class="n">OPD'S</th><th class="n">Expense</th><th class="n">Total Sale</th><th class="n">Profit</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td class="n">${formatNumber(retail)}</td><td class="n">${formatNumber(opd)}</td><td class="n">${formatNumber(expT)}</td><td class="n b">${formatNumber(retail + opd - expT)}</td><td class="n b">${formatNumber(a.netProfit)}</td>
+            <tr><td class="n">${formatNumber(retail)}</td><td class="n">${formatNumber(opd)}</td><td class="n">${formatNumber(expT)}</td><td class="n b">${formatNumber(retail + opd - expT)}</td><td class="n b">${formatNumber(np)}</td>
             </tr>
           </tbody>
         </table>
@@ -264,9 +333,9 @@ window.deRun = async () => {
       <div class="kpi-row">${[
         ["Retail", money(retail)],
         ["OPD", money(opd)],
-        ["Gross profit", money(a.grossProfit)],
+        ["Gross profit", money(gp)],
         ["Expenses", money(expT)],
-        ["Net", money(a.netProfit)],
+        ["Net", money(np)],
         ["Money collected", money(cash)],
       ]
         .map(
@@ -274,6 +343,7 @@ window.deRun = async () => {
             `<div class="kpi"><div class="l">${k[0]}</div><div class="v s">${k[1]}</div></div>`,
         )
         .join("")}</div>
+      ${brTable}
       <div class="card">
         <h3>Received by payment type</h3>
         <table>
@@ -288,7 +358,7 @@ window.deRun = async () => {
           }</tbody>
         </table>
       </div>
-    ${countsCard(d)}
+    ${countsCard(d, cs, brTag)}
       <div class="bs">
         <div class="card">
           <h3>Sales</h3>${
@@ -296,9 +366,8 @@ window.deRun = async () => {
               ? `<table>
         <tbody>${rs
           .map(
-            (
-              s,
-            ) => `<tr${revStyle(s)}><td><span class="muted">${xpRec(s.table || "sales", s.id, escapeHtml(entryTag(s)))}</span> ${escapeHtml(custName(s.customerId))} <span class="muted">${escapeHtml(s.mop)}</span>${s.isReversal || s.isReturn ? " — " + escapeHtml(s.note) : ""}</td><td class="n">${formatNumber(saleRev(s))}</td>
+            (s) =>
+              `<tr${revStyle(s)}><td>${brTag(s)}<span class="muted">${explainLink(xpEntryView({ src: s._src, table: s.table, id: s.id }), escapeHtml((s.isReturn ? "Return #" : "Bill #") + s.id))}</span> ${escapeHtml(s.customer || "Walk-in")} <span class="muted">${escapeHtml(s.mop || "")}</span>${s.isReversal || s.isReturn ? " — " + escapeHtml(s.note) : ""}</td><td class="n">${formatNumber(s.total)}</td>
       </tr>`,
           )
           .join("")}</tbody>
@@ -312,9 +381,8 @@ window.deRun = async () => {
               ? `<table>
         <tbody>${ov
           .map(
-            (
-              o,
-            ) => `<tr${revStyle(o)}><td>${escapeHtml(o.patientName || "walk-in")} <span class="muted">${escapeHtml(o.doctor)}</span></td><td class="n">${formatNumber(opdTotal(o))}</td>
+            (o) =>
+              `<tr${revStyle(o)}><td>${brTag(o)}${escapeHtml(o.patient || "walk-in")} <span class="muted">${escapeHtml(o.doctor)}</span></td><td class="n">${formatNumber(o.total)}</td>
       </tr>`,
           )
           .join("")}</tbody>
@@ -329,9 +397,8 @@ window.deRun = async () => {
             ? `<table>
         <tbody>${ex
           .map(
-            (
-              e,
-            ) => `<tr${revStyle(e)}><td>${escapeHtml(e.note || e.cat)} <span class="muted">${escapeHtml(e.cat)}</span></td><td class="n">${formatNumber(e.amount)}</td>
+            (e) =>
+              `<tr${revStyle(e)}><td>${brTag(e)}${escapeHtml(e.note || e.cat)} <span class="muted">${escapeHtml(e.cat)}</span></td><td class="n">${formatNumber(e.amount)}</td>
       </tr>`,
           )
           .join("")}</tbody>
@@ -342,16 +409,15 @@ window.deRun = async () => {
 };
 
 // Day-close counts for one day: what staff counted vs what the books expected (one drawer for both businesses).
-function countsCard(d) {
-  const list = appData.cashCounts.filter((c) => c.date === d);
+function countsCard(d, list, brTag = () => "") {
   if (!list.length)
     return `<div class="card">
         <h3>Day-close count</h3>
-        <div class="empty">No count saved for ${escapeHtml(d)}.</div>
+        <div class="empty">No count saved for ${escapeHtml(formatDate(d))}.</div>
       </div>`;
   return `<div class="card">
       <h3>Day-close count <span class="muted u-fs11">(both businesses — one drawer)</span></h3>
-      <table>
+      <div class="u-ox"><table>
         <thead>
           <tr><th>Time</th><th>Method</th><th class="n">Expected</th><th class="n">Counted</th><th class="n">Difference</th><th>By</th>
           </tr>
@@ -359,11 +425,11 @@ function countsCard(d) {
         <tbody>${list
           .map((c) => {
             const df = Math.round((c.counted - c.expected) * 100) / 100;
-            return `<tr><td>${escapeHtml(c.time)}</td><td>${escapeHtml(c.mop)}</td><td class="n">${formatNumber(c.expected)}</td><td class="n">${formatNumber(c.counted)}</td><td class="n b ${df < 0 ? "neg" : ""}">${df === 0 ? '<span class="chip ok">0</span>' : (df > 0 ? "+" : "") + formatNumber(df)}</td><td class="muted">${escapeHtml(c.user)}${c.note ? " — " + escapeHtml(c.note) : ""}</td>
+            return `<tr><td>${brTag(c)}${escapeHtml(c.time)}</td><td>${escapeHtml(c.mop)}</td><td class="n">${formatNumber(c.expected)}</td><td class="n">${formatNumber(c.counted)}</td><td class="n b ${df < 0 ? "neg" : ""}">${df === 0 ? '<span class="chip ok">0</span>' : (df > 0 ? "+" : "") + formatNumber(df)}</td><td class="muted">${escapeHtml(c.user || "")}${c.note ? " — " + escapeHtml(c.note) : ""}</td>
         </tr>`;
           })
           .join("")}</tbody>
-      </table>
+      </table></div>
     </div>`;
 }
 
@@ -399,10 +465,16 @@ window.plRun = async () => {
   const income = ["revenue:retail", "revenue:opd", "revenue:opd_products"];
   const gross = [...income, "cogs", "stock_adjust"];
   const breakdown = {
-    "Retail sales": [income[0]], "OPD services": [income[1]], "OPD medicines": [income[2]],
-    "Total revenue": income, "Cost of products sold": ["cogs"], "Inventory adjustments": ["stock_adjust"],
-    "Gross profit": gross, "Other income (incl. discounts received)": ["revenue:other"],
-    "Operating expenses": ["expense:*"], "NET PROFIT": [...gross, "revenue:other", "expense:*"],
+    "Retail sales": [income[0]],
+    "OPD services": [income[1]],
+    "OPD medicines": [income[2]],
+    "Total revenue": income,
+    "Cost of products sold": ["cogs"],
+    "Inventory adjustments": ["stock_adjust"],
+    "Gross profit": gross,
+    "Other income (incl. discounts received)": ["revenue:other"],
+    "Operating expenses": ["expense:*"],
+    "NET PROFIT": [...gross, "revenue:other", "expense:*"],
   };
   const r = (l, x, c = "", accounts = breakdown[l]) =>
     `<div class="acct ${c}"><span>${stTrace(l, accounts, t, f, "cr")}</span><span class="${x < 0 ? "neg" : ""}">${stNumber(x)}</span>
@@ -522,7 +594,9 @@ function monthEnd(ym) {
 const percentChange = (a, b) =>
   !b ? (a ? "new" : "—") : (((a - b) / Math.abs(b)) * 100).toFixed(1) + "%";
 // Month by month (with Retail Plus months): drawn at the bottom of Insights & forecast.
-let trendMonths = 12, trendDate = "", trendHistory = true;
+let trendMonths = 12,
+  trendDate = "",
+  trendHistory = true;
 function trendCard(box) {
   box.innerHTML = `<div class="card">
       <h3>${icon("bar-chart")} Month by month</h3>
@@ -540,23 +614,40 @@ function trendCard(box) {
 }
 window.trendRun = async () => {
   const output = document.getElementById("tro");
-  const date = document.getElementById("trt"), count = document.getElementById("trn");
+  const date = document.getElementById("trt"),
+    count = document.getElementById("trn");
   const request = Symbol();
   output.request = request;
   if (!date.reportValidity() || !count.reportValidity()) {
     output.textContent = "Select a valid date and 2 to 36 months.";
     return;
   }
-  const to = trendDate = date.value, months = trendMonths = +count.value;
+  const to = (trendDate = date.value),
+    months = (trendMonths = +count.value);
   trendHistory = document.getElementById("trh").checked;
   output.textContent = "Loading monthly totals…";
   const res = await call("monthly", { to, months, business: bizF || undefined });
   if (!output.isConnected || output.request !== request) return;
-  if (!res) { output.textContent = "Could not load totals. Press Show to retry."; return; }
-  const history = new Map((trendHistory && res.history ? res.history.months : []).map((h) => [h.month, h]));
+  if (!res) {
+    output.textContent = "Could not load totals. Press Show to retry.";
+    return;
+  }
+  const history = new Map(
+    (trendHistory && res.history ? res.history.months : []).map((h) => [h.month, h]),
+  );
   const list = res.app.map((m) => {
-    const hasData = m.revenue || m.sales || m.opd || m.grossProfit || m.expenses || m.netProfit ||
-      m.purchases || m.recovered || m.supplierPaid || m.salesBills || m.opdVisits;
+    const hasData =
+      m.revenue ||
+      m.sales ||
+      m.opd ||
+      m.grossProfit ||
+      m.expenses ||
+      m.netProfit ||
+      m.purchases ||
+      m.recovered ||
+      m.supplierPaid ||
+      m.salesBills ||
+      m.opdVisits;
     return !hasData && history.has(m.month)
       ? { ...history.get(m.month), src: "Retail Plus" }
       : { ...m, src: "This app" };
@@ -1018,7 +1109,15 @@ reportPages.sales = (box) => {
     <div class="row u-mt8">
       <div class="fld"><label>Find sale</label><input id="saleQuery" type="search" placeholder="Bill, customer, product or code" oninput="salesRun()"></div>
       <div class="fld sm"><label>Entry</label><select id="saleKind" onchange="salesRun()"><option value="">All entries</option><option value="sale">Sales</option><option value="return">Returns</option><option value="reversal">Reversals</option></select></div>
-      <div class="fld sm"><label>Payment</label><select id="saleMethod" onchange="salesRun()"><option value="">All methods</option>${[...new Set(bizRows(appData.sales).map(s=>s.mop).filter(Boolean))].map(m=>`<option>${escapeHtml(m)}</option>`).join("")}</select></div>
+      <div class="fld sm"><label>Payment</label><select id="saleMethod" onchange="salesRun()"><option value="">All methods</option>${[
+        ...new Set(
+          bizRows(appData.sales)
+            .map((s) => s.mop)
+            .filter(Boolean),
+        ),
+      ]
+        .map((m) => `<option>${escapeHtml(m)}</option>`)
+        .join("")}</select></div>
       <button class="btn sm sec u-self-end" id="saleClear" onclick="for(const id of ['saleQuery','saleKind','saleMethod'])document.getElementById(id).value='';salesRun()">Clear</button>
     </div><div id="so"></div></div>`;
   salesRun();
@@ -1032,9 +1131,20 @@ window.salesRun = () => {
   const list = bizRows(appData.sales).filter((s) => {
     if (s.date < f || s.date > t || (method && s.mop !== method)) return false;
     if (kind && kind !== (s.isReversal ? "reversal" : s.isReturn ? "return" : "sale")) return false;
-    return !query || [entryTag(s), "#" + s.id, custName(s.customerId), s.note,
-      ...s.lines.map(l => prod(l.productId)).flatMap(p => [p?.code, p?.name])]
-      .some(v => String(v || "").toLowerCase().includes(query));
+    return (
+      !query ||
+      [
+        entryTag(s),
+        "#" + s.id,
+        custName(s.customerId),
+        s.note,
+        ...s.lines.map((l) => prod(l.productId)).flatMap((p) => [p?.code, p?.name]),
+      ].some((v) =>
+        String(v || "")
+          .toLowerCase()
+          .includes(query),
+      )
+    );
   });
   const rev = list.reduce((a, s) => a + saleRev(s), 0),
     cog = list.reduce((a, s) => a + saleCOGS(s), 0);
@@ -1050,9 +1160,14 @@ window.salesRun = () => {
         custName(s.customerId),
         stNumber(saleRev(s)),
         stNumber(saleRev(s) - saleCOGS(s)),
-        s.isReversal ? "REVERSAL" : s.mop, s.time, s.note,
+        s.isReversal ? "REVERSAL" : s.mop,
+        s.time,
+        s.note,
       ]),
-    `${stSub()} · ${f} to ${t} · ${[kind,method,query].filter(Boolean).join(" ")}   Sales ` + stNumber(rev) + "  Profit " + stNumber(rev - cog),
+    `${stSub()} · ${f} to ${t} · ${[kind, method, query].filter(Boolean).join(" ")}   Sales ` +
+      stNumber(rev) +
+      "  Profit " +
+      stNumber(rev - cog),
   );
 
   document.getElementById("so").innerHTML =
@@ -1184,7 +1299,7 @@ window.opdRun = () => {
         </div>
       </div>
       <div class="card">
-        <h3>Visits · ${stMoney(list.reduce((sum,o) => sum + opdTotal(o),0))}</h3>
+        <h3>Visits · ${stMoney(list.reduce((sum, o) => sum + opdTotal(o), 0))}</h3>
         <div class="tablewrap">
           <table>
             <thead>
@@ -1366,7 +1481,8 @@ window.cashRun = () => {
 
 // Clinics branch summary in the T.P.M format, drawn under Profit & loss for the same dates.
 window.tpmRun = (f, t, outId, a) => {
-  const retail = a.retailRev, opd = a.svcRev + a.opdPR;
+  const retail = a.retailRev,
+    opd = a.svcRev + a.opdPR;
   const fixed = [...new Set((appData.settings.fixedCats || []).filter(Boolean))];
   const fixedBreak = Object.fromEntries(fixed.map((name) => [name, 0]));
   let dailyExp = 0;
@@ -1593,7 +1709,10 @@ reportPages.ageing = async (box) => {
     asOf: agDate,
   });
   if (!out.isConnected) return;
-  if (!R) { out.textContent = "Unable to load balances. Refresh to retry."; return; }
+  if (!R) {
+    out.textContent = "Unable to load balances. Refresh to retry.";
+    return;
+  }
   const W = agWords();
   if (R.source === "none") {
     out.innerHTML = `<div class="hint" id="agnone">${escapeHtml(R.message)}</div>`;
@@ -1842,19 +1961,30 @@ window.bankRun = async () => {
   output.textContent = "Loading bank receipts…";
   const rows = await call("bankReceipts", { from, to, business: bizF || undefined });
   if (!output.isConnected || output.request !== token) return;
-  if (!rows) { output.textContent = "Unable to load receipts. Press Show to retry."; return; }
+  if (!rows) {
+    output.textContent = "Unable to load receipts. Press Show to retry.";
+    return;
+  }
   const search = document.getElementById("bankQuery");
   const draw = () => {
     const q = search.value.trim().toLowerCase();
-    const filtered = (Array.isArray(rows) ? rows : []).filter(r => !q ||
-      [r.ref, r.account, r.branch, r.customer, r.farm, r.note].some(s => String(s || "").toLowerCase().includes(q)));
+    const filtered = (Array.isArray(rows) ? rows : []).filter(
+      (r) =>
+        !q ||
+        [r.ref, r.account, r.branch, r.customer, r.farm, r.note].some((s) =>
+          String(s || "")
+            .toLowerCase()
+            .includes(q),
+        ),
+    );
     drawBankReceipts(output, filtered, from, to, q);
   };
   search.oninput = draw;
   draw();
 };
 function drawBankReceipts(output, rows, from, to, q) {
-  const list = rows, total = list.reduce((a, r) => a + r.amount, 0);
+  const list = rows,
+    total = list.reduce((a, r) => a + r.amount, 0);
   const head = [
     "Date",
     "Business",
@@ -1912,18 +2042,25 @@ function drawBankReceipts(output, rows, from, to, q) {
           </div>`
         : '<div class="empty">No receipts match this period and search.</div>'
     }`;
-};
+}
 
 /* ---- Supplier payment plan: payables by age, and how to share out the money available.
    A suggestion only (src/payplan.js): nothing is paid or posted from here. ---- */
-let ppBudget = 0, ppBusiness = "";
+let ppBudget = 0,
+  ppBusiness = "";
 reportPages.payplan = async (box) => {
   box.innerHTML = `<div class="card"><div id="ppo"><div class="muted">${icon("hourglass-split")} Reading the books…</div></div></div>`;
   const output = document.getElementById("ppo");
-  if (ppBusiness !== bizF) { ppBudget = 0; ppBusiness = bizF; }
+  if (ppBusiness !== bizF) {
+    ppBudget = 0;
+    ppBusiness = bizF;
+  }
   const rows = await call("ageing", { side: "ap", business: bizF || undefined, asOf: today() });
   if (!output.isConnected) return;
-  if (!rows) { output.textContent = "Unable to load supplier balances. Refresh to retry."; return; }
+  if (!rows) {
+    output.textContent = "Unable to load supplier balances. Refresh to retry.";
+    return;
+  }
   const p = PAYPLAN.plan(Array.isArray(rows) ? rows : [], ppBudget);
   const B = [
     ["d90_plus", "Over 90"],
@@ -1944,15 +2081,18 @@ reportPages.payplan = async (box) => {
       "Pay now",
       "Left after",
     ],
-    [...p.rows.map((r) => [
-      r.name,
-      stNumber(r.balance),
-      ...B.map((b) => stNumber(r[b[0]])),
-      r.oldest || "",
-      r.lastPaid || "",
-      stNumber(r.pay),
-      stNumber(r.after),
-    ]), ["Total", p.owed, ...B.map(([k]) => tot(k)), "", "", p.planned, p.afterOwed]],
+    [
+      ...p.rows.map((r) => [
+        r.name,
+        stNumber(r.balance),
+        ...B.map((b) => stNumber(r[b[0]])),
+        r.oldest || "",
+        r.lastPaid || "",
+        stNumber(r.pay),
+        stNumber(r.after),
+      ]),
+      ["Total", p.owed, ...B.map(([k]) => tot(k)), "", "", p.planned, p.afterOwed],
+    ],
     `As of ${today()}   ${bizF ? bizName(bizF) : ""}   Money available ${stNumber(p.budget)}`,
   );
   const band = {

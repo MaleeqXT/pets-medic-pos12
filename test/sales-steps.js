@@ -1,7 +1,9 @@
 'use strict';
 // node test/ui-browser.js --sales uses a temporary database and an isolated browser profile.
 module.exports = [
-  ['Sales: OPD services, discounts, returns and live forecast controls', `
+  [
+    'Sales: OPD services, discounts, returns and live forecast controls',
+    `
     await window.db.unlock('1234'); mode='office'; bizF='pets_medic'; oTab='Reports'; rTab='insights';
     PBAR=null; await refresh();
     window.auditSales={
@@ -48,8 +50,11 @@ module.exports = [
     }
     await a.click('#insMetrics [data-xp]','#xpBody .xp-rows tr');await a.click('#xp [onclick="xpClose()"]');
     await a.click('[data-insight-product="'+a.p+'"]','#modalbg.show #slt');await a.click('#modal .modal-x');
-    return true;`],
-  ['Sales: trend periods, history switch, product month and list exports', `
+    return true;`,
+  ],
+  [
+    'Sales: trend periods, history switch, product month and list exports',
+    `
     const a=auditSales;
     await a.wait('#tro .exp'); a.set('#trn',3); await a.click('#trendbox .btn','#tro .exp');
     if(_reportData['Monthly trend'].rows.length!==3)throw Error('month count');
@@ -64,8 +69,11 @@ module.exports = [
     const old=saveFile;let sheets;
     try {saveFile=(_,buf)=>sheets=XLSX.read(buf,{type:'array'}).SheetNames;await a.click('#gpxl');}finally{saveFile=old;}
     if(!sheets?.includes('All products'))throw Error('product workbook');
-    return true;`],
-  ['Sales: date presets, search, payment, return, OPD and exports',`
+    return true;`,
+  ],
+  [
+    'Sales: date presets, search, payment, return, OPD and exports',
+    `
     const a=auditSales;
     await a.tab('sales','#so');
     for(const k of ['7','last','month','year','90','yest','today']) await a.click('#rb [data-q="'+k+'"]');
@@ -80,8 +88,11 @@ module.exports = [
     await a.click('#saleClear');await a.click('#so .sb button','#insPeriods');
     await a.tab('opd','#opo');await a.click('#rb .pbar .btn');
     const visits=await a.files('#opo .exp');
-    return visits.some(r=>r[1]==='Sales test pet' && r[5]===75.25);`],
-  ['Customers: history dates, all views, bill details, Excel and collections',`
+    return visits.some(r=>r[1]==='Sales test pet' && r[5]===75.25);`,
+  ],
+  [
+    'Customers: history dates, all views, bill details, Excel and collections',
+    `
     const a=auditSales;
     await a.click('#rg [data-g=c]','#chc'); a.set('#chc',a.c,'change');await a.wait('#chv');
     a.set('#chf',today());a.set('#cht',addDays(today(),-1));await a.click('#chgo','#chv');
@@ -98,8 +109,11 @@ module.exports = [
     for(const k of ['note','dispute','ask_owner','confirmed','call_back','promise'])await a.click('#fuout [data-k='+k+']');
     a.set('#fu_amt',100);a.set('#fu_note','Test promise');await a.click('[onclick="saveFollowUp()"]');
     await sleep(500);await a.click('#colseg [data-k=promises]');
-    return a.el('#collist').textContent.includes('Sales Test Customer');`],
-  ['Money owed: balances, date, statements, supplier plan, bank TID, downloads',`
+    return a.el('#collist').textContent.includes('Sales Test Customer');`,
+  ],
+  [
+    'Money owed: balances, date, statements, supplier plan, bank TID, downloads',
+    `
     const a=auditSales;
     ageSide='ar';agDate=today();
     await a.click('#rg [data-g=o]','#agtable');
@@ -127,5 +141,6 @@ module.exports = [
     await a.click('.bizseg [data-k=khosa_traders]','#bko .exp');
     if(a.el('#bko').textContent.includes('SALES-AUD-001'))throw Error('company filter');
     await a.click('#rg [data-g=s]','#insPeriods');await a.tab('company','#co .exp');await a.files('#co .exp');
-    return !!document.querySelector('#rt [data-r=company]') && !document.querySelector('#rt [data-r=opd]');`],
+    return !!document.querySelector('#rt [data-r=company]') && !document.querySelector('#rt [data-r=opd]');`,
+  ],
 ];

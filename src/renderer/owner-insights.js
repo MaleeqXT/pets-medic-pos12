@@ -30,10 +30,11 @@ const pctChange = (now, before) => (before > 0 ? ((now - before) / before) * 100
 // Round cumulative shares so the last line absorbs only the remaining paisas.
 function netSaleLines(s) {
   if (!s.discount || !s.subtotal) return s.lines;
-  let subtotal = 0, allocated = 0;
+  let subtotal = 0,
+    allocated = 0;
   return s.lines.map((l) => {
     subtotal += l.amount;
-    const through = Math.round(100 * subtotal * s.total / s.subtotal);
+    const through = Math.round((100 * subtotal * s.total) / s.subtotal);
     const amount = (through - allocated) / 100;
     allocated = through;
     return { ...l, amount };
@@ -45,7 +46,10 @@ function soldLines(business) {
     if (business && bill.business !== business) continue;
     for (const l of bill.lines ? netSaleLines(bill) : bill.products || []) {
       out.push({
-        date: bill.date, productId: l.productId, qty: l.qtyBase, amount: l.amount,
+        date: bill.date,
+        productId: l.productId,
+        qty: l.qtyBase,
+        amount: l.amount,
         cost: l.qtyBase * (l.costAtSale || 0),
         sold: !bill.isReturn && !bill.isReversal && !bill.reversedBy && l.qtyBase > 0,
       });
@@ -133,8 +137,8 @@ function insightsFor(business, days) {
     const key = monthKey(bill.date);
     revenueByMonth[key] = (revenueByMonth[key] || 0) + bill.total;
   }
-  const billsIn = (f, to) => bills.filter((x) => x.date >= f && x.date <= to)
-    .reduce((a, x) => a + x.total, 0);
+  const billsIn = (f, to) =>
+    bills.filter((x) => x.date >= f && x.date <= to).reduce((a, x) => a + x.total, 0);
   const salesNow = billsIn(from, t),
     salesBefore = billsIn(prevFrom, prevTo);
   const salesForecast = forecastFrom(revenueByMonth, firstMonth);
@@ -163,11 +167,22 @@ function insightsFor(business, days) {
     .sort((a, b) => b.amount - a.amount)
     .slice(0, 10);
   const orderSoon = rows
-    .filter((r) => r.forecast > 0 && r.stock < r.forecast && !(r.stock > 0 && r.forecast < 0.5 && (!r.last || r.last < addDays(t, -60))))
+    .filter(
+      (r) =>
+        r.forecast > 0 &&
+        r.stock < r.forecast &&
+        !(r.stock > 0 && r.forecast < 0.5 && (!r.last || r.last < addDays(t, -60))),
+    )
     .map((r) => ({ ...r, suggest: Math.ceil(r.forecast * 1.25 - r.stock) }))
     .sort((a, b) => (a.cover ?? 0) - (b.cover ?? 0));
   const overstock = rows
-    .filter((r) => r.forecast > 0 && r.cover > 3 && r.stock > Math.ceil(r.forecast * 2) && !(r.forecast < 0.5 && (!r.last || r.last < addDays(t, -60))))
+    .filter(
+      (r) =>
+        r.forecast > 0 &&
+        r.cover > 3 &&
+        r.stock > Math.ceil(r.forecast * 2) &&
+        !(r.forecast < 0.5 && (!r.last || r.last < addDays(t, -60))),
+    )
     .map((r) => {
       const keep = Math.ceil(r.forecast * 2);
       const extra = r.stock - keep;
@@ -201,7 +216,8 @@ function insightsFor(business, days) {
     notSelling,
     falling,
     rising,
-    profitNow: salesNow - lines.filter((l) => l.date >= from && l.date <= t).reduce((a, l) => a + l.cost, 0),
+    profitNow:
+      salesNow - lines.filter((l) => l.date >= from && l.date <= t).reduce((a, l) => a + l.cost, 0),
   };
 }
 
@@ -259,12 +275,22 @@ reportPages.insights = (box) => {
   const [, label, days] = INSIGHT_PERIODS.find((x) => x[0] === insightPeriod);
   const I = insightsFor(bizF, days);
   const word = { month: "month", quarter: "quarter", year: "year" }[insightPeriod];
-  const item = (p) => `<button class="link" data-insight-product="${p.id}" onclick="productLedgerModal(${p.id},'${I.from}','${I.to}')">${escapeHtml(p.name)}</button>`;
+  const item = (p) =>
+    `<button class="link" data-insight-product="${p.id}" onclick="productLedgerModal(${p.id},'${I.from}','${I.to}')">${escapeHtml(p.name)}</button>`;
   const metric = (label, value, accounts, from = I.from, to = I.to) =>
-    `<div class="kpi"><div class="l">${label}</div><div class="v s">${accounts ? explainLink({
-      kind: "trace", title: label, financial: true,
-      spec: { business: bizF, source: xpSelf(), accounts, sign: "cr", from, to },
-    }, stMoney(value)) : stMoney(value)}</div></div>`;
+    `<div class="kpi"><div class="l">${label}</div><div class="v s">${
+      accounts
+        ? explainLink(
+            {
+              kind: "trace",
+              title: label,
+              financial: true,
+              spec: { business: bizF, source: xpSelf(), accounts, sign: "cr", from, to },
+            },
+            stMoney(value),
+          )
+        : stMoney(value)
+    }</div></div>`;
   const salesAccounts = ["revenue:retail", "revenue:opd", "revenue:opd_products"];
   const pctCell = (now, before) => {
     const c = pctChange(now, before);
@@ -373,16 +399,48 @@ reportPages.insights = (box) => {
     ["Summary", "Next month forecast", "", "", I.salesForecast.value],
   ];
   for (const [section, list] of [
-    ["High runner", I.highRunners], ["Order soon", I.orderSoon], ["Reduce stock", I.overstock],
-    ["Not selling", I.notSelling], ["Selling less", I.falling], ["Picking up", I.rising],
-  ]) for (const r of list) reportRows.push([
-    section, r.p.name, r.p.code, r.p.unit, r.amount, r.qty, r.prevQty, r.stock,
-    r.forecast, r.suggest ?? "", r.extra ?? "", r.value ?? r.extraValue ?? "", r.last || "",
-  ]);
-  const head = ["Section", "Product / metric", "Code", "Unit", "Sales / Rs", "Qty", "Previous qty",
-    "Stock", "Forecast qty", "Order", "Extra", "Stock value Rs", "Last sold"];
+    ["High runner", I.highRunners],
+    ["Order soon", I.orderSoon],
+    ["Reduce stock", I.overstock],
+    ["Not selling", I.notSelling],
+    ["Selling less", I.falling],
+    ["Picking up", I.rising],
+  ])
+    for (const r of list)
+      reportRows.push([
+        section,
+        r.p.name,
+        r.p.code,
+        r.p.unit,
+        r.amount,
+        r.qty,
+        r.prevQty,
+        r.stock,
+        r.forecast,
+        r.suggest ?? "",
+        r.extra ?? "",
+        r.value ?? r.extraValue ?? "",
+        r.last || "",
+      ]);
+  const head = [
+    "Section",
+    "Product / metric",
+    "Code",
+    "Unit",
+    "Sales / Rs",
+    "Qty",
+    "Previous qty",
+    "Stock",
+    "Forecast qty",
+    "Order",
+    "Extra",
+    "Stock value Rs",
+    "Last sold",
+  ];
   _reportData["Insights " + label] = {
-    head, rows: reportRows.map((row) => head.map((_, i) => row[i] ?? "")), financial: true,
+    head,
+    rows: reportRows.map((row) => head.map((_, i) => row[i] ?? "")),
+    financial: true,
     extra: `${bizName(bizF)} · ${formatDate(I.from)} to ${formatDate(I.to)} · previous ${formatDate(I.prevFrom)} to ${formatDate(I.prevTo)}`,
   };
   box.insertAdjacentHTML("afterbegin", expBar("Insights " + label));

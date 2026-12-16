@@ -82,7 +82,9 @@
       );
       if (!p || !p.trim()) return null;
       if (!/^([a-z]:[\\/]|\\\\)/i.test(p.trim()))
-        throw new Error("Type the whole folder path, starting with the drive: D:\\Pets Medic backups");
+        throw new Error(
+          "Type the whole folder path, starting with the drive: D:\\Pets Medic backups",
+        );
       return { path: p.trim() };
     }
     const files = await chooseFiles(spec);
