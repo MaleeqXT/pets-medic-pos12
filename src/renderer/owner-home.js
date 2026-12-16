@@ -233,6 +233,7 @@ async function openAlert(i) {
    branch files, stock, prices), plus collection calls due today and accounts waiting for the owner's decision. ---- */
 let ntdAll = false;
 async function needsToday() {
+  if (headOffice()) return; // its alerts are about its own (empty) books
   const seq = renderSeq;
   const [list, al] = await Promise.all([
     call("alerts"),

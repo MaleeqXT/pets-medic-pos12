@@ -45,6 +45,29 @@ const thisBranch = (db) => {
   );
 };
 
+// The online "head office" copy (owner, 2026-12-16): it keeps no books of its own (no entries are
+// made there) and shows only the branches it receives over online sync. Setting `head_office` = '1'.
+const isHeadOffice = (db) => getSetting(db, 'head_office', '0') === '1';
+// This PC's own books as a source, or none on the head office (its empty books are not a branch).
+const selfSources = (db, me) =>
+  isHeadOffice(db)
+    ? []
+    : [
+        {
+          db,
+          self: true,
+          info: {
+            branch_id: me.id,
+            code: me.code,
+            name: me.name,
+            exported_at: null,
+            last_entry: lastEntry(db),
+          },
+        },
+      ];
+// A stored branch copy is skipped when it is this PC's own branch (never on the head office).
+const ownCopy = (db, me, info) => !isHeadOffice(db) && info.branch_id === me.id;
+
 function branchFields({ business, name, code } = {}) {
   if (business !== 'pets_medic' && business !== 'khosa_traders')
     throw new Error('Choose a business for the branch');
@@ -362,7 +385,7 @@ function importBranchFile(db, ctx, file, dir, { allowOlder = false, fileName = n
   }
   const info = readInfo(file);
   const me = thisBranch(db);
-  if (info.branch_id === me.id)
+  if (ownCopy(db, me, info))
     throw new Error(`This file is from ${me.name} — this PC. Bring files from the other branches.`);
   const known = db.prepare('SELECT id, name, code FROM branches WHERE id = ?').get(info.branch_id);
   if (!known || known.code !== info.code)
@@ -531,21 +554,9 @@ function previousPeriod(from, to) {
 // that read all branches side by side. Closes the files when fn returns.
 function withSources(db, dir, fn) {
   const me = thisBranch(db);
-  const sources = [
-    {
-      db,
-      self: true,
-      info: {
-        branch_id: me.id,
-        code: me.code,
-        name: me.name,
-        exported_at: null,
-        last_entry: lastEntry(db),
-      },
-    },
-  ];
+  const sources = selfSources(db, me);
   for (const { file, info } of storedFiles(dir, db)) {
-    if (info.branch_id === me.id) continue;
+    if (ownCopy(db, me, info)) continue;
     sources.push({ db: new Database(file, { readonly: true }), info });
   }
   try {
@@ -558,21 +569,9 @@ function withSources(db, dir, fn) {
 function combined(db, dir, { from, to, business } = {}) {
   const me = thisBranch(db);
   const today = localNow();
-  const sources = [
-    {
-      db,
-      self: true,
-      info: {
-        branch_id: me.id,
-        code: me.code,
-        name: me.name,
-        exported_at: null,
-        last_entry: lastEntry(db),
-      },
-    },
-  ];
+  const sources = selfSources(db, me);
   for (const { file, info } of storedFiles(dir, db)) {
-    if (info.branch_id === me.id) continue;
+    if (ownCopy(db, me, info)) continue;
     sources.push({ db: new Database(file, { readonly: true }), info });
   }
   try {
@@ -701,9 +700,11 @@ function combined(db, dir, { from, to, business } = {}) {
 // Bank receipts from this PC and every branch file (Khosa Traders records most of them).
 function bankReceiptsAll(db, dir, opts) {
   const me = thisBranch(db);
-  const rows = reports.bankReceipts(db, opts).map((r) => ({ ...r, fromFile: false }));
+  const rows = isHeadOffice(db)
+    ? []
+    : reports.bankReceipts(db, opts).map((r) => ({ ...r, fromFile: false }));
   for (const { file, info } of storedFiles(dir, db)) {
-    if (info.branch_id === me.id) continue;
+    if (ownCopy(db, me, info)) continue;
     const x = new Database(file, { readonly: true });
     try {
       const has = x
@@ -778,6 +779,7 @@ function branchChanges(db) {
 }
 
 module.exports = {
+  isHeadOffice,
   branchLocked,
   branchInfo,
   localNow,

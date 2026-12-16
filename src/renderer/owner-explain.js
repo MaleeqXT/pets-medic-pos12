@@ -533,13 +533,18 @@ function dayBookHtml(r, business) {
 let dbView = "day"; // day = every entry of one day · cash = cash book (money only, any dates)
 ownerPages.DayBook = async (v) => {
   const seq = renderSeq;
-  const views = `<div class="seg groups u-mb10" id="dbseg">${[
-    ["day", "Every entry (one day)"],
-    ["cash", "Cash book (money only)"],
-    ["dayend", "Day-end"],
-    ["vouchers", "Vouchers"],
-    ["exc", "Exceptions"],
-  ]
+  // the online head office has no books of its own: only the every-branch view
+  const tabs = headOffice()
+    ? [["day", "Every entry (one day)"]]
+    : [
+        ["day", "Every entry (one day)"],
+        ["cash", "Cash book (money only)"],
+        ["dayend", "Day-end"],
+        ["vouchers", "Vouchers"],
+        ["exc", "Exceptions"],
+      ];
+  if (!tabs.some((t) => t[0] === dbView)) dbView = "day";
+  const views = `<div class="seg groups u-mb10" id="dbseg">${tabs
     .map(
       ([k, l]) =>
         `<button class="${dbView === k ? "on" : ""}" onclick="dbView='${k}';render()">${l}</button>`,

@@ -1003,8 +1003,13 @@ const USER_PERMISSIONS = [
   "users.delete",
   "roles.manage",
 ];
+// The online head office (owner, 2026-12-16) has no books of its own, only what the branches
+// send: just the pages that read every branch are offered there.
+const HEAD_OFFICE_PAGES = ["OwnerReport", "DayBook", "Group", "Users", "Settings"];
+const headOffice = () => !!appData?.meta?.headOffice;
 // May this account open the admin page (and, for Reports, the group of reports)?
 function canPage(tab, grp) {
+  if (headOffice() && !HEAD_OFFICE_PAGES.includes(tab)) return false;
   if (tab === "Users") return !!authInfo?.permissions && can(...USER_PERMISSIONS);
   if (tab === "Reports") return can(grp === "profit" ? "admin.statements" : "admin.sales");
   if (tab === "Staff") return can("admin.settings", "admin.staff");
@@ -1111,6 +1116,24 @@ async function tryPin() {
     await refresh();
     render();
   } else toast("Wrong PIN");
+}
+// The online head office has no counter: someone who may see the dashboard goes there, anyone
+// else is told that entries are made on the branch PCs.
+function headOfficeDoor(bar, v) {
+  if (authInfo?.canManage) {
+    openDashboard();
+    return;
+  }
+  bar.appendChild(
+    makeElement(
+      `<header class="chead"><div class="cbrand"><div><div class="bn">Online dashboard</div><div class="brn">All branches</div></div></div><span class="sp"></span>${authInfo?.required ? `<button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button>` : ""}</header>`,
+    ),
+  );
+  v.appendChild(
+    makeElement(
+      `<div class="card u-mt12"><h3>${icon("cloud-check")} This is the online dashboard</h3><p>It shows what the branches send. Sales, OPD and expenses are entered on the branch PCs, which keep working without internet.</p><p class="muted">Your account has no dashboard pages. Ask an Admin to give your role the dashboard pages you need.</p></div>`,
+    ),
+  );
 }
 // Bumped on every render, so a screen that is still loading can tell it has been replaced.
 let renderSeq = 0;
@@ -1235,6 +1258,7 @@ function render() {
       day: "2-digit",
       month: "short",
     });
+  if (mode === "counter" && headOffice()) return headOfficeDoor(bar, v);
   if (mode === "counter") {
     const acts = counterActs();
     // a screen opened from inside another one (Supplier payment, from Accounts) counts as its parent
@@ -1329,7 +1353,7 @@ function render() {
     side.innerHTML = `<div class="sbrand"><img class="lg" src="${LETTERHEAD.brand(shownBusiness()).logo}" alt="">
         <div>
           <div class="bn">${escapeHtml(bizName(bizF))}</div>
-          <div class="brn">Admin · ${escapeHtml(appData.meta.branch)}${appData.meta.person && appData.meta.logins ? " · " + escapeHtml(appData.meta.person.name) : ""}</div>
+          <div class="brn">${headOffice() ? "Online dashboard · all branches" : `Admin · ${escapeHtml(appData.meta.branch)}`}${appData.meta.person && appData.meta.logins ? " · " + escapeHtml(appData.meta.person.name) : ""}</div>
         </div>
       </div>
       <div class="szone biz${comparing ? " dim" : ""}" id="zoneBiz">
@@ -1344,7 +1368,7 @@ function render() {
     bar.appendChild(
       makeElement(`<header class="ohead">
         <button type="button" class="hamb" aria-label="Menu" title="Menu" onclick="toggleSide()">${icon("list")}</button>
-        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz"${oTab === "Users" ? " hidden" : ""}>${comparing ? "Both businesses" : escapeHtml(bizName(bizF))}</span><span class="sp"></span><label class="gsbox"${appData.meta.office ? "" : " hidden"} title="Find a customer, supplier, product or record number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search customer, product, bill # …" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><span id="clock" class="clock">${clockNow()}</span>${authInfo?.required ? `<span class="oacts">${authInfo.canCounter ? `<button type="button" id="modeBtn" class="btn pos-shortcut" onclick="openPos()">${icon("cart3")} POS</button>` : ""}${accountButton()}<button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button></span>` : ""}</header>`),
+        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz"${oTab === "Users" ? " hidden" : ""}>${comparing ? "Both businesses" : escapeHtml(bizName(bizF))}</span><span class="sp"></span><label class="gsbox"${appData.meta.office ? "" : " hidden"} title="Find a customer, supplier, product or record number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search customer, product, bill # …" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><span id="clock" class="clock">${clockNow()}</span>${authInfo?.required ? `<span class="oacts">${authInfo.canCounter && !headOffice() ? `<button type="button" id="modeBtn" class="btn pos-shortcut" onclick="openPos()">${icon("cart3")} POS</button>` : ""}${accountButton()}<button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button></span>` : ""}</header>`),
     );
     office(v);
   }

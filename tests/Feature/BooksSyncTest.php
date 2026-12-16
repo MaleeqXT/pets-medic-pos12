@@ -98,4 +98,24 @@ class BooksSyncTest extends TestCase
         $this->copy(['practice' => base_path('.env')])->assertStatus(422);
         $this->copy(['practice' => "{$this->dir}/nothing.sqlite"])->assertStatus(422);
     }
+
+    /** The online head office copies each branch it received, under that branch's own number. */
+    public function test_the_head_office_copies_every_branch_it_received(): void
+    {
+        mkdir("{$this->dir}/branches");
+        $copy = new PDO("sqlite:{$this->dir}/branches/BH.sqlite");
+        $copy->exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+            INSERT INTO settings VALUES ('current_branch_id', '3');
+            CREATE TABLE parties (id INTEGER PRIMARY KEY, name TEXT NOT NULL, credit_limit REAL);
+            INSERT INTO parties VALUES (1, 'Bhalwal customer', NULL)");
+        unset($copy);
+
+        $this->copy(['full' => true, 'branch' => 'bh'])->assertOk()->assertJsonPath('saved.parties', 1);
+        $this->assertDatabaseHas('parties', ['pc_branch' => 3, 'id' => 1, 'name' => 'Bhalwal customer']);
+        $this->assertDatabaseMissing('parties', ['pc_branch' => 2]); // the head office's own books untouched
+
+        // only a branch code, only a copy in that folder
+        $this->copy(['branch' => 'QR'])->assertStatus(422);
+        $this->copy(['branch' => '../petsmedic'])->assertStatus(422);
+    }
 }

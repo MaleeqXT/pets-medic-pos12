@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\BooksCopy;
+use App\Support\PosBooks;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -13,7 +14,15 @@ class BooksController extends Controller
     /** Makes MySQL match the POS books. Practice books go to a database of their own. */
     public function sync(Request $request, BooksCopy $copy): JsonResponse
     {
-        $request->validate(['full' => 'boolean', 'practice' => 'nullable|string|max:500']);
+        $request->validate([
+            'full' => 'boolean',
+            'practice' => 'nullable|string|max:500',
+            'branch' => 'nullable|string|max:12',
+        ]);
+        // the head office names a branch copy it received (src/db/branchcopies-mysql.js)
+        if ($request->filled('branch')) {
+            PosBooks::useBranchCopy($request->input('branch'));
+        }
         $practice = $request->input('practice');
         if ($practice !== null) {
             $practice = $this->practiceFile($practice);

@@ -52,11 +52,15 @@ async function syncCard() {
   if (!set || !st) return makeElement("<div></div>");
   const r = st.receive;
   return makeElement(`<div class="card" id="synccard">
-      <h3>Online sync: clinics → Admin</h3>
-      <div class="hint">Every PC keeps working on its own when there is no internet. When there is, each branch sends what it saved within seconds. The owner's PC shows live reports in Branches &amp; group.</div>
+      <h3>${headOffice() ? "Online server: receives every branch" : "Online sync: clinics → Admin"}</h3>
+      <div class="hint">${
+        headOffice()
+          ? "This is the online head office. It makes no entries: it receives what every branch PC sends and shows it in Reports, Day book and Branches &amp; group. On the server itself the address is http://127.0.0.1:8787 with the Admin key."
+          : "Every PC keeps working on its own when there is no internet. When there is, each branch sends what it saved within seconds. The owner's PC shows live reports in Branches &amp; group."
+      }</div>
       <table>
         <tbody>
-          <tr><td>This PC sends</td><td id="syncsend">${syncSendLine(st.send)}</td></tr>
+          <tr${headOffice() ? " hidden" : ""}><td>This PC sends</td><td id="syncsend">${syncSendLine(st.send)}</td></tr>
           <tr><td>Other branches here</td><td id="syncrecv">${r.on ? (r.state === "ok" ? syncBranchLines(r) : `<span class="chip ${r.state === "offline" ? "warn" : "danger"}">${escapeHtml(SYNC_WORDS[r.state] || r.state)}</span> <span class="muted">${escapeHtml(r.error || "")}</span>`) : '<span class="chip">off</span> <span class="muted">this PC does not receive</span>'}</td></tr>
         </tbody>
       </table>
@@ -64,7 +68,7 @@ async function syncCard() {
         <div class="fld" style="flex:2"><label>Server address</label><input id="syncsrv" placeholder="https://sync.yourname.com" value="${escapeHtml(set.server)}"></div>
       </div>
       <div class="row u-mt6">
-        <div class="fld"><label class="flex"><input type="checkbox" id="syncsendon" class="u-w-auto" ${set.send ? "checked" : ""}> This PC sends its books (every clinic PC)</label>
+        <div class="fld"${headOffice() ? " hidden" : ""}><label class="flex"><input type="checkbox" id="syncsendon" class="u-w-auto" ${set.send ? "checked" : ""}> This PC sends its books (every clinic PC)</label>
           <input id="synckey" type="password" autocomplete="off" placeholder="${set.hasSendKey ? "key saved: leave blank to keep" : "this PC's key from the server"}"></div>
         <div class="fld"><label class="flex"><input type="checkbox" id="syncrecvon" class="u-w-auto" ${set.receive ? "checked" : ""}> Receive the other branches here (owner's PC)</label>
           <input id="syncadmin" type="password" autocomplete="off" placeholder="${set.hasAdminKey ? "key saved: leave blank to keep" : "the Admin key from the server"}"></div>
@@ -138,18 +142,23 @@ async function syncRefresh(btn) {
     toast(`⚠ ${st.receive.error || SYNC_WORDS[st.receive.state]}`, 4000);
   render();
 }
-// While the group page is open, redraw it when new rows have come in from a clinic.
+// New rows from a branch show by themselves (owner, 2026-12-16: "as soon as the net is back,
+// every entry goes to the dashboard"): the group page and Day book redraw; Reports, which may be
+// scrolled half-way, only redraws when it is at the top (otherwise a note says so).
+const LIVE_PAGES = ["Group", "DayBook", "OwnerReport"];
 setInterval(async () => {
-  if (typeof mode === "undefined" || mode !== "office" || oTab !== "Group" || grpTab !== "branches")
-    return;
+  if (typeof mode === "undefined" || mode !== "office" || !LIVE_PAGES.includes(oTab)) return;
   if (document.querySelector(".modalbg.show")) return;
   const r = await window.db.syncStatus();
-  if (
-    r &&
-    r.ok &&
-    r.data.receive.on &&
-    syncSeenVersion !== null &&
-    r.data.receive.version !== syncSeenVersion
-  )
-    render();
-}, 15000);
+  if (!r || !r.ok || !r.data.receive.on) return;
+  const v = r.data.receive.version;
+  if (syncSeenVersion === null || syncSeenVersion === v) {
+    syncSeenVersion = v;
+    return;
+  }
+  syncSeenVersion = v;
+  // Reports redraws too, unless the owner has scrolled down to read it
+  const atTop = (document.getElementById("main") || document.scrollingElement).scrollTop < 200;
+  if (oTab === "Group" ? grpTab === "branches" : oTab === "DayBook" || atTop) render();
+  else toast("New entries came in from the branches: scroll up and open Reports again", 6000);
+}, 10000);

@@ -12,7 +12,8 @@ const SETTINGS_TABS = [
   ["data", "Retail Plus history"],
 ];
 ownerPages.Settings = (v) => {
-  const tabs = SETTINGS_TABS;
+  // the online head office keeps no books: only its online sync and backups are set here
+  const tabs = headOffice() ? [["pc", "Online server"]] : SETTINGS_TABS;
   if (!tabs.some((t) => t[0] === sTab)) sTab = tabs[0][0];
   v.appendChild(
     makeElement(
@@ -70,7 +71,8 @@ ownerPages.Settings = (v) => {
     );
     v.appendChild(messagesCard());
   } else if (sTab === "pc") {
-    later(branchesCard(), syncCard(), backupCard(), updateCard());
+    if (headOffice()) later(syncCard(), backupCard());
+    else later(branchesCard(), syncCard(), backupCard(), updateCard());
   } else if (sTab === "books") {
     v.appendChild(openingsCard());
     later(closingCard());

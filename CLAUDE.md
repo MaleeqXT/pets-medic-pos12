@@ -884,6 +884,29 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   database). `vercel-demo/api/index.js` runs `src/web/server.js --demo` and stands in for Laravel with one password (env `DEMO_PASSWORD`, kept in
   `vercel-demo/DEMO-LOGIN.txt`, not in git). No user management, PDF, pictures or printing there (no Chrome). Publish again:
   `node vercel-demo/build.js <empty folder>`, then in that folder `vercel link --project pets-medic-pos-demo` and `vercel deploy --prod`.
+- **Online head office (owner, 2026-12-16: "data of all branches in the dashboard, seen from my phone; offline at
+  the shops; as soon as the net is back every entry goes to the dashboard")**. Shops run the web version on their own PC
+  (`Start Pets Medic.cmd`: Laravel with `POS_PRACTICE=false` + `node src/web/server.js` = the real books, never the
+  practice books; `php artisan serve` alone opens PRACTICE books that are wiped on restart) and send over online sync.
+  One VPS runs the sync server, Laravel, MySQL and `node src/web/server.js --head-office --public https://…`
+  (full steps: `server/README.md`, Caddy routes /v1 → sync, /web /src /node_modules → dashboard, rest → Laravel).
+  - Head office = setting `head_office` '1', written at start from the flag (a branch PC can never become one).
+    `branches.isHeadOffice`; `withSources` / `combined` / `bankReceiptsAll` leave out its own empty books
+    (`selfSources`, `ownCopy`), `sync.pullOnce` receives every branch (its own number too), `ledger.post()` refuses
+    every posting. Renderer `headOffice()` (core.js): no counter (`headOfficeDoor` → dashboard, or a notice for an
+    account without dashboard pages), menu = `HEAD_OFFICE_PAGES` (Reports, Day book, Branches & group, Users,
+    Settings → "Online server" only), Day book only "Every entry", Reports without the Day-end tab, no "Needs you
+    today". Day book / Branches & group redraw when new rows arrive (owner-sync.js `LIVE_PAGES`, every 10 s; Reports
+    only when scrolled to the top).
+  - `--public URL` (or env `POS_PUBLIC_URL`): https only (http only for localhost); that Host is accepted, posts must
+    come from that origin, session cookie `Secure`, sign-in link = `<public>/login`. Laravel `pos.public_url`:
+    `/pos/open` on that host → `/src/renderer/index.html`; `trustProxies('127.0.0.1')`.
+  - MySQL on the head office: its own books are NOT copied (they are numbered like a branch and would wipe it);
+    `src/db/branchcopies-mysql.js` tells Laravel when `branches/<CODE>.sqlite` changed → `/api/books/sync` and
+    `/api/products/sync` with `{branch}` (`App\Support\PosBooks::useBranchCopy`: code only, that folder only).
+  - Updater: the same fix (`stage().started` awaited before quitting) came in from the other branch too; theirs is kept.
+  - Tests: `test/headoffice.test.js` (4 PCs + real sync server, outage and catch-up, refusal, public address),
+    `tests/Feature/BooksSyncTest.php` (branch copy), `ExampleTest` (online redirect). Tests 200, Laravel 18, UI ok.
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test
   without Electron: `npm run ui-test` (headless Edge over CDP against `test/ui-serve.js`).
 

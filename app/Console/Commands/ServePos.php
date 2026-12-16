@@ -14,6 +14,9 @@ class ServePos extends ServeCommand
 
     public function handle()
     {
+        if (! config('pos.practice')) {
+            return parent::handle(); // Start Pets Medic.cmd: the real books run beside Laravel
+        }
         $port = config('pos.practice_port');
         try {
             $health = Http::timeout(1)->get("http://127.0.0.1:{$port}/web/health");

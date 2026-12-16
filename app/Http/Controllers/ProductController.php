@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\PosBooks;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -14,8 +16,14 @@ class ProductController extends Controller
     ];
 
     /** Makes the products table match the POS books: new, changed and deleted products. */
-    public function sync(): JsonResponse
+    public function sync(Request $request): JsonResponse
     {
+        // the head office names a branch copy it received (src/db/branchcopies-mysql.js)
+        $request->validate(['branch' => 'nullable|string|max:12']);
+        if ($request->filled('branch')) {
+            PosBooks::useBranchCopy($request->input('branch'));
+        }
+
         // One at a time, so an older copy of the list can never overwrite a newer one.
         return Cache::lock('pos-products-sync', 30)->block(5, function (): JsonResponse {
             $pos = DB::connection('pos_sqlite');

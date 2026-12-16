@@ -48,6 +48,12 @@ class PosWebLoginController extends Controller
 
     public function open(Request $request): RedirectResponse
     {
+        // Online (owner, 2026-12-16): the dashboard is on this same https address, behind Caddy.
+        $public = config('pos.public_url');
+        if ($public && strcasecmp((string) parse_url($public, PHP_URL_HOST), $request->getHost()) === 0) {
+            return redirect()->to('/src/renderer/index.html');
+        }
+
         $port = config($request->query('desk') === 'live' ? 'pos.live_port' : 'pos.practice_port');
         $host = $request->getHost();
         abort_unless($host === 'localhost' || filter_var($host, FILTER_VALIDATE_IP), 400);

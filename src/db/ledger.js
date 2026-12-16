@@ -80,6 +80,12 @@ function normalise(entries) {
  */
 function post(db, ctx, build) {
   if (!ctx || !ctx.branch_id) throw new PostingError('branch_id is required');
+  // The online head office only shows what the branches send (owner, 2026-12-16).
+  const ho = db.prepare("SELECT value FROM settings WHERE key = 'head_office'").pluck().get();
+  if (ho === '1')
+    throw new PostingError(
+      'This is the online head office: it only shows the branches. Make entries on the branch PC.',
+    );
   const fullCtx = { ...ctx, datetime: ctx.datetime || nowLocal() };
 
   return db.transaction(() => {

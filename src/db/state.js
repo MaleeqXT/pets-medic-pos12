@@ -513,6 +513,8 @@ function loadState(db, { office, role = null, person = null }) {
       businessNames: BUSINESS_NAMES,
       branch: branch ? branch.name : '?',
       branchId,
+      // the online head office: shows the branches it receives, makes no entries itself
+      headOffice: getSetting(db, 'head_office', '0') === '1',
       currency: getSetting(db, 'currency', 'Rs'),
       cutoff: getSetting(db, 'cutoff_date', null),
       office,

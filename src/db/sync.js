@@ -341,7 +341,8 @@ async function pullOnce({ db, dir, server, key, fetchFn = fetch }) {
   fs.mkdirSync(dir, { recursive: true });
   const out = [];
   for (const b of list) {
-    if (b.code === me.code) continue;
+    // the head office receives every branch; a branch PC skips its own books
+    if (b.code === me.code && !branches.isHeadOffice(db)) continue;
     const k = known.get(b.code);
     const line = {
       code: b.code,

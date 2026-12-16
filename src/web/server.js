@@ -13,6 +13,14 @@
 //   npm run web:lan      also for phones and tablets on the same Wi-Fi (needs the access key)
 //
 //   node src/web/server.js [--port 5180] [--data <folder>] [--demo] [--lan] [--open]
+//                          [--head-office] [--public https://your-domain]
+//
+//   --head-office   the online dashboard (owner, 2026-12-16): no books of its own, no counter;
+//                   it receives every branch over online sync (Settings → Online server) and
+//                   shows them in Reports, Day book and Branches & group. Entries are refused.
+//   --public URL    the https address people open (e.g. https://pos.yourname.com). The server
+//                   still listens on this computer only; Caddy (server/README.md) brings the
+//                   internet to it. Also env POS_PUBLIC_URL.
 //
 // Safety: by default only this computer can connect. With --lan another device needs the
 // access key in the link printed at start (kept in <data>/web-access-key.txt). Requests from
@@ -32,6 +40,15 @@ const chromium = require('./chromium');
 const laravelAuth = require('./laravel-auth');
 
 // ---------- options ----------
+// The address people open from outside: https only (books must travel encrypted); plain http
+// only for this computer, for testing.
+function publicAddress(text) {
+  const u = new URL(String(text));
+  const local = ['localhost', '127.0.0.1'].includes(u.hostname);
+  if (u.protocol !== 'https:' && !(local && u.protocol === 'http:'))
+    throw new Error('--public must be an https:// address, e.g. https://pos.yourname.com');
+  return { origin: u.origin, host: u.host, secure: u.protocol === 'https:' };
+}
 function parseArgs(argv) {
   const o = {
     port: Number(process.env.PORT) || 5180,
@@ -39,6 +56,8 @@ function parseArgs(argv) {
     demo: false,
     lan: false,
     open: false,
+    headOffice: false,
+    publicUrl: process.env.POS_PUBLIC_URL || null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -47,6 +66,8 @@ function parseArgs(argv) {
     else if (a === '--demo') o.demo = true;
     else if (a === '--lan') o.lan = true;
     else if (a === '--open') o.open = true;
+    else if (a === '--head-office') o.headOffice = true;
+    else if (a === '--public') o.publicUrl = argv[++i];
     else if (a === '--help' || a === '-h') {
       console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(2, 20).join('\n'));
       process.exit(0);
@@ -58,6 +79,14 @@ function parseArgs(argv) {
   if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) {
     console.error('--port needs a number such as 5180');
     process.exit(1);
+  }
+  if (o.publicUrl) {
+    try {
+      o.public = publicAddress(o.publicUrl);
+    } catch (err) {
+      console.error(err.message);
+      process.exit(1);
+    }
   }
   return o;
 }
@@ -93,6 +122,7 @@ const { openDatabase, closeDatabase } = require('../db/connection');
 const { readMySqlConfig, startBranchMySql } = require('../db/branch-mysql');
 const { startProductMySql } = require('../db/product-mysql');
 const { startBooksMySql } = require('../db/books-mysql');
+const { startBranchCopiesMySql } = require('../db/branchcopies-mysql');
 const { registerIpc } = require('../main/ipc');
 const autoBackup = require('../db/autobackup');
 
@@ -106,23 +136,43 @@ const safely = (fn) => {
 const dbPath = path.join(userData, 'petsmedic.sqlite');
 const backupDir = path.join(userData, 'backups');
 const db = openDatabase(dbPath, { backupDir });
+// The head office is set by how it is started, so a branch PC can never become one by accident.
+{
+  const want = opts.headOffice ? '1' : '0';
+  const has = db.prepare("SELECT value FROM settings WHERE key = 'head_office'").pluck().get();
+  if ((has || '0') !== want)
+    db.prepare(
+      "INSERT INTO settings (key, value) VALUES ('head_office', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).run(want);
+}
 const branchMySql = opts.demo
   ? null
   : startBranchMySql(db, userData, opts.data ? null : path.join(ROOT, 'branch-mysql.json'));
-const productMySql = opts.demo
-  ? null
-  : startProductMySql(db, userData, opts.data ? null : path.join(ROOT, 'branch-mysql.json'));
+const productMySql =
+  opts.demo || opts.headOffice
+    ? null
+    : startProductMySql(db, userData, opts.data ? null : path.join(ROOT, 'branch-mysql.json'));
 // Practice books are copied only when Laravel started this server (php artisan serve).
 const projectConfig = path.join(ROOT, 'branch-mysql.json');
-const booksMySql = opts.demo
-  ? process.env.POS_LARAVEL_URL && process.env.PM_PRACTICE_DIR
-    ? startBooksMySql(
-        db,
-        { ...readMySqlConfig(userData, projectConfig), laravelUrl: process.env.POS_LARAVEL_URL },
-        { practice: dbPath },
-      )
-    : null
-  : startBooksMySql(db, readMySqlConfig(userData, opts.data ? null : projectConfig) || {});
+// The head office's own books are empty: copying them would wipe the rows of the branch with
+// the same number. It copies every branch it receives instead (branchcopies-mysql.js).
+const booksMySql = opts.headOffice
+  ? null
+  : opts.demo
+    ? process.env.POS_LARAVEL_URL && process.env.PM_PRACTICE_DIR
+      ? startBooksMySql(
+          db,
+          { ...readMySqlConfig(userData, projectConfig), laravelUrl: process.env.POS_LARAVEL_URL },
+          { practice: dbPath },
+        )
+      : null
+    : startBooksMySql(db, readMySqlConfig(userData, opts.data ? null : projectConfig) || {});
+const branchCopiesMySql = opts.headOffice
+  ? startBranchCopiesMySql(
+      path.join(userData, 'branches'),
+      readMySqlConfig(userData, opts.data ? null : projectConfig) || {},
+    )
+  : null;
 safely(() => autoBackup.onOpen(db, backupDir));
 const hourly = setInterval(() => safely(() => autoBackup.onTimer(db, backupDir)), 60 * 60 * 1000);
 require('../main/preload'); // the list of actions the screens may call (window.db)
@@ -146,7 +196,7 @@ const newId = () => crypto.randomBytes(18).toString('base64url');
 // Practice and real books can run on the same hostname. Cookies are shared across ports.
 const sessionCookieName = `pmsid_${opts.port}`;
 const sessionCookie = (id) => ({
-  'set-cookie': `${sessionCookieName}=${id}; Path=/; HttpOnly; SameSite=Strict`,
+  'set-cookie': `${sessionCookieName}=${id}; Path=/; HttpOnly; SameSite=Strict${opts.public?.secure ? '; Secure' : ''}`,
 });
 const idleLimit = 12 * 60 * 60 * 1000;
 function newSession() {
@@ -212,6 +262,7 @@ const cookies = (req) =>
 const isLoopback = (req) =>
   ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 function hostOk(req) {
+  if (opts.public && String(req.headers.host || '').toLowerCase() === opts.public.host) return true;
   const host = String(req.headers.host || '').replace(/:\d+$/, '');
   return LOCAL_HOSTS.has(host) || (opts.lan && lanAddresses().includes(host));
 }
@@ -225,7 +276,9 @@ const allowed = (req) => isLoopback(req) || (opts.lan && sameKey(cookies(req).pm
 // first) and, when the browser says where it comes from, this same address.
 const ownPage = (req) =>
   req.headers['x-pm-web'] === '1' &&
-  (!req.headers.origin || req.headers.origin === `http://${req.headers.host}`);
+  (!req.headers.origin ||
+    req.headers.origin === `http://${req.headers.host}` ||
+    (!!opts.public && req.headers.origin === opts.public.origin));
 
 // ---------- files the browser may load ----------
 const TYPES = {
@@ -299,7 +352,10 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     const route = decodeURIComponent(url.pathname);
     if (!hostOk(req))
-      return json(res, 421, { error: 'Open the app at http://localhost:' + opts.port });
+      return json(res, 421, {
+        error:
+          'Open the app at ' + (opts.public ? opts.public.origin : 'http://localhost:' + opts.port),
+      });
 
     // A phone or tablet opens the link with ?key=…: remember it in a cookie.
     if (
@@ -384,7 +440,12 @@ const server = http.createServer(async (req, res) => {
       );
       if (out?.ok && name === 'signOut') setCookie = rotateSessionId(session);
       if (out?.ok && name === 'authStatus') {
-        out.data.loginUrl = laravelAuth.loginUrl(req.headers.host, opts.demo, unlinkedAccount);
+        out.data.loginUrl = laravelAuth.loginUrl(
+          req.headers.host,
+          opts.demo,
+          unlinkedAccount,
+          opts.public && req.headers.host === opts.public.host ? opts.public.origin : null,
+        );
         if (unlinkedAccount)
           out.data.loginError =
             'This account has no access to the POS. Ask an Admin to check its role.';
@@ -487,6 +548,9 @@ server.listen(opts.port, opts.lan ? '0.0.0.0' : '127.0.0.1', () => {
   if (opts.lan)
     for (const ip of lanAddresses())
       console.log(`  Phone / tablet on this Wi-Fi: http://${ip}:${opts.port}/?key=${accessKey}`);
+  if (opts.public) console.log(`  Online: ${opts.public.origin} (through the https proxy)`);
+  if (opts.headOffice)
+    console.log('  Mode:   online head office: shows the branches it receives, makes no entries');
   console.log(`  Books:  ${opts.demo ? 'practice books (thrown away when stopped)' : dbPath}`);
   console.log('  Stop:   Ctrl+C (the books are backed up and closed properly)');
   if (opts.open) {
@@ -512,6 +576,7 @@ function shutdown() {
   branchMySql?.stop();
   productMySql?.stop();
   booksMySql?.stop();
+  branchCopiesMySql?.stop();
   if (shared.syncService) shared.syncService.stop();
   for (const res of listeners) res.end();
   server.close();

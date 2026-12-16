@@ -35,4 +35,15 @@ class ExampleTest extends TestCase
         $this->postJson('/logout')->assertNoContent();
         $this->getJson('/pos/session')->assertUnauthorized();
     }
+
+    /** Online, the dashboard is on the same https address as the sign-in (behind Caddy). */
+    public function test_online_the_dashboard_opens_on_the_same_https_address(): void
+    {
+        config(['pos.public_url' => 'https://pos.example.test']);
+        $this->actingAs(User::factory()->create(['username' => 'boss', 'pos_user_id' => 2]));
+        $this->get('https://pos.example.test/pos/open?desk=live')->assertRedirect('/src/renderer/index.html');
+        // on the shop PC (another address) it is the books server on its own port, as before
+        $host = parse_url(config('app.url'), PHP_URL_HOST);
+        $this->get('http://'.$host.'/pos/open?desk=live')->assertRedirect('http://'.$host.':'.config('pos.live_port').'/');
+    }
 }

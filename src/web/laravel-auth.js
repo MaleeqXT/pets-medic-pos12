@@ -9,9 +9,10 @@ if (
 }
 const sessionCookieName = process.env.POS_SESSION_COOKIE || 'pets_medic_laravel_session';
 
-function loginUrl(host, practice, relogin = false) {
-  const url = new URL('/login', origin);
-  url.hostname = new URL(`http://${host}`).hostname;
+// publicOrigin: the https address on the internet (head office); Laravel is then on the same host.
+function loginUrl(host, practice, relogin = false, publicOrigin = null) {
+  const url = new URL('/login', publicOrigin || origin);
+  if (!publicOrigin) url.hostname = new URL(`http://${host}`).hostname;
   url.searchParams.set('desk', practice ? 'practice' : 'live');
   if (relogin) url.searchParams.set('relogin', '1');
   return url.href;
