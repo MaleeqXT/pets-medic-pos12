@@ -1,6 +1,8 @@
 'use strict';
 module.exports = [
-  ['Reports: period presets, branch, navigation, comparison, exports and day-end refresh', `
+  [
+    'Reports: period presets, branch, navigation, comparison, exports and day-end refresh',
+    `
     for(let i=0;i<150 && typeof startApp!=='function';i++)await sleep(40);
     await window.db.unlock('1234');
     mode='office'; bizF='pets_medic'; orPage='period'; await refresh();
@@ -45,5 +47,6 @@ module.exports = [
     await wait('[onclick="orRefreshDay(this)"]:not(:disabled)');
     if(el('#de').value!==date || !el('#deo .exp'))throw Error('day-end refresh');
     el('#orpg [data-p=period]').click();await wait('#orKpis .or-kpi');
-    return true;`],
+    return true;`,
+  ],
 ];

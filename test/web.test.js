@@ -323,37 +323,64 @@ test('signed-in users can open the browser printout', async (t) => {
   const state = await a('state');
   const business = state.data.meta.counterBusiness || 'pets_medic';
   const created = await a('saveProduct', {
-    code: 'PRINT-AUDIT', name: 'Receipt audit item', unit: 'PCS', business, sale_price: 125.5,
+    code: 'PRINT-AUDIT',
+    name: 'Receipt audit item',
+    unit: 'PCS',
+    business,
+    sale_price: 125.5,
   });
   assert.equal(created.ok, true, created.error);
   assert.equal((await a('setWorkspace', 'counter')).data.workspace, 'counter');
   const sale = await a('post', 'sale', {
-    business, payment_method: 'Cash', lines: [{ product_id: created.data, qty: 1 }],
+    business,
+    payment_method: 'Cash',
+    lines: [{ product_id: created.data, qty: 1 }],
   });
   assert.equal(sale.ok, true, sale.error);
   const receipt = await a('printReceipt', 'sales', sale.data);
   assert.equal(receipt.ok, true, receipt.error);
   assert.equal(receipt.web.prints.length, 1);
-  const receiptPage = await fetch(BASE + receipt.web.prints[0], { headers: { cookie: a.cookie() } });
+  const receiptPage = await fetch(BASE + receipt.web.prints[0], {
+    headers: { cookie: a.cookie() },
+  });
   assert.equal(receiptPage.status, 200);
   assert.match(await receiptPage.text(), /Receipt audit item/);
 
   const whatsapp = await a('openWhatsApp', '03000000000', 'POS test & reminder');
   assert.equal(whatsapp.ok, true, whatsapp.error);
-  assert.deepEqual(whatsapp.web.opens, ['https://wa.me/923000000000?text=POS%20test%20%26%20reminder']);
+  assert.deepEqual(whatsapp.web.opens, [
+    'https://wa.me/923000000000?text=POS%20test%20%26%20reminder',
+  ]);
 });
 
 test('the browser reserves a WhatsApp tab during the click and reports blocked pop-ups', async () => {
   const events = [];
   const url = 'https://wa.me/923000000000?text=POS%20test';
-  const tab = { opener: {}, location: { replace: value => events.push(value) }, close: () => events.push('close') };
-  const window = { open: () => { events.push('open'); return tab; } };
+  const tab = {
+    opener: {},
+    location: { replace: (value) => events.push(value) },
+    close: () => events.push('close'),
+  };
+  const window = {
+    open: () => {
+      events.push('open');
+      return tab;
+    },
+  };
   let respond;
   let requests = 0;
-  const response = new Promise(resolve => { respond = resolve; });
+  const response = new Promise((resolve) => {
+    respond = resolve;
+  });
   const document = { documentElement: { classList: { add() {} } } };
-  const fetch = () => { requests++; return response; };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/renderer/web-bridge.js'), 'utf8'), { window, document, fetch });
+  const fetch = () => {
+    requests++;
+    return response;
+  };
+  vm.runInNewContext(
+    fs.readFileSync(path.join(__dirname, '../src/renderer/web-bridge.js'), 'utf8'),
+    { window, document, fetch },
+  );
   const result = window.db.openWhatsApp('03000000000', 'POS test');
   assert.deepEqual(events, ['open']);
   assert.equal(tab.opener, null);

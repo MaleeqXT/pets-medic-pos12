@@ -82,7 +82,9 @@ ownerPages.OwnerReport = async (v) => {
   const seq = renderSeq;
   if (orPage === "dayend") {
     // the same day-end report as Day book → Day-end: one day's sales, OPD, expenses and money
-    v.innerHTML = orPageTabs() + '<button class="btn sec sm" onclick="orRefreshDay(this)">Refresh</button><div id="orde"></div>';
+    v.innerHTML =
+      orPageTabs() +
+      '<button class="btn sec sm" onclick="orRefreshDay(this)">Refresh</button><div id="orde"></div>';
     reportPages.dayend(document.getElementById("orde"));
     return;
   }
@@ -102,7 +104,9 @@ ownerPages.OwnerReport = async (v) => {
   const r = await call("ownerReport", opts);
   if (seq !== renderSeq) return;
   if (!r) {
-    v.innerHTML = orPageTabs() + '<div class="card">Could not load the business report. <button class="btn sec sm" onclick="render()">Retry</button></div>';
+    v.innerHTML =
+      orPageTabs() +
+      '<div class="card">Could not load the business report. <button class="btn sec sm" onclick="render()">Retry</button></div>';
     return;
   }
   orData = r;
@@ -1372,7 +1376,9 @@ function orCustTable() {
       .join("");
   const q = (document.getElementById("orQCust")?.value || "").trim().toLowerCase();
   const rows = C.filter(
-    (c) => (!orSeg || c.seg === orSeg) && [c.name, c.phone, c.branch].join(" ").toLowerCase().includes(q),
+    (c) =>
+      (!orSeg || c.seg === orSeg) &&
+      [c.name, c.phone, c.branch].join(" ").toLowerCase().includes(q),
   );
   document.getElementById("orCustCount").textContent =
     `${rows.length} customer(s) · Rs ${reportNumber(orSum(rows, (c) => c.end))} owed at the end of ${periodLabel("cur")}`;
@@ -1929,8 +1935,8 @@ function orSheets() {
       })
       .sort((x, y) => y[2] - x[2]),
   ]);
-  const productKey = p => JSON.stringify([p.company, p.name, p.unit]);
-  const previousSales = new Map(kt.prev.products.map(p => [productKey(p), p.value]));
+  const productKey = (p) => JSON.stringify([p.company, p.name, p.unit]);
+  const previousSales = new Map(kt.prev.products.map((p) => [productKey(p), p.value]));
   const currentProducts = new Set(kt.cur.products.map(productKey));
   add("KT products", [
     [
@@ -1955,8 +1961,9 @@ function orSheets() {
       p.value && p.cost ? Math.round(((p.value - p.cost) / p.value) * 1000) / 10 : "",
       previousSales.get(productKey(p)) || 0,
     ]),
-    ...kt.prev.products.filter(p => !currentProducts.has(productKey(p))).map(p =>
-      [p.name, p.company, p.unit, 0, 0, 0, 0, "", p.value]),
+    ...kt.prev.products
+      .filter((p) => !currentProducts.has(productKey(p)))
+      .map((p) => [p.name, p.company, p.unit, 0, 0, 0, 0, "", p.value]),
   ]);
   add(
     "KT payments",
@@ -2123,9 +2130,29 @@ function orSheets() {
     "Every figure is a sum of entries in these books. A difference other than 0 means the books do not balance.",
   );
   if (r.old) {
-    const history = [["From", "To", "Sales", "Collected", "Gross profit", "Expenses", "Net profit", "Supplier payments"]];
+    const history = [
+      [
+        "From",
+        "To",
+        "Sales",
+        "Collected",
+        "Gross profit",
+        "Expenses",
+        "Net profit",
+        "Supplier payments",
+      ],
+    ];
     for (const period of [r.old.prev, r.old.cur].filter(Boolean))
-      history.push([period.from, period.to, period.sales, period.recovered, period.grossProfit, period.expenses, period.netProfit, period.supplierPaid]);
+      history.push([
+        period.from,
+        period.to,
+        period.sales,
+        period.recovered,
+        period.grossProfit,
+        period.expenses,
+        period.netProfit,
+        period.supplierPaid,
+      ]);
     add("Retail Plus history", history, "Historical totals for both businesses combined.");
   }
   return orBiz === "both" ? out : orSheetsFor(out, orBiz);
@@ -2158,7 +2185,10 @@ function orExcel() {
       footer: title,
     }),
   );
-  saveFile(`Business_report_${orBiz}_${orFile()}.xlsx`, XLSX_STYLED.build({ accent: docAccent(), sheets, financial: true }));
+  saveFile(
+    `Business_report_${orBiz}_${orFile()}.xlsx`,
+    XLSX_STYLED.build({ accent: docAccent(), sheets, financial: true }),
+  );
 }
 // The whole report as a printable PDF: landscape A4, every section, page numbers.
 // The report's colour: Pets Medic green, Khosa Traders blue (owner, 2026-12-15), as on screen.
@@ -2177,7 +2207,11 @@ function orPdf() {
   doc.rect(0, 0, W, 30, "F");
   doc.setTextColor(255);
   doc.setFontSize(16);
-  doc.text(`Business report — ${orBiz === "both" ? "The Pets Medic & Khosa Traders" : bizName(orBiz)}${orBranchTag(" · ")}`, 14, 13);
+  doc.text(
+    `Business report — ${orBiz === "both" ? "The Pets Medic & Khosa Traders" : bizName(orBiz)}${orBranchTag(" · ")}`,
+    14,
+    13,
+  );
   doc.setFontSize(10);
   doc.text(
     `${periodLabel("cur")} (${formatDate(r.cur.from)} to ${formatDate(r.cur.to)}) compared with ${periodLabel("prev")} (${formatDate(r.prev.from)} to ${formatDate(r.prev.to)})`,
@@ -2219,13 +2253,7 @@ function orPdf() {
     const wide = hd.length > 9;
     doc.autoTable({
       head: [hd.map(pdfText)],
-      body: rows.map((row) =>
-        row.map((v) =>
-          isNum(v)
-            ? reportNumber(v)
-            : pdfText(v ?? ""),
-        ),
-      ),
+      body: rows.map((row) => row.map((v) => (isNum(v) ? reportNumber(v) : pdfText(v ?? "")))),
       startY: y + 3,
       margin: { left: 14, right: 14, bottom: 14 },
       styles: { fontSize: wide ? 6.8 : 7.8, cellPadding: 1.4, overflow: "linebreak" },

@@ -930,6 +930,13 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   over `petsmedic.sqlite`. Day-end (merged with "Day-end for every branch"): figures in rupees and paisa
   (`stNumber`), "Total sales" = the ledger revenue of each branch (`revenue` / `otherIncome` from
   `drill.dayEnd`), every sale / OPD / expense / count links to its record, plus an Expense breakdown card.
+- **Speed pass** (2026-12-17): `history.js` keeps ONE read-only connection to `retailplus_history.sqlite` open with its
+  prepared statements (keyed by file size + time; `close()` on it does nothing, `closeHistory()` really closes it and
+  `importFolder` calls it before replacing the file, since Windows cannot rename an open file). Khosa Traders account
+  alerts: 3.3 s → 0.76 s first, ~0.45 s after. Web server `sendStatic`: weak ETag (size + time) → 304 when unchanged,
+  gzip for text over 1 KB (cached per file version): a repeat page open downloads nothing instead of 6.7 MB (brand-data.js
+  alone is 4.1 MB, 2.8 MB gzipped). 97 screens (counter + admin, both businesses) opened on a copy of the real books: no
+  errors, each drawn in < 120 ms.
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test
   without Electron: `npm run ui-test` (headless Edge over CDP against `test/ui-serve.js`).
 

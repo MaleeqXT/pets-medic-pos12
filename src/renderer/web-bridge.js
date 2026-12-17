@@ -138,7 +138,8 @@
       // Reserve the WhatsApp tab while the click still has browser permission to open it.
       if (name === "openWhatsApp") {
         externalTab = window.open("about:blank", "_blank");
-        if (!externalTab) return { ok: false, error: "Allow pop-ups for this POS page, then try WhatsApp again." };
+        if (!externalTab)
+          return { ok: false, error: "Allow pop-ups for this POS page, then try WhatsApp again." };
         externalTab.opener = null;
       }
       const picks = await picksFor(name, args);

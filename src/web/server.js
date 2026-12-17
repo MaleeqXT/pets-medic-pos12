@@ -32,6 +32,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const Module = require('node:module');
 const { spawn } = require('node:child_process');
 const { makeElectron } = require('./electron');
@@ -323,13 +324,39 @@ function sendStatic(req, res, url) {
   const file = path.join(ROOT, url);
   if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile())
     return notFound(res);
-  res.writeHead(200, {
-    'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
+  // The browser keeps its copy and asks "still this one?" each time (no-cache + ETag): a changed
+  // screen file has a new size or time, so it is sent again at once; an unchanged one costs a
+  // "304 Not Modified" instead of the whole file (the logos alone are 4 MB). Text is sent gzipped.
+  const st = fs.statSync(file);
+  const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+  const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  const headers = {
+    'content-type': type,
     'cache-control': 'no-cache',
+    etag,
+    'last-modified': st.mtime.toUTCString(),
+    vary: 'accept-encoding',
     'x-content-type-options': 'nosniff',
-  });
+  };
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, headers);
+    return res.end();
+  }
+  const text = /^(text\/|application\/json|image\/svg)/.test(type);
+  if (text && st.size > 1024 && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    let z = zipped.get(file);
+    if (!z || z.etag !== etag) {
+      z = { etag, body: zlib.gzipSync(fs.readFileSync(file)) };
+      zipped.set(file, z);
+    }
+    res.writeHead(200, { ...headers, 'content-encoding': 'gzip', 'content-length': z.body.length });
+    return res.end(req.method === 'HEAD' ? undefined : z.body);
+  }
+  res.writeHead(200, { ...headers, 'content-length': st.size });
+  if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).pipe(res);
 }
+const zipped = new Map(); // file → { etag, body } (gzipped once per version of the file)
 function notFound(res) {
   res.writeHead(404, { 'content-type': 'text/plain' });
   res.end('Not found');

@@ -259,7 +259,8 @@ async function saveStockReceipt() {
   const lines = rcvDraft.lines;
   if (!lines.length) return toast("Add at least one product with its quantity");
   const invalid = lines.find((l) => !Number.isFinite(l.qty) || l.qty <= 0);
-  if (invalid) return toast(`Enter a positive quantity for ${prod(invalid.productId)?.name || "the product"}`);
+  if (invalid)
+    return toast(`Enter a positive quantity for ${prod(invalid.productId)?.name || "the product"}`);
   const missing = lines.find((l) => prod(l.productId)?.expiryReq && !l.expiry);
   if (missing) return toast(`Enter the expiry date of ${prod(missing.productId).name}`);
   saving = true;

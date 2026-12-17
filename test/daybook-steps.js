@@ -1,7 +1,9 @@
 'use strict';
 // Run separately with node test/ui-browser.js --daybook. All postings use the disposable UI database.
 module.exports = [
-  ['Day book: dates, entry filters, branch, drawer, details and downloads', `
+  [
+    'Day book: dates, entry filters, branch, drawer, details and downloads',
+    `
     await window.db.unlock('1234'); mode='office'; bizF='pets_medic'; oTab='DayBook'; dbView='day';
     PBAR=null; dbDay=today(); await refresh();
     window.dayTest={
@@ -48,8 +50,11 @@ module.exports = [
     if(!XP_LIST?.rows.some(r=>r.includes(41.25)))throw Error('voucher postings');
     xpClose();
     a.el('#dbFilters button').click();
-    return !a.el('#dbFind').value && !a.el('#dbType').value;`],
-  ['Cash book: quick ranges, method change, ledger amounts, refresh, detail and exports', `
+    return !a.el('#dbFind').value && !a.el('#dbType').value;`,
+  ],
+  [
+    'Cash book: quick ranges, method change, ledger amounts, refresh, detail and exports',
+    `
     const a=dayTest;await a.tab(2,'#ko .exp');
     for(const q of ['yest','7','month','last','90','year','today']){
       a.el('#cbx [data-q="'+q+'"]').click();await a.wait('#ko .exp');
@@ -62,8 +67,11 @@ module.exports = [
     if(a.el('#km').value!=='Bank')throw Error('method lost');
     a.el('#ko td:nth-child(2) a').click();await a.wait('#xp.on #xpBody table');xpClose();
     a.set('#km','Cash','change');
-    return a.el('#ko').innerText.includes('Drawer audit');`],
-  ['Day-end: ledger reconciliation, OPD, counts, date changes and exports', `
+    return a.el('#ko').innerText.includes('Drawer audit');`,
+  ],
+  [
+    'Day-end: ledger reconciliation, OPD, counts, date changes and exports',
+    `
     const a=dayTest;await a.tab(3,'#deo .exp');
     a.el('#dbr [title="Day before"]').click();await a.wait('#deo .exp');
     a.el('#dbr .dtoday').click();await a.wait('#deo .exp');
@@ -72,8 +80,11 @@ module.exports = [
     if(!rows.some(r=>r.includes('Total sales') && r.includes(pl.revenue)) || !rows.some(r=>r.includes(0.25)))throw Error('day-end totals '+JSON.stringify(rows).slice(0,420));
     const pet=[...document.querySelectorAll('#deo .xp-a')].find(e=>e.textContent==='Daybook pet');
     pet.click();await a.wait('#xp.on #xpBody table');xpClose();
-    return true;`],
-  ['Vouchers: receipt, journal validation, lines, post once, filter, downloads and reversal', `
+    return true;`,
+  ],
+  [
+    'Vouchers: receipt, journal validation, lines, post once, filter, downloads and reversal',
+    `
     const a=dayTest;await a.tab(4,'#vo .exp');
     a.set('#vSearch','Drawer audit');a.el('#vo .rcpt').click();await a.wait('#modalbg.show #rpaper');closeModal();
     a.set('#vSearch','');a.el('[onclick="journalModal()"]').click();
@@ -91,8 +102,11 @@ module.exports = [
     if(!(await a.files('#vo .exp')).some(r=>r.includes(12.35)))throw Error('journal amount');
     a.el('#vo button.link').click();a.set('#rvr','Journal test reversal');
     a.el('#modal .sb button:last-child').click();await a.wait('#vo .chip.danger');
-    return appData.vouchers.filter(x=>x.note==='Journal audit').length===1;`],
-  ['Exceptions: date validation, checks, count variance, navigation and downloads', `
+    return appData.vouchers.filter(x=>x.note==='Journal audit').length===1;`,
+  ],
+  [
+    'Exceptions: date validation, checks, count variance, navigation and downloads',
+    `
     const a=dayTest;await a.tab(5,'#xo .exp');
     a.set('#xf','');a.el('#dbr .pbar .btn').click();
     if(document.querySelector('#xo .exp'))throw Error('stale exports');
@@ -100,8 +114,11 @@ module.exports = [
     for(const b of document.querySelectorAll('#xo button.chip'))b.click();
     if(!a.el('#exc_cash_variance').innerText.includes('0.25'))throw Error('small discrepancy');
     const rows=await a.files('#xo .exp');
-    return JSON.stringify(rows).includes('Audit count');`],
-  ['Day book: delayed replies, business switch and future date limit', `
+    return JSON.stringify(rows).includes('Audit count');`,
+  ],
+  [
+    'Day book: delayed replies, business switch and future date limit',
+    `
     const a=dayTest, original=call;
     let release;
     const gate=new Promise(resolve=>release=resolve);
@@ -123,6 +140,6 @@ module.exports = [
       if(a.el('#dbBody').innerText.includes('Drawer audit'))throw Error('wrong business');
       await a.tab(2,'#ko .exp');
       return !a.el('#ko').innerText.includes('Drawer audit');
-    } finally { release();call=original; }`],
+    } finally { release();call=original; }`,
+  ],
 ];
-

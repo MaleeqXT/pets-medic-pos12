@@ -142,6 +142,7 @@ function importFolder(folder, historyPath) {
     Object.assign(info, range);
     h.prepare('INSERT INTO _info (key, value) VALUES (?, ?)').run('info', JSON.stringify(info));
     h.close();
+    closeHistory(); // the kept-open copy would stop Windows from replacing the file
     if (fs.existsSync(historyPath)) fs.renameSync(historyPath, historyPath + '.previous');
     fs.renameSync(tmp, historyPath);
     return info;
@@ -158,9 +159,51 @@ function importFolder(folder, historyPath) {
 
 // ---------- reading ----------
 
+// The history file is read-only and changes only when a new export is brought in, but alerts,
+// evaluations and statements ask it something for every account (150+ times in a row). Opening
+// the file and preparing the same SQL each time took ~3 s on the Khosa Traders books, so one
+// connection is kept open with its prepared statements, keyed by the file's size and time.
+// `close()` on it does nothing; `closeHistory()` really closes it (before an import replaces the
+// file: Windows cannot rename a file that is open).
+let opened = null; // { path, key, raw, h }
+function fileKey(historyPath) {
+  try {
+    const st = fs.statSync(historyPath);
+    return `${st.mtimeMs}|${st.size}`;
+  } catch {
+    return null;
+  }
+}
+function closeHistory() {
+  if (!opened) return;
+  try {
+    opened.raw.close();
+  } catch {
+    /* already closed */
+  }
+  opened = null;
+}
 function open(historyPath) {
-  if (!fs.existsSync(historyPath)) return null;
-  return new Database(historyPath, { readonly: true, fileMustExist: true });
+  const key = fileKey(historyPath);
+  if (!key) return null;
+  if (opened && opened.path === historyPath && opened.key === key) return opened.h;
+  closeHistory();
+  const raw = new Database(historyPath, { readonly: true, fileMustExist: true });
+  const statements = new Map();
+  const h = {
+    prepare(sql) {
+      let st = statements.get(sql);
+      if (!st) {
+        st = raw.prepare(sql);
+        if (statements.size > 500) statements.clear();
+        statements.set(sql, st);
+      }
+      return st;
+    },
+    close() {}, // kept open for the next question; see closeHistory
+  };
+  opened = { path: historyPath, key, raw, h };
+  return h;
 }
 function columns(h, table) {
   try {
@@ -451,4 +494,4 @@ function queryNow(historyPath, what, opts = {}) {
   }
 }
 
-module.exports = { parseCsv, importFolder, monthly, query, rangeTotals, forPeriods };
+module.exports = { parseCsv, importFolder, monthly, query, rangeTotals, forPeriods, closeHistory };

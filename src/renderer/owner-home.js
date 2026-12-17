@@ -129,8 +129,11 @@ async function dataHealthCard() {
       )
       .join("");
     const head = days ? "<th>Day</th>" : "<th>Code</th><th>Name</th><th>Business</th><th>Note</th>";
-    const go = days ? "dbView='day';openOwnerPage('DayBook')" :
-      tab === "Stock" ? "skTab='in';openOwnerPage('Stock')" : "openOwnerPage('Products')";
+    const go = days
+      ? "dbView='day';openOwnerPage('DayBook')"
+      : tab === "Stock"
+        ? "skTab='in';openOwnerPage('Stock')"
+        : "openOwnerPage('Products')";
     return `<details class="dh"${g.rows.length ? "" : " hidden"}>
         <summary><b>${escapeHtml(g.title)}</b> <span class="chip warn">${g.rows.length}</span><span class="muted" style="font-size:12px;margin-left:6px">${escapeHtml(what)}</span></summary>
         <div class="dhbody"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
