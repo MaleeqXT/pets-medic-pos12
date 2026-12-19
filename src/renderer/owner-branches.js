@@ -63,7 +63,7 @@ async function branchesPage(v, biz, group) {
   ]);
   if (seq !== renderSeq || !files || !r) return;
   brData = r;
-  const registered = appData.meta.branches.filter((b) => b.business === biz);
+  const registered = appData.meta.branches.filter((b) => b.business === biz && seesBranch(b.code));
   // A branch with nothing for this business in the books (e.g. Bhalwal in Khosa Traders mode)
   // is left out of the comparison; its zeros would only crowd it.
   const withData = r.branches.filter(
@@ -152,7 +152,7 @@ function branchFilesCard(files, registered, business) {
         </div>
       </div>
       <div class="brfiles">${chips || `<p class="muted">No branches registered for ${escapeHtml(bizName(business))}.</p>`}</div>
-      <p class="muted" style="font-size:11px;margin:8px 0 0">Each branch can send its day file as an Excel workbook. Older .pmbranch files also work. A newer file replaces the branch's previous file.</p>
+      <p class="muted help" style="font-size:11px;margin:8px 0 0">Each branch can send its day file as an Excel workbook. Older .pmbranch files also work. A newer file replaces the branch's previous file.</p>
     </div>`);
 }
 function addBranchModal() {
@@ -287,7 +287,7 @@ async function bringBranchFiles() {
 }
 function branchExcelModal() {
   openModal(`<h3>${icon("file-earmark-spreadsheet")} ${escapeHtml(appData.meta.branch)} in Excel</h3>
-    <p class="muted u-fs12">Sales, ${isKT() ? "" : "OPD, "}expenses, recoveries, money by method and stock on hand of ${escapeHtml(bizName(bizF))}, one sheet each.</p>
+    <p class="muted u-fs12 help">Sales, ${isKT() ? "" : "OPD, "}expenses, recoveries, money by method and stock on hand of ${escapeHtml(bizName(bizF))}, one sheet each.</p>
     <div class="row">
       <div class="fld sm"><label for="bxf">From</label><input id="bxf" type="date" value="${today()}" required></div>
       <div class="fld sm"><label for="bxt">To</label><input id="bxt" type="date" value="${today()}" required></div>
@@ -622,7 +622,7 @@ function branchFullTable(list, r) {
           </tbody>
         </table>
       </div>
-      <p class="muted u-fs11">Stock sent between branches cancels out in "All branches" once both files are in. A branch's figures are only as recent as its latest file.</p>
+      <p class="muted u-fs11 help">Stock sent between branches cancels out in "All branches" once both files are in. A branch's figures are only as recent as its latest file.</p>
     </details>`);
 }
 

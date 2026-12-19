@@ -2,11 +2,11 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Role;
 use App\Models\User;
 use App\Support\PosAccess;
 use Illuminate\Console\Command;
 use Illuminate\Support\Str;
-use Spatie\Permission\Models\Role;
 
 class CreatePosLogin extends Command
 {

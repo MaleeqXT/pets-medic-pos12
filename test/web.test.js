@@ -9,6 +9,7 @@ const http = require('node:http');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const os = require('node:os');
 
 const access = require('../src/main/access');
 const { defaultRoles } = require('../src/access/permissions.json');
@@ -16,7 +17,7 @@ const { defaultRoles } = require('../src/access/permissions.json');
 const PORT = 5197;
 const BASE = `http://127.0.0.1:${PORT}`;
 
-async function startServer(t) {
+async function startServer(t, env = {}) {
   const sessions = new Map(); // token -> the account as Laravel describes it
   const requests = []; // user-management calls that reached Laravel
   const laravel = http.createServer((req, res) => {
@@ -53,6 +54,7 @@ async function startServer(t) {
         ...process.env,
         POS_LARAVEL_URL: `http://127.0.0.1:${laravel.address().port}`,
         POS_SESSION_COOKIE: 'pets_medic_laravel_session',
+        ...env,
       },
     },
   );
@@ -79,6 +81,8 @@ const ADMIN = {
   username: 'admin',
   role: 'Admin',
   permissions: access.ALL,
+  branches: ['*'],
+  business: null,
 };
 const CASHIER = {
   posUserId: null,
@@ -86,7 +90,8 @@ const CASHIER = {
   name: 'Test cashier',
   username: 'till',
   role: 'Cashier',
-  permissions: defaultRoles.Cashier,
+  permissions: defaultRoles.Cashier.permissions,
+  business: 'pets_medic',
 };
 
 // A browser: keeps its own cookies.
@@ -182,7 +187,10 @@ test('the app runs in a browser: pages, sign-in, workspaces and downloads', asyn
   sessions.set('admin-test-session', ADMIN);
   a.authenticate('admin-test-session');
   const login = await a('authStatus');
-  assert.equal(login.data.workspace, 'office');
+  // signing in opens the POS for everyone; the dashboard is one press away for those who may use it
+  assert.deepEqual([login.data.workspace, login.data.canManage], ['counter', true]);
+  assert.equal((await a('setWorkspace', 'office')).data.workspace, 'office');
+  assert.equal((await a('authStatus')).data.workspace, 'office'); // a page reload stays there
   assert.notEqual(a.cookie(), beforeLogin);
   assert.equal((await browser(beforeLogin)('state')).code, 'AUTH_REQUIRED');
   const st = await a('state');
@@ -302,11 +310,130 @@ test('the app runs in a browser: pages, sign-in, workspaces and downloads', asyn
   assert.equal((await fetch(downloadUrl, { headers: { cookie: oldCookie } })).status, 404);
 });
 
+// Owner, 2026-12-19: one branch's people do not see another branch; the Admin sees all, and the
+// Admin ticks the branches anyone else (an accountant) may see. Checked on the server's answers.
+test('each account sees only its own branch and the branches ticked for it', async (t) => {
+  const { openDatabase, closeDatabase } = require('../src/db/connection');
+  const branches = require('../src/db/branches');
+  const transactions = require('../src/db/transactions');
+  const books = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-seen-'));
+  const DAY = '2026-12-01';
+  const sell = (db, branch_id, amount) =>
+    transactions.recordVoucher(
+      db,
+      { branch_id, user_id: 1, datetime: `${DAY} 10:00:00` },
+      { kind: 'income', business: 'pets_medic', to_method: 'Cash', amount, note: 'x' },
+    );
+  const main = openDatabase(path.join(books, 'petsmedic.sqlite'));
+  branches.setThisBranch(main, 1);
+  sell(main, 1, 100);
+  for (const [id, code, amount] of [
+    [2, 'QR', 2000],
+    [3, 'BH', 30000],
+  ]) {
+    const other = openDatabase(':memory:');
+    branches.setThisBranch(other, id);
+    sell(other, id, amount);
+    branches.exportBranchFile(other, path.join(books, `${code}.pmbranch`));
+    other.close();
+    if (code === 'QR')
+      branches.importBranchFile(
+        main,
+        { user_id: 1 },
+        path.join(books, 'QR.pmbranch'),
+        path.join(books, 'branches'),
+      );
+    else
+      branches.importBranchFile(
+        main,
+        { user_id: 1 },
+        path.join(books, 'BH.pmbranch'),
+        path.join(books, 'branches'),
+      );
+  }
+  closeDatabase(main);
+
+  const { sessions } = await startServer(t, { PM_PRACTICE_DIR: books });
+  t.after(() => fs.rmSync(books, { recursive: true, force: true, maxRetries: 20 })); // server stopped first
+  const range = { from: DAY, to: DAY, business: 'pets_medic' };
+  // every way the app shows other branches' figures
+  const seen = async (who) => {
+    const token = `seen-${Math.random()}`;
+    sessions.set(token, who);
+    const call = browser();
+    call.authenticate(token);
+    await call('authStatus');
+    await call('setWorkspace', 'office');
+    const ask = async (...args) => {
+      const r = await call(...args);
+      assert.equal(r.ok, true, `${args[0]}: ${r.error}`);
+      return r.data;
+    };
+    const codes = (list, key = 'code') => [...new Set(list.map((x) => x[key]))].sort().join(' ');
+    const group = await ask('combined', range);
+    const cur = { from: DAY, to: DAY };
+    return {
+      group: codes(group.branches),
+      notes: group.checks.map((c) => c.text).join(' '),
+      report: codes((await ask('ownerReport', { cur })).branches.filter((b) => b.code !== 'KT')),
+      asked: codes((await ask('ownerReport', { cur, branch: 'BH' })).sources, 'code'),
+      dayEnd: codes(await ask('dayEnd', { day: DAY, business: 'pets_medic' }), 'src'),
+      dayEndBH: codes(
+        (await ask('dayEnd', { day: DAY, business: 'pets_medic', branch: 'BH' })).filter(
+          (b) => !b.noBooks,
+        ),
+        'src',
+      ),
+      dayBook: codes(await ask('dayBook', { ...range, day: DAY }), 'src'),
+      products: codes((await ask('groupProducts', range)).branches),
+      files: codes((await ask('branchFiles')).files),
+      recent: codes((await ask('branchFiles')).recent),
+      entryBH: (await call('entry', { source: 'BH', src: 'BH', table: 'vouchers', id: 1 })).ok,
+      editBH: (await call('updateBranch', 3, { name: 'Mine', code: 'BH' })).error || 'changed',
+      meta: (await ask('state')).meta.seesBranches,
+    };
+  };
+  const person = (extra) => ({
+    posUserId: null,
+    posKey: `0b0f7a0e-6f0e-4c1c-9b53-${String(Math.random()).slice(2, 14).padEnd(12, '0')}`,
+    name: 'Accountant',
+    username: 'acc',
+    role: 'Accountant',
+    business: 'pets_medic',
+    permissions: access.ALL.filter((p) => p.startsWith('admin.')),
+    ...extra,
+  });
+
+  const none = await seen(person({})); // nothing ticked (or an older sign-in service): own branch only
+  for (const k of ['group', 'report', 'dayEnd', 'products']) assert.equal(none[k], 'ST', k);
+  assert.equal(none.dayEndBH, '');
+  assert.equal(none.files + none.recent, '');
+  assert.equal(none.entryBH, false);
+  assert.match(none.editBH, /do not have access/);
+  assert.doesNotMatch(none.notes, /Queens|Bhalwal/);
+  assert.ok(!/QR|BH/.test(none.dayBook + none.asked));
+  assert.deepEqual(none.meta, ['ST']);
+
+  const one = await seen(person({ branches: ['QR'] }));
+  for (const k of ['group', 'report', 'dayEnd', 'products']) assert.equal(one[k], 'QR ST', k);
+  assert.equal(one.files, 'QR');
+  assert.ok(!/BH/.test(one.dayBook + one.asked + one.dayEndBH));
+
+  for (const who of [person({ branches: ['*'] }), ADMIN]) {
+    const all = await seen(who);
+    for (const k of ['group', 'report', 'dayEnd', 'products']) assert.equal(all[k], 'BH QR ST', k);
+    assert.equal(all.dayEndBH, 'BH');
+    assert.equal(all.meta, null);
+  }
+});
+
 test('signed-in users can open the browser printout', async (t) => {
   const { sessions } = await startServer(t);
   const a = browser();
   sessions.set('admin-print-session', ADMIN);
   a.authenticate('admin-print-session');
+  await a('authStatus');
+  await a('setWorkspace', 'office');
 
   // A printout comes back as a page for the browser to print.
   const printed = await a(

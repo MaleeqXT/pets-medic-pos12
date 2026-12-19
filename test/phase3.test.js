@@ -257,8 +257,8 @@ function renderHelpers() {
   };
   return new Function(
     `const appData = { meta: {} }; const currencySymbol = () => "Rs";
-     ${pick('money')}${pick('formatNumber')}${pick('formatQty')}${pick('shortAmt')}
-     return { money, num: formatNumber, qty: formatQty, shortAmt };`,
+     ${pick('money')}${pick('formatNumber')}${pick('formatQty')}
+     return { money, num: formatNumber, qty: formatQty };`,
   )();
 }
 test('44: amounts show in whole rupees; quantities keep their decimals', () => {
@@ -268,10 +268,9 @@ test('44: amounts show in whole rupees; quantities keep their decimals', () => {
   assert.equal(h.num(-0.4), '0');
   assert.equal(h.qty(2.5), '2.5');
   assert.equal(h.qty(0.25), '0.25');
-  assert.equal(h.shortAmt(950), '950');
-  assert.equal(h.shortAmt(12500), '13k');
-  assert.equal(h.shortAmt(4500), '4.5k');
-  assert.equal(h.shortAmt(1200000), '1.2M');
+  // never shortened to "2k" or "1.2M" (owner, 2026-12-19)
+  for (const f of ['core', 'owner-report', 'owner-reports', 'owner-home', 'owner-custhistory'])
+    assert.doesNotMatch(src(`src/renderer/${f}.js`), /shortAmt|\+ "[kmML]"/);
   // the printed receipt too
   assert.match(src('src/main/receipt.js'), /Math\.round\(Number\(v \|\| 0\)\)/);
 });
@@ -283,11 +282,11 @@ test('45: receipts and screens use dd/mm/yyyy', () => {
 });
 
 // ---------- 46, 47. charts ----------
-test('46/47: sticky contents bar, measured chart labels, amounts on the 7-day bars', () => {
+test('46/47: contents bar scrolls with the page, measured chart labels, amounts on the 7-day bars', () => {
   const rep = src('src/renderer/owner-report.js');
-  assert.match(rep, /\.or-toc\{position:sticky/);
+  assert.match(rep, /\.or-toc\{display:flex/); // not locked (owner, 2026-12-19)
   assert.match(rep, /getComputedTextLength/);
-  assert.match(src('src/renderer/owner-home.js'), /class="bv">\$\{shortAmt\(per\[i\]\)\}/);
+  assert.match(src('src/renderer/owner-home.js'), /class="bv">\$\{formatNumber\(per\[i\]\)\}/);
 });
 
 // ---------- 48. same number of days ----------
@@ -347,7 +346,7 @@ test('the owner header switch never changes the counter business of this PC', ()
   assert.doesNotMatch(body, /setCounterBusiness/);
   assert.match(
     core,
-    /const shownBusiness = \(\) => \(mode === "office" && bizF \? bizF : counterBusiness\(\)\);/,
+    /const shownBusiness = \(\) => \(mode === "office" && bizF \? bizF : posBiz\(\) \|\| counterBusiness\(\)\);/,
   );
   // the counter business is set in Settings → This PC, owner only
   assert.match(src('src/renderer/owner-settings.js'), /call\("setCounterBusiness", b\)/);

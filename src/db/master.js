@@ -350,7 +350,12 @@ function runImport(db, dryRun, body) {
 
 /** Product template rows. Returns { added, updated, skipped, left, opened, openingValue, errors[], warnings[], saved }.
  *  left = rows not imported because of a problem (each one is in warnings). */
-function importProducts(db, ctx, rows, { dryRun = false, defaultBusiness = null } = {}) {
+function importProducts(
+  db,
+  ctx,
+  rows,
+  { dryRun = false, defaultBusiness = null, onlyBusiness = null } = {},
+) {
   return runImport(db, dryRun, () => {
     const res = {
       added: 0,
@@ -363,6 +368,8 @@ function importProducts(db, ctx, rows, { dryRun = false, defaultBusiness = null 
       warnings: [],
     };
     if (!businessPlan(rows, res, defaultBusiness)) return res;
+    // an account of one business (web version): the rows of the other one are left out
+    const notOurs = (b) => onlyBusiness && b !== onlyBusiness;
 
     // Quantities that mostly go up by exactly 1 row after row are numbering, not a stock count.
     const seq = rows
@@ -408,6 +415,7 @@ function importProducts(db, ctx, rows, { dryRun = false, defaultBusiness = null 
       } catch (e) {
         return leave(e.message.replace(/^Unknown business/, 'business'));
       }
+      if (notOurs(business)) return leave('this row belongs to the other business');
 
       const isService = bool(m.is_service);
       let qty = toNum(m.opening_stock),
@@ -429,6 +437,8 @@ function importProducts(db, ctx, rows, { dryRun = false, defaultBusiness = null 
       if (sampleStock) qty = 0;
 
       const existing = db.prepare('SELECT * FROM products WHERE code = ?').get(code);
+      if (existing && notOurs(existing.business))
+        return leave('this code is used by the other business: choose another code');
       const hadMoves = existing && productHasMoves(db, existing.id);
       if (qty > 0 && !isService && hadMoves) {
         warn('already has stock in the app: opening_stock ignored (use Stock → Adjust)');
@@ -550,7 +560,12 @@ function rowContacts(m) {
 /** Party template rows (PARTY_COLUMNS + contacts). An existing party (same name + business) gets the
  *  filled cells written over its details; blank cells leave them as they are. Its balance is never
  *  changed by an import. */
-function importParties(db, ctx, rows, { dryRun = false, defaultBusiness = null } = {}) {
+function importParties(
+  db,
+  ctx,
+  rows,
+  { dryRun = false, defaultBusiness = null, onlyBusiness = null } = {},
+) {
   return runImport(db, dryRun, () => {
     const res = {
       added: 0,
@@ -563,6 +578,8 @@ function importParties(db, ctx, rows, { dryRun = false, defaultBusiness = null }
       warnings: [],
     };
     if (!businessPlan(rows, res, defaultBusiness)) return res;
+    // an account of one business (web version): the rows of the other one are left out
+    const notOurs = (b) => onlyBusiness && b !== onlyBusiness;
     const seen = new Map();
     rows.forEach((raw, i) => {
       const m = normKeys(raw),
@@ -592,6 +609,7 @@ function importParties(db, ctx, rows, { dryRun = false, defaultBusiness = null }
       } catch (e) {
         return leave(e.message.replace(/^Unknown business/, 'business'));
       }
+      if (notOurs(business)) return leave('this row belongs to the other business');
       if (!['customer', 'supplier'].includes(type))
         return leave(
           `type "${m.type}": use customer or supplier (one row each for someone who is both)`,

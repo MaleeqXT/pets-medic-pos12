@@ -202,6 +202,11 @@ const CHANNEL_NAMES = { latestDay: 'ownerLatestDay' };
 
 const isCounter = (p) => p.startsWith('counter.');
 
+const actionOf = (channel) => {
+  const action = channel.replace(/^db:/, '');
+  return CHANNEL_NAMES[action] || action;
+};
+
 /** Keeps only permissions this app knows. */
 const clean = (list) => (Array.isArray(list) ? ALL.filter((p) => list.includes(p)) : []);
 
@@ -220,12 +225,11 @@ function profile(permissions) {
 /** May this account run the action here? At the counter only counter permissions count and in
  *  admin only admin ones, so nobody uses one side's rights to get round the other side's limits. */
 function allowed(channel, args, { permissions, office }) {
-  const action = channel.replace(/^db:/, '');
-  const name = CHANNEL_NAMES[action] || action;
+  const name = actionOf(channel);
   let rule = Object.hasOwn(RULES, name) ? RULES[name] : [];
   if (typeof rule === 'function') rule = rule(...args);
   if (rule === ANY) return true;
   return rule.some((p) => isCounter(p) !== office && permissions.includes(p));
 }
 
-module.exports = { ALL, RULES, CHANNEL_NAMES, clean, profile, allowed };
+module.exports = { ALL, RULES, CHANNEL_NAMES, actionOf, clean, profile, allowed };

@@ -341,7 +341,7 @@ reportPages.insights = (box) => {
     <div class="grid2">
       <div class="card">
         <h3>${icon("cart-plus")} Order soon <span class="chip ${I.orderSoon.length ? "danger" : "ok"}">${I.orderSoon.length}</span></h3>
-        <p class="muted u-fs12 u-m-0-0-6">Stock is less than one month of expected sales. Suggested order covers about five weeks.</p>
+        <p class="muted u-fs12 u-m-0-0-6 help">Stock is less than one month of expected sales. Suggested order covers about five weeks.</p>
         ${table(
           ["Product", "Stock", "Forecast / month", "Suggest"],
           I.orderSoon.map(
@@ -353,7 +353,7 @@ reportPages.insights = (box) => {
       </div>
       <div class="card">
         <h3>${icon("arrow-down-circle")} Reduce stock <span class="chip ${I.overstock.length ? "warn" : "ok"}">${I.overstock.length}</span></h3>
-        <p class="muted u-fs12 u-m-0-0-6">More than 3 months of stock. Don't reorder; keep about 2 months and sell the rest down.</p>
+        <p class="muted u-fs12 u-m-0-0-6 help">More than 3 months of stock. Don't reorder; keep about 2 months and sell the rest down.</p>
         ${table(
           ["Product", "Stock", "Months", "Extra", "Value Rs"],
           I.overstock.map(
@@ -368,7 +368,7 @@ reportPages.insights = (box) => {
     <div class="grid2">
       <div class="card">
         <h3>${icon("exclamation-triangle")} Not selling <span class="chip ${I.notSelling.length ? "danger" : "ok"}">${I.notSelling.length}</span></h3>
-        <p class="muted u-fs12 u-m-0-0-6">In stock but no sale for 60 days. Stop buying; try a discount, a return to the supplier or a transfer to another branch.</p>
+        <p class="muted u-fs12 u-m-0-0-6 help">In stock but no sale for 60 days. Stop buying; try a discount, a return to the supplier or a transfer to another branch.</p>
         ${table(
           ["Product", "Stock", "Last sold", "Value Rs"],
           I.notSelling.map(
@@ -380,7 +380,7 @@ reportPages.insights = (box) => {
       </div>
       <div class="card">
         <h3>${icon("graph-down-arrow")} Selling less than before <span class="chip ${I.falling.length ? "warn" : "ok"}">${I.falling.length}</span></h3>
-        <p class="muted u-fs12 u-m-0-0-6">Down by 40% or more compared with the ${word} before. Check price, quality or a competitor.</p>
+        <p class="muted u-fs12 u-m-0-0-6 help">Down by 40% or more compared with the ${word} before. Check price, quality or a competitor.</p>
         ${table(
           ["Product", "Before", "Now", "Change"],
           I.falling.map(
@@ -391,7 +391,7 @@ reportPages.insights = (box) => {
         )}
       </div>
     </div>
-    <p class="muted u-fs11">How the forecast works: the last three full months (the latest counts most), blended with this month's pace once a week has passed, and nudged by the six-month trend. With less history the forecast is rougher.</p>`;
+    <p class="muted u-fs11 help">How the forecast works: the last three full months (the latest counts most), blended with this month's pace once a week has passed, and nudged by the six-month trend. With less history the forecast is rougher.</p>`;
   const reportRows = [
     ["Summary", "Net sales", "", "", I.salesNow],
     ["Summary", "Previous sales", "", "", I.salesBefore],
@@ -443,7 +443,7 @@ reportPages.insights = (box) => {
     financial: true,
     extra: `${bizName(bizF)} · ${formatDate(I.from)} to ${formatDate(I.to)} · previous ${formatDate(I.prevFrom)} to ${formatDate(I.prevTo)}`,
   };
-  box.insertAdjacentHTML("afterbegin", expBar("Insights " + label));
+  document.getElementById("rx").innerHTML = expBar("Insights " + label);
   // Month by month (was the Monthly trend report)
   box.insertAdjacentHTML("beforeend", '<div id="trendbox"></div>');
   trendCard(document.getElementById("trendbox"));

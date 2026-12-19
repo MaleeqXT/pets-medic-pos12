@@ -15,6 +15,66 @@ const umActions = (what, id, edit, remove) => `<div class="umacts">
     ${edit ? `<button type="button" class="btn sm sec umedit" onclick="umEdit${what}(${id})">${icon("pencil")} Edit</button>` : ""}
     ${remove ? `<button type="button" class="btn sm sec umdel" onclick="umDelete${what}(${id})">${icon("trash3")} Delete</button>` : ""}
   </div>`;
+/* Which branches a person may see. Kept as codes, or "*" for all; this PC's own branch always shows
+   (the server enforces it: src/main/ipc.js). */
+const umOwnBranch = () =>
+  headOffice() ? null : appData.meta.branches.find((b) => b.id === appData.meta.branchId);
+function umBranchNames(codes, business) {
+  if (business === "khosa_traders") return "One company, no branches";
+  if (codes.includes("*")) return "All branches";
+  const own = umOwnBranch();
+  const names = appData.meta.branches
+    .filter((b) => b.id === own?.id || codes.includes(b.code))
+    .map((b) => b.name);
+  return names.join(", ") || "None yet";
+}
+// codes = ticked here. fromRole = given by the person's role: shown ticked, changed in the role.
+function umBranchBoxes(codes, { forRole = false, fromRole = [] } = {}) {
+  const own = umOwnBranch();
+  const roleAll = fromRole.includes("*");
+  const all = roleAll || codes.includes("*");
+  const line = (value, label, hint, ticked, locked) =>
+    `<label class="permline"><input type="checkbox" name="branch" value="${escapeHtml(value)}" ${ticked ? "checked" : ""} ${locked ? "disabled data-fixed" : ""} ${locked && codes.includes(value) ? "data-own" : ""} ${value === "*" ? 'onchange="umTickAllBranches(this)"' : all ? "disabled" : ""}><span>${escapeHtml(label)}${hint ? `<small>${hint}</small>` : ""}</span></label>`;
+  return `<fieldset class="permgrp" id="umBranches"><legend>${forRole ? "Branches" : "Branches this person can see"}</legend>
+      <p class="muted u-m-0-0-6">${forRole ? "Everyone with this role sees the sales and reports of the ticked branches only" : "Only the ticked branches show in this person's reports, day-end and day book. The others stay hidden."}</p>
+      ${line("*", "All branches", roleAll ? "from the role" : "for an accountant, for example", all, roleAll || !!appData.meta.seesBranches)}
+      ${appData.meta.branches
+        .filter((b) => b.business !== "khosa_traders" || b.id === own?.id)
+        .map((b) =>
+          b.id === own?.id
+            ? line(b.code, b.name, "this PC's branch: always shown", true, true)
+            : line(
+                b.code,
+                b.name,
+                fromRole.includes(b.code) ? "from the role" : "",
+                all || fromRole.includes(b.code) || codes.includes(b.code),
+                roleAll || fromRole.includes(b.code) || !seesBranch(b.code),
+              ),
+        )
+        .join("")}
+    </fieldset>`;
+}
+/* Each role works for one business; only Admin sees both. The server keeps the other business's
+   data out (src/db/bizscope.js). Khosa Traders has no clinic visits and no branches. */
+const UM_CLINIC_ONLY = ["counter.opd", "counter.transfers", "admin.group"];
+const umBizName = (business) => (business ? bizName(business) : "Both businesses");
+const umBusinesses = () => Object.keys(appData.meta.businessNames);
+function umTickAllBranches(all) {
+  for (const box of document.querySelectorAll("#umBranches input:not([value='*'])")) {
+    if ("fixed" in box.dataset) continue;
+    box.disabled = box.checked = all.checked;
+  }
+}
+// What is ticked here: "*" alone, or the codes. This PC's own branch and what only the role gives are
+// left out; something ticked here that the role also gives (data-own) is kept.
+function umPickedBranches() {
+  const picked = [...document.querySelectorAll("#umBranches input:checked")].filter(
+    (b) => !("fixed" in b.dataset) || "own" in b.dataset,
+  );
+  if (picked.some((b) => b.value === "*")) return ["*"];
+  return picked.map((b) => b.value);
+}
+
 const UM_ALL = () => umData.groups.flatMap((g) => g.permissions.map((p) => p.name));
 
 ownerPages.Users = async (v) => {
@@ -59,6 +119,8 @@ function umUsersCard() {
         <td class="b">${escapeHtml(u.name)}${own ? ' <span class="chip">you</span>' : ""}</td>
         <td data-l="Username">${escapeHtml(u.username)}</td>
         <td data-l="Role">${u.role ? escapeHtml(u.role) : '<span class="chip warn">no role</span>'}</td>
+        <td data-l="Business"><span class="chip umbiz" data-b="${u.business || ""}">${escapeHtml(umBizName(u.business))}</span></td>
+        <td data-l="Branches">${escapeHtml(umBranchNames(u.branches, u.business))}</td>
         <td data-l="Status">${u.active ? '<span class="chip ok">Active</span>' : '<span class="chip warn">Switched off</span>'}</td>
         <td data-l="Added">${u.created ? escapeHtml(formatDate(u.created)) : ""}</td>
         <td>${umActions("User", u.id, edit, remove)}</td>
@@ -66,10 +128,10 @@ function umUsersCard() {
   };
   return makeElement(`<div class="card">
       <div class="sb"><h3 class="u-m0">Users</h3>${can("users.create") ? `<button class="btn" id="umAdd" onclick="umEditUser()">${icon("person-plus")} Add user</button>` : ""}</div>
-      <p class="muted u-m-6-0">Each person signs in with their own username and password, and sees only what their role allows.</p>
+      <p class="muted u-m-6-0">Each person signs in with their own username and password, and sees only what their role allows, for the business of that role. Only an Admin sees both businesses and every branch.</p>
       <div class="tablewrap">
         <table id="umusers" class="umtable">
-          <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Status</th><th>Added</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Business</th><th>Can see branches</th><th>Status</th><th>Added</th><th></th></tr></thead>
           <tbody>${umData.users.map(row).join("")}</tbody>
         </table>
       </div>
@@ -95,6 +157,7 @@ function umViewUser(id) {
   const u = umUser(id);
   openModal(`<h3>${escapeHtml(u.name)}</h3>
     <p class="u-m0">Username <b>${escapeHtml(u.username)}</b> &middot; Role <b>${escapeHtml(u.role || "none")}</b> &middot; ${u.active ? "Active" : "Switched off"}${u.created ? ` &middot; added ${escapeHtml(formatDate(u.created))}` : ""}</p>
+    <p class="u-m0">Business: <b>${escapeHtml(umBizName(u.business))}</b> &middot; Can see branches: <b>${escapeHtml(umBranchNames(u.branches, u.business))}</b></p>
     <h4 class="permh">May use</h4>
     <div class="permgrid">${umAllowedList(u.permissions)}</div>
     <div class="sb u-mt12"><span></span><div class="flex">${u.manageable && can("users.update") ? `<button class="btn sec" onclick="umEditUser(${u.id})">Edit</button>` : ""}<button class="btn" onclick="closeModal()">Close</button></div></div>`);
@@ -106,9 +169,23 @@ function umEditUser(id, draft) {
   const u = id ? umUser(id) : null;
   const own = u?.id === umData.me;
   const roles = umData.roles.filter((r) => r.grantable || r.id === u?.roleId);
-  // a new person starts as a cashier, never as an admin
+  // a new person starts as a cashier of the business on screen, never as an admin
+  const ours = roles.filter((r) => r.business === bizF);
   const picked =
-    draft?.role ?? u?.roleId ?? (roles.find((r) => r.name === "Cashier") || roles.at(-1))?.id;
+    draft?.role ??
+    u?.roleId ??
+    (ours.find((r) => /cashier/i.test(r.name)) || ours.at(-1) || roles.at(-1))?.id;
+  const option = (r) =>
+    `<option value="${r.id}" ${r.id === picked ? "selected" : ""}>${escapeHtml(r.name)}</option>`;
+  // the roles of each business under its own heading
+  const options = [...umBusinesses(), null]
+    .map((b) => [b, roles.filter((r) => (r.business || null) === b)])
+    .filter(([, list]) => list.length)
+    .map(
+      ([b, list]) =>
+        `<optgroup label="${escapeHtml(umBizName(b))}">${list.map(option).join("")}</optgroup>`,
+    )
+    .join("");
   openModal(`<h3>${u ? `Edit ${escapeHtml(u.name)}` : "Add user"}</h3>
     <form id="umForm" autocomplete="off" onsubmit="umSaveUser(event, ${u ? u.id : 0})">
       <div class="row">
@@ -120,10 +197,12 @@ function umEditUser(id, draft) {
         <div class="fld"><label for="um_again">Password again</label><input id="um_again" type="password" autocomplete="new-password"></div>
       </div>
       <div class="row u-mt6">
-        <div class="fld"><label for="um_role">User type (role)</label><select id="um_role" ${own ? "disabled" : ""} onchange="umPickRole(${u ? u.id : 0})">${roles.map((r) => `<option value="${r.id}" ${r.id === picked ? "selected" : ""}>${escapeHtml(r.name)}</option>`).join("")}${can("roles.manage") && !own ? `<option value="new">+ Add user type…</option>` : ""}</select></div>
+        <div class="fld"><label for="um_role">User type (role)</label><select id="um_role" ${own ? "disabled" : ""} onchange="umPickRole(${u ? u.id : 0})">${options}${can("roles.manage") && !own ? `<option value="new">+ Add user type…</option>` : ""}</select></div>
         <div class="fld"><label for="um_active">Status</label><select id="um_active" ${own ? "disabled" : ""}><option value="1">Active</option><option value="0" ${(draft ? !draft.active : u && !u.active) ? "selected" : ""}>Switched off (cannot sign in)</option></select></div>
       </div>
       ${own ? '<p class="muted u-m-6-0-0">This is your own account: its role and status can only be changed by another Admin.</p>' : ""}
+      <div id="umBranchBox">${umBranchBoxes(draft?.branches ?? u?.ownBranches ?? u?.branches ?? [])}</div>
+      <p class="muted" id="umBranchAdmin" hidden></p>
       <h4 class="permh">This role may use</h4>
       <div class="permgrid" id="umRolePerms"></div>
       <div class="sb u-mt12"><span></span><div class="flex"><button type="button" class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" type="submit">${u ? "Save" : "Add user"}</button></div></div>
@@ -149,6 +228,7 @@ function umPickRole(id) {
       again: value("um_again"),
       role: Number(select.dataset.last) || undefined,
       active: value("um_active") === "1",
+      branches: umPickedBranches(),
     },
   });
 }
@@ -156,6 +236,16 @@ function umShowRole() {
   const select = document.getElementById("um_role");
   const role = umRole(Number(select.value));
   select.dataset.last = select.value;
+  const branchBox = document.getElementById("umBranchBox");
+  if (!role?.locked)
+    branchBox.innerHTML = umBranchBoxes(umPickedBranches(), { fromRole: role?.branches || [] });
+  const kt = role?.business === "khosa_traders";
+  branchBox.hidden = !!role?.locked || kt;
+  const note = document.getElementById("umBranchAdmin");
+  note.hidden = !branchBox.hidden;
+  note.textContent = kt
+    ? "This person sees Khosa Traders only, nothing of The Pets Medic."
+    : "An Admin sees both businesses and every branch.";
   document.getElementById("umRolePerms").innerHTML = umAllowedList(role ? role.permissions : []);
 }
 
@@ -172,6 +262,7 @@ async function umSaveUser(event, id) {
     password: value("um_password") || undefined,
     role: Number(value("um_role")),
     active: value("um_active") === "1",
+    branches: umPickedBranches(),
   });
 }
 // Sends the form, then shows the new list. Laravel's reason is shown when it refuses.
@@ -223,27 +314,33 @@ function umRolesCard() {
         <td class="b">${escapeHtml(r.name)}</td>
         <td data-l="Users"><span>${people(r) || '<span class="muted">nobody yet</span>'}</span></td>
         <td data-l="May use">${r.permissions.length} of ${total}</td>
+        <td data-l="Branches">${escapeHtml(umBranchNames(r.branches || [], r.business))}</td>
         <td>${umActions("Role", r.id, change, change)}</td>
       </tr>`;
   };
-  return makeElement(`<div class="card">
-      <div class="sb"><h3 class="u-m0">Roles &amp; permissions</h3>${can("roles.manage") ? `<button class="btn" id="umAddRole" onclick="umEditRole()">${icon("shield-plus")} Add role</button>` : ""}</div>
-      <p class="muted u-m-6-0">A role is the type of user: it decides which menus and screens a person gets. A change applies at once to everyone with the role. An Admin always has everything, so that role is not listed here.</p>
+  // one list per business: a role belongs to one of them
+  const card = (b) => `<div class="card umrolecard" data-b="${b}">
+      <div class="sb"><h3 class="u-m0">${escapeHtml(bizName(b))}: roles</h3>${can("roles.manage") ? `<button class="btn" onclick="umEditRole(0, null, '${b}')">${icon("shield-plus")} Add ${escapeHtml(bizName(b))} role</button>` : ""}</div>
+      <p class="muted u-m-6-0">People with these roles see ${escapeHtml(bizName(b))} only. A change applies at once to everyone with the role.</p>
       <div class="tablewrap">
-        <table id="umroles" class="umtable">
-          <thead><tr><th>Role</th><th>Users</th><th>May use</th><th></th></tr></thead>
+        <table class="umtable umroles">
+          <thead><tr><th>Role</th><th>Users</th><th>May use</th><th>Can see branches</th><th></th></tr></thead>
           <tbody>${umData.roles
-            .filter((r) => !r.locked)
+            .filter((r) => !r.locked && r.business === b)
             .map(row)
             .join("")}</tbody>
         </table>
       </div>
-    </div>`);
+    </div>`;
+  return makeElement(
+    `<div>${umBusinesses().map(card).join("")}<p class="muted">An Admin sees both businesses and always has everything, so that role is not listed here.</p></div>`,
+  );
 }
 
 function umViewRole(id) {
   const r = umRole(id);
   openModal(`<h3>Role: ${escapeHtml(r.name)}</h3>
+    <p class="u-m0">Business: <b>${escapeHtml(umBizName(r.business))}</b> &middot; Can see branches: <b>${escapeHtml(umBranchNames(r.branches || [], r.business))}</b></p>
     <div class="permgrid">${umAllowedList(r.permissions)}</div>
     <div class="sb u-mt12"><span></span><button class="btn" onclick="closeModal()">Close</button></div>`);
 }
@@ -252,14 +349,24 @@ function umLeaveRole() {
   if (umBack) umEditUser(umBack.id, umBack.draft);
   else closeModal();
 }
-function umEditRole(id, back = null) {
+// business = the one a new role is for (picked again in the form)
+function umEditRole(id, back = null, business = "") {
   umBack = back;
   const r = id ? umRole(id) : null;
   const title = back ? "Add user type" : "Add role";
   const has = new Set(r ? r.permissions : []);
+  const biz = r?.business || business || (back && umRole(back.draft.role)?.business) || bizF;
   openModal(`<h3>${r ? `Edit role: ${escapeHtml(r.name)}` : title}</h3>
     <form id="umRoleForm" onsubmit="umSaveRole(event, ${r ? r.id : 0})">
-      <div class="fld"><label for="um_rname">${back ? "User type name" : "Role name"}</label><input id="um_rname" maxlength="48" value="${escapeHtml(r?.name || "")}" placeholder="e.g. Doctor" required></div>
+      <div class="row">
+        <div class="fld"><label for="um_rname">${back ? "User type name" : "Role name"}</label><input id="um_rname" maxlength="48" value="${escapeHtml(r?.name || "")}" required></div>
+        <div class="fld"><label for="um_rbiz">Business (sees only this one)</label><select id="um_rbiz" onchange="umRoleBiz()" ${r?.users || umBusinesses().length < 2 ? "disabled" : ""}>${umBusinesses()
+          .map(
+            (b) =>
+              `<option value="${b}" ${b === biz ? "selected" : ""}>${escapeHtml(bizName(b))}</option>`,
+          )
+          .join("")}</select></div>
+      </div>
       <div class="permgrid u-mt10">${umData.groups
         .map(
           (g) => `<fieldset class="permgrp" data-g="${escapeHtml(g.key)}">
@@ -273,15 +380,29 @@ function umEditRole(id, back = null) {
               .join("")}
           </fieldset>`,
         )
-        .join("")}</div>
+        .join("")}${umBranchBoxes(r?.branches || [], { forRole: true })}</div>
       <div class="sb u-mt12"><span></span><div class="flex"><button type="button" class="btn sec" onclick="umLeaveRole()">${back ? "Back to user" : "Cancel"}</button><button class="btn" type="submit">${r ? "Save" : title}</button></div></div>
     </form>`);
   document.getElementById("modal").classList.add("wide");
+  umRoleBiz();
   if (back) document.querySelector("#modal .modal-x").onclick = umLeaveRole;
   setTimeout(() => document.getElementById("um_rname")?.focus(), 50);
 }
+// What only the clinics have is not offered for a Khosa Traders role.
+function umRoleBiz() {
+  const kt = document.getElementById("um_rbiz").value === "khosa_traders";
+  document.getElementById("um_rname").placeholder = kt ? "e.g. Salesman" : "e.g. Doctor";
+  document.getElementById("umBranches").hidden = kt;
+  for (const box of document.querySelectorAll("#umRoleForm input[name=perm]"))
+    if (UM_CLINIC_ONLY.includes(box.value)) {
+      box.closest("label").hidden = kt;
+      if (kt) box.checked = false;
+    }
+}
 function umTickGroup(button) {
-  const boxes = [...button.closest("fieldset").querySelectorAll("input:not(:disabled)")];
+  const boxes = [
+    ...button.closest("fieldset").querySelectorAll("label:not([hidden]) input:not(:disabled)"),
+  ];
   const on = boxes.some((b) => !b.checked);
   boxes.forEach((b) => (b.checked = on));
 }
@@ -297,7 +418,9 @@ async function umSaveRole(event, id) {
   const back = umBack;
   const saved = await umSave(event.currentTarget, id ? "updateRole" : "createRole", id, {
     name: document.getElementById("um_rname").value.trim(),
+    business: document.getElementById("um_rbiz").value,
     permissions,
+    branches: umPickedBranches(),
   });
   if (!saved || !back) return;
   // back to the user being added, with the new type chosen

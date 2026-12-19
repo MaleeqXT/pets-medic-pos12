@@ -115,14 +115,12 @@ function alerts(db, { branch_id, backup, branchFiles, now = null } = {}) {
   const lowDefault = Number(getUi(db).lowStock ?? 5);
   const stock = db
     .prepare(
-      `SELECT p.name, p.business, p.low_alert, coalesce(sum(m.qty_delta), 0) AS qty, count(m.id) AS moves
+      `SELECT p.name, p.unit, p.business, p.low_alert, coalesce(sum(m.qty_delta), 0) AS qty, count(m.id) AS moves
     FROM products p LEFT JOIN stock_moves m ON m.product_id = p.id AND m.branch_id = ?
     WHERE p.active = 1 AND p.is_service = 0 GROUP BY p.id`,
     )
     .all(branch_id);
   const counted = stock.filter((p) => p.moves > 0);
-  const out0 = counted.filter((p) => p.qty <= 0);
-  const low = counted.filter((p) => p.qty > 0 && p.qty <= (p.low_alert ?? lowDefault));
   const negative = counted.filter((p) => p.qty < 0);
   if (negative.length)
     add(
@@ -131,26 +129,32 @@ function alerts(db, { branch_id, backup, branchFiles, now = null } = {}) {
       'Sold before the stock was entered. Enter the purchase or count the shelf.',
       { tab: 'Stock', stock: 'count' },
     );
-  if (out0.length)
-    add(
-      'warn',
-      `${out0.length} item(s) out of stock`,
-      out0
-        .slice(0, 5)
-        .map((p) => p.name)
-        .join(', ') + (out0.length > 5 ? '…' : ''),
-      { tab: 'Stock', stock: 'reorder' },
-    );
-  if (low.length)
-    add(
-      'warn',
-      `${low.length} item(s) at or below the low-stock level`,
-      low
-        .slice(0, 5)
-        .map((p) => p.name)
-        .join(', ') + (low.length > 5 ? '…' : ''),
-      { tab: 'Stock', stock: 'reorder' },
-    );
+  // Running low (5 left, or the product's own low alert): each one with what is left
+  // (owner, 2026-12-19).
+  const left = (p) =>
+    `${p.name}: ${Math.round(p.qty * 100) / 100} ${p.unit || ''} left`.replace('  ', ' ');
+  const some = (list, text) =>
+    list.slice(0, 8).map(text).join(', ') + (list.length > 8 ? ` and ${list.length - 8} more` : '');
+  for (const business of Object.keys(BUSINESS_NAMES)) {
+    const mine = counted.filter((p) => p.business === business).sort((a, b) => a.qty - b.qty);
+    const low = mine.filter((p) => p.qty > 0 && p.qty <= (p.low_alert ?? lowDefault));
+    const none = mine.filter((p) => p.qty <= 0);
+    const open = { tab: 'Stock', stock: 'reorder', business };
+    if (low.length)
+      add(
+        'warn',
+        `${BUSINESS_NAMES[business]}: ${low.length} product(s) running low, order soon`,
+        some(low, left),
+        open,
+      );
+    if (none.length)
+      add(
+        'warn',
+        `${BUSINESS_NAMES[business]}: ${none.length} product(s) out of stock`,
+        some(none, (p) => p.name),
+        open,
+      );
+  }
 
   // ---- closing ----
   const closed = closedNow(db, branch_id);
@@ -248,7 +252,9 @@ function alerts(db, { branch_id, backup, branchFiles, now = null } = {}) {
   }
 
   const rank = { danger: 0, warn: 1, info: 2 };
-  return out.sort((a, b) => rank[a.level] - rank[b.level]);
+  // stock to order comes before the other warnings, so the short list on Day book shows it
+  const order = (a) => rank[a.level] * 2 + (a.open?.stock === 'reorder' ? 0 : 1);
+  return out.sort((a, b) => order(a) - order(b));
 }
 
 module.exports = { alerts };

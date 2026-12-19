@@ -123,7 +123,7 @@ function advanceBalance(db, staffId) {
 }
 
 /** opts.salaries = false hides salary amounts (a manager sees the list, not the pay). */
-function listStaff(db, { salaries = true } = {}) {
+function listStaff(db, { salaries = true, month = nowLocal().slice(0, 7) } = {}) {
   return db
     .prepare(
       `SELECT s.*, u.pin_hash IS NOT NULL AS has_pin FROM staff s LEFT JOIN users u ON u.id = s.user_id
@@ -148,6 +148,8 @@ function listStaff(db, { salaries = true } = {}) {
       notes: s.notes || '',
       user_id: s.user_id,
       advance: advanceBalance(db, s.id),
+      // this month's salary after the advance is cut (the same figure as the salary sheet)
+      due: salaries && s.salary > 0 ? { month, ...salaryDue(db, s, month) } : null,
     }));
 }
 
@@ -373,6 +375,25 @@ function monthPaid(db, staffId, month) {
   return { gross: round2(r.g), bonus: round2(r.b), deduction: round2(r.d) };
 }
 
+/** One person's month: earned, paid so far, the advance owed, how much of it is cut, left to pay. */
+function salaryDue(db, s, month) {
+  const p = monthPaid(db, s.id, month);
+  const advance = advanceBalance(db, s.id);
+  const earned = round2(s.salary + p.bonus - p.deduction);
+  const left = round2(Math.max(0, earned - p.gross));
+  const cut = round2(Math.min(Math.max(advance, 0), left));
+  return {
+    bonus: p.bonus,
+    deduction: p.deduction,
+    earned,
+    paidSoFar: p.gross,
+    advance,
+    suggestedCut: cut,
+    toPay: round2(left - cut),
+    left,
+  };
+}
+
 /** The month's sheet for one business: what each person earns, has had, owes, and is still due. */
 function salarySheet(db, { business, month }) {
   assertBusiness(business);
@@ -380,29 +401,15 @@ function salarySheet(db, { business, month }) {
   const rows = db
     .prepare('SELECT * FROM staff WHERE business = ? ORDER BY active DESC, name')
     .all(business)
-    .map((s) => {
-      const p = monthPaid(db, s.id, month);
-      const advance = advanceBalance(db, s.id);
-      const earned = round2(s.salary + p.bonus - p.deduction);
-      const left = round2(Math.max(0, earned - p.gross));
-      const cut = round2(Math.min(Math.max(advance, 0), left));
-      return {
-        staff_id: s.id,
-        name: s.name,
-        job: s.job || '',
-        role: s.role,
-        active: !!s.active,
-        salary: s.salary,
-        bonus: p.bonus,
-        deduction: p.deduction,
-        earned,
-        paidSoFar: p.gross,
-        advance,
-        suggestedCut: cut,
-        toPay: round2(left - cut),
-        left,
-      };
-    })
+    .map((s) => ({
+      staff_id: s.id,
+      name: s.name,
+      job: s.job || '',
+      role: s.role,
+      active: !!s.active,
+      salary: s.salary,
+      ...salaryDue(db, s, month),
+    }))
     .filter((r) =>
       r.active ? r.salary > 0 || r.advance > 0 || r.paidSoFar : r.paidSoFar || r.advance > 0,
     );
@@ -508,12 +515,16 @@ function staffLedger(db, staffId) {
   const s = getStaff(db, staffId);
   const rows = db
     .prepare(
-      `SELECT 'advance' AS kind, id, datetime, amount, 0 AS cut, payment_method, note, reversed_of, NULL AS month, user_id
-         FROM staff_advances WHERE staff_id = @id
-       UNION ALL
-       SELECT 'salary', id, datetime, paid, advance_cut, payment_method, note, reversed_of, month, user_id
-         FROM salary_payments WHERE staff_id = @id
-       ORDER BY datetime, kind, id`,
+      `SELECT r.*, u.name AS by_name FROM (
+         SELECT 'advance' AS kind, id, datetime, amount, 0 AS cut, payment_method, note, reversed_of, NULL AS month, user_id,
+                EXISTS (SELECT 1 FROM staff_advances x WHERE x.reversed_of = a.id) AS reversed
+           FROM staff_advances a WHERE staff_id = @id
+         UNION ALL
+         SELECT 'salary', id, datetime, paid, advance_cut, payment_method, note, reversed_of, month, user_id,
+                EXISTS (SELECT 1 FROM salary_payments x WHERE x.reversed_of = p.id)
+           FROM salary_payments p WHERE staff_id = @id
+       ) r LEFT JOIN users u ON u.id = r.user_id
+       ORDER BY r.datetime, r.kind, r.id`,
     )
     .all({ id: s.id });
   let bal = 0;

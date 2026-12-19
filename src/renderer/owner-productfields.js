@@ -213,7 +213,7 @@ function productFieldsView(v) {
   v.appendChild(
     makeElement(`<div class="card">
         <div class="sb"><h3 class="u-m0">Own fields (${appData.productFields.length})</h3><button class="btn sm" id="pfadd" onclick="editProductField()">${icon("plus-lg")} Add field</button></div>
-        <p class="muted u-m-6-0">Anything else you want to keep about a product, such as Size, Flavour or Barcode. A field appears on the product form, in the list and in the Excel template, for both businesses.</p>
+        <p class="muted u-m-6-0 help">Anything else you want to keep about a product, such as Size, Flavour or Barcode. A field appears on the product form, in the list and in the Excel template, for both businesses.</p>
         ${
           appData.productFields.length
             ? `<div class="tablewrap"><table class="umtable" id="pftable">

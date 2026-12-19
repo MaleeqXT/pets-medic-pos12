@@ -32,7 +32,7 @@ reportPages.custhist = (box) => {
   const list = chCustomers();
   if (chCust && !list.some((p) => String(p.id) === String(chCust))) chCust = "";
   box.innerHTML = `<div class="card">
-      <div class="hint">Everything one customer bought: each product with quantity and amount, month by month, and every bill. Old Retail Plus bills and the bills made in this app are shown together. Nothing here changes the books.</div>
+      <div class="hint help">Everything one customer bought: each product with quantity and amount, month by month, and every bill. Old Retail Plus bills and the bills made in this app are shown together. Nothing here changes the books.</div>
       <div class="row">
         <div class="fld"><label>Customer</label><select id="chc" data-search><option value="">— choose a customer —</option>${list.map((p) => `<option value="${p.id}" ${String(p.id) === String(chCust) ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}</select></div>
         <div class="fld sm"><label>From (empty = start)</label><input id="chf" type="date" value="${escapeHtml(chFrom)}"></div>
@@ -166,7 +166,7 @@ function chBars(d) {
     .map(
       (m) =>
         `<div title="${chMonth(m.month)}: ${stMoney(m.amount)} in ${m.bills} bill(s)" style="flex:1;min-width:0;max-width:64px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%">
-          <div style="font-size:10px;color:var(--muted);white-space:nowrap">${d.months.length <= 14 ? shortAmt(m.amount) : ""}</div>
+          <div style="font-size:10px;color:var(--muted);white-space:nowrap">${d.months.length <= 14 ? formatNumber(m.amount) : ""}</div>
           <div style="width:72%;height:${Math.max(1, Math.round((Math.max(m.amount, 0) / max) * 92))}px;background:var(--acc);border-radius:4px 4px 0 0"></div>
         </div>`,
     )
@@ -457,4 +457,108 @@ function chDoc(d) {
       .join("")}
     ${long ? "" : `<tr class="tot"><td colspan="5">Total</td><td class="n">${formatNumber(t.amount)}</td></tr>`}
   </tbody></table>`;
+}
+
+/* ---- One account in full: click a name under Who owes or Customers & suppliers ---- */
+// Every bill, visit, payment and return with its date, time and items, newest first. The balance
+// is the ledger's. A bill paid in full leaves no mark in the ledger, so those are put in between.
+function accountEntries(L) {
+  const id = L.party.id,
+    supplier = L.party.type === "supplier";
+  const docs = new Map();
+  const add = (list, table, word, mine) =>
+    list.filter(mine).forEach((x) => {
+      const kind = x.table || table;
+      docs.set(kind + ":" + x.id, { ...x, kind, word: x.isReturn ? word + " return" : word });
+    });
+  if (supplier) add(appData.purchases, "purchases", "Purchase", (x) => x.supplierId === id);
+  else {
+    add(appData.sales, "sales", "Sale", (x) => x.customerId === id);
+    add(appData.opd, "opd", "OPD", (x) => x.customerId === id);
+  }
+  const rows = L.rows.map((r) => {
+    const key = r.refTable + ":" + r.refId,
+      doc = docs.get(key);
+    docs.delete(key);
+    const e = { ...r, when: stmtWhen(r), bill: r.increase, paid: r.decrease };
+    // the ledger holds only the unpaid part of a bill: show the bill and what was paid on it
+    if (doc && Math.abs(doc.total - doc.paid - (r.increase - r.decrease)) < 0.01)
+      Object.assign(e, { bill: doc.total, paid: doc.paid, mop: doc.paid ? doc.mop : "" });
+    return e;
+  });
+  for (const x of docs.values()) {
+    const when = x.date + (x.time ? " " + x.time : "");
+    let at = rows.length;
+    while (at && rows[at - 1].when > when) at--;
+    rows.splice(at, 0, {
+      when,
+      ref: `${x.word} #${x.id}`,
+      refTable: x.kind,
+      refId: x.id,
+      note: x.note,
+      reversal: x.isReversal,
+      bill: x.total,
+      paid: x.paid,
+      mop: x.mop,
+      balance: at ? rows[at - 1].balance : L.broughtForward,
+    });
+  }
+  return rows;
+}
+// The products of an entry; a purchase lists them at cost (the admin only).
+function accountItems(r) {
+  if (r.refTable !== "purchases" && r.refTable !== "purchase_returns") return entryItems(r);
+  const p = appData.purchases.find(
+    (x) => x.id === r.refId && (x.table || "purchases") === r.refTable,
+  );
+  if (!p) return escapeHtml(r.note || "");
+  return (
+    p.lines
+      .map(
+        (l) =>
+          `<div class="it"><span>${escapeHtml(prod(l.productId)?.name || "?")}</span><span class="q">${formatQty(Math.abs(l.qty))} × ${formatNumber(l.cost)} = ${formatNumber(Math.abs(l.qty * l.cost))}</span></div>`,
+      )
+      .join("") + (p.note ? `<div class="it-note">${escapeHtml(p.note)}</div>` : "")
+  );
+}
+async function partyAccount(id) {
+  const L = await call("partyLedger", id, {});
+  if (!L) return;
+  const p = { ...L.party, ...(party(id) || {}) },
+    supplier = p.type === "supplier";
+  const rows = accountEntries(L);
+  // old Retail Plus rows that were never carried into these books stay out of the totals
+  const counted = L.history && !L.history.chained ? rows.filter((r) => !r.old) : rows;
+  const sum = (k) => counted.reduce((a, r) => a + (r[k] || 0), 0);
+  const last = (k) => rows.filter((r) => r[k] > 0 && !r.reversal).pop()?.when;
+  const figure = (l, v, cls = "") =>
+    `<div class="kpi ${cls}"><div class="l">${l}</div><div class="v s">${v}</div></div>`;
+  const day = (d) => (d ? formatDate(d.slice(0, 10)) : "—");
+  const amount = (n, cls = "") =>
+    `<td class="n ${n < 0 ? "neg" : cls}">${n ? stNumber(n) : '<span class="muted">–</span>'}</td>`;
+  openModal(`<h3>${escapeHtml(p.name)}</h3>
+    <p class="muted u-m-0-0-6">${[p.farmName, p.phone, p.address].filter(Boolean).map(escapeHtml).join(" · ")}</p>
+    <div class="kpi-row" id="pafigs">
+      ${figure(L.balance < 0 ? "Paid ahead" : supplier ? "We owe" : "Owes us", stMoney(Math.abs(L.balance)), L.balance > 0 ? "d" : "")}
+      ${figure(supplier ? "Total purchases" : "Total billed", stMoney(sum("bill")))}
+      ${figure("Total paid", stMoney(sum("paid")))}
+      ${figure("Last bill", day(last("bill")))}
+      ${figure("Last payment", day(last("paid")))}
+    </div>
+    <div class="tablewrap patable"><table id="patable"><thead><tr><th>Date &amp; time</th><th>Details</th><th class="n">Bill</th><th class="n">Paid</th><th class="n">Balance</th></tr></thead>
+      <tbody>${
+        [...rows]
+          .reverse()
+          .map(
+            (r) =>
+              `<tr${r.reversal ? ' class="neg"' : ""}><td class="u-nowrap">${escapeHtml(xpWhen(r.when))}</td><td><b>${escapeHtml(r.ref)}</b>${r.mop ? ` <span class="chip">${escapeHtml(r.mop)}</span>` : ""}${accountItems(r)}${r.user ? `<div class="muted u-fs11">by ${escapeHtml(r.user)}</div>` : ""}</td>${amount(r.bill)}${amount(r.paid, "pagot")}<td class="n b">${stNumber(r.balance)}</td></tr>`,
+          )
+          .join("") || '<tr><td colspan="5" class="empty">No entries yet.</td></tr>'
+      }</tbody></table></div>
+    <div class="sb u-mt10"><div class="flex wrap">
+        <button class="btn" onclick="payParty(${id})">${icon("cash")} ${supplier ? "Pay" : "Receive payment"}</button>
+        <button class="btn sec" onclick="profileModal(${id})">${icon("pencil")} Edit</button>
+        <button class="btn sec" onclick="partyLedgerModal(${id})">${icon("printer")} Statement: print, PDF, Excel</button>
+      </div><button class="btn sec" onclick="closeModal()">Close</button></div>`);
+  document.getElementById("modal").classList.add("wide");
 }

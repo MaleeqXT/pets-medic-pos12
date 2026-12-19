@@ -166,7 +166,7 @@ async function evaluationModal(id) {
       </div>
     </div>
     <div class="sb u-mt10">
-      <span class="muted u-fs11">Worked out from the ledger as at ${formatDate(E.today)}. Payments are set against the oldest unpaid amount first.</span>
+      <span class="muted u-fs11 help">Worked out from the ledger as at ${formatDate(E.today)}. Payments are set against the oldest unpaid amount first.</span>
       <div class="flex">
         <button class="btn sec" onclick='window.__x("Evaluation ${escapeHtml(safeName(E.party.name))}")'>${icon("download")} Excel</button>
         <button class="btn sec" onclick="partyLedgerModal(${E.party.id})">${icon("journal-text")} Ledger</button>
@@ -281,7 +281,7 @@ function drawAlerts() {
     </div>`
         : '<div class="empty">Nothing needs attention here.</div>'
     }
-    <div class="muted u-fs11 u-mt6">As at ${formatDate(A.today)}. Red = act now, amber = watch, grey = for information.</div>`;
+    <div class="muted u-fs11 u-mt6 help">As at ${formatDate(A.today)}. Red = act now, amber = watch, grey = for information.</div>`;
 }
 
 /* ===================== COLLECTIONS (owner 2026-12-10, "Reorganise reminders") =====================
@@ -349,7 +349,7 @@ function drawCollections() {
   let body = "";
   if (colTab === "today")
     body =
-      `<div class="hint">Promises due today or broken, and calls to make again today. Note what happened after each call and it leaves this list: the bell counts these.</div>` +
+      `<div class="hint help">Promises due today or broken, and calls to make again today. Note what happened after each call and it leaves this list: the bell counts these.</div>` +
       table(
         "<th>Customer</th><th>What</th><th class='n'>Owes</th><th>Last note</th><th></th>",
         C.today.map(
@@ -360,7 +360,7 @@ function drawCollections() {
       );
   else if (colTab === "week")
     body =
-      `<div class="hint">The ${C.counts.week} biggest balances to chase (${stMoney(C.totals.week)}) that nobody is following yet${C.weekMore ? `; ${C.weekMore} more after these` : ""}. Call, then note what they said: a promise or call-back keeps them off this list until its date.</div>` +
+      `<div class="hint">The ${C.counts.week} biggest balances to chase (${stMoney(C.totals.week)}) that nobody is following yet${C.weekMore ? `; ${C.weekMore} more after these` : ""}.<span class="help"> Call, then note what they said: a promise or call-back keeps them off this list until its date.</span></div>` +
       table(
         "<th>Customer</th><th>Why</th><th class='n'>Owes</th><th>Last contact</th><th></th>",
         C.week.map(
@@ -371,7 +371,7 @@ function drawCollections() {
       );
   else if (colTab === "promises")
     body =
-      `<div class="hint">Open promises: ${stMoney(C.totals.promised)}, of which ${stMoney(C.totals.promisedPaid)} has come in. A promise is kept when the payments since it was made reach the amount.</div>` +
+      `<div class="hint">Open promises: ${stMoney(C.totals.promised)}, of which ${stMoney(C.totals.promisedPaid)} has come in.<span class="help"> A promise is kept when the payments since it was made reach the amount.</span></div>` +
       table(
         "<th>Customer</th><th class='n'>Promised</th><th>By</th><th class='n'>Paid since</th><th></th><th></th>",
         C.promises.map(
@@ -382,7 +382,7 @@ function drawCollections() {
       );
   else if (colTab === "cleanup")
     body =
-      `<div class="hint">A one-time job, not a daily alarm: customers who stopped buying but still owe, and balances a customer disputes. For each one: confirm the balance with the customer, get a promise, or note "Owner to decide" (settle or write off is the owner's decision in the books). Total ${stMoney(C.totals.cleanup)}.</div>` +
+      `<div class="hint help">A one-time job, not a daily alarm: customers who stopped buying but still owe, and balances a customer disputes. For each one: confirm the balance with the customer, get a promise, or note "Owner to decide" (settle or write off is the owner's decision in the books). Total ${stMoney(C.totals.cleanup)}.</div>` +
       table(
         "<th>Customer</th><th>Why</th><th class='n'>Owes</th><th>Last note</th><th></th>",
         C.cleanup.map(
@@ -438,7 +438,7 @@ async function followUpModal(id) {
             .join("")}</tbody></table></div></div>`
         : ""
     }
-    <div class="sb u-mt12"><span class="muted u-fs11">Notes are kept as a record. A new note replaces the last one on the list. No money moves here.</span>
+    <div class="sb u-mt12"><span class="muted u-fs11 help">Notes are kept as a record. A new note replaces the last one on the list. No money moves here.</span>
       <div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveFollowUp()">Save</button></div>
     </div>`);
   fuPick("promise");

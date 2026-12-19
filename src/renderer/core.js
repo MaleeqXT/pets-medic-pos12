@@ -77,7 +77,7 @@ async function refresh() {
     if (ktAlertsBusy) ktAlertsAgain = true; // a load already running would bring the old figures
   }
   // The owner's view keeps its business across refreshes; otherwise it is this PC's counter business.
-  if (mode !== "office" || !bizF) bizF = counterBusiness();
+  if (mode !== "office" || !bizF || onlyBusiness()) bizF = posBiz() || counterBusiness();
 }
 
 // Calls window.db.<fn>; shows the error and returns null on failure, else the data (or true).
@@ -116,14 +116,6 @@ function formatNumber(n) {
   n = Math.round(+n || 0);
   return (n === 0 ? 0 : n).toLocaleString("en-PK", { maximumFractionDigits: 0 });
 }
-// Short amount for chart labels: 950, 12.5k, 125k, 1.2M (whole rupees below 1,000).
-function shortAmt(n) {
-  n = Math.round(+n || 0);
-  const a = Math.abs(n);
-  if (a < 1000) return String(n);
-  if (a < 1e6) return (n / 1000).toFixed(a < 1e4 ? 1 : 0).replace(/\.0$/, "") + "k";
-  return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
-}
 function formatQty(n) {
   n = +n || 0;
   return n.toLocaleString("en-PK", { maximumFractionDigits: 2 });
@@ -149,7 +141,7 @@ function lowOf(p) {
   return p.lowAlert != null ? p.lowAlert : appData.settings.lowStock || 0;
 }
 function bizName(b) {
-  return (appData.meta.businessNames || {})[b] || b;
+  return { pets_medic: "The Pets Medic", khosa_traders: "Khosa Traders" }[b] || b || "";
 }
 const moneyModes = () => appData.settings.paymentModes.filter((m) => m !== "Credit");
 const SAVE_KEYS = {
@@ -468,15 +460,40 @@ let bizF = "";
 // The owner's header switch changes only what the owner screens show (owner's decision
 // 2026-12-05). It never changes the business this PC's counter works for.
 function setMode(b) {
+  if (onlyBusiness()) return;
   const comparing = oTab === "Group" && grpTab === "all";
   if (b === bizF && !comparing) return;
   if (comparing) oTab = "DayBook";
   bizF = b;
   render();
   toast(
-    `Showing ${bizName(b)}. The counter on this PC still works for ${bizName(counterBusiness())}.`,
+    authInfo?.required
+      ? `Showing ${bizName(b)}. Your POS opens for ${bizName(b)} too.`
+      : `Showing ${bizName(b)}. The counter on this PC still works for ${bizName(counterBusiness())}.`,
     3500,
   );
+}
+// Web version (owner, 2026-12-19): the POS an admin opens follows the business picked in the
+// dashboard. It belongs to that browser tab's admin only: a cashier, and the PC's own setting, never
+// change. Kept in sessionStorage so a page reload stays on the same business.
+const posBiz = () =>
+  mode === "counter" && !onlyBusiness() && authInfo?.required && authInfo.canManage
+    ? sessionStorage.getItem("posBiz") || ""
+    : "";
+// The one business this account works for; "" = both (Admin, and the desktop app). The server sends
+// such an account nothing of the other business.
+const onlyBusiness = () => appData?.meta.onlyBusiness || "";
+const posDrafts = {}; // the half-typed bill and visit of each business
+function setPosBiz(b) {
+  const before = sessionStorage.getItem("posBiz") || counterBusiness();
+  sessionStorage.setItem("posBiz", b);
+  if (b === before) return;
+  posDrafts[before] = { bill, visit };
+  bill = posDrafts[b]?.bill || null;
+  visit = posDrafts[b]?.visit || null;
+  sel = -1;
+  // these belong to the other business
+  saleReturnDraft = acOpen = trDraft = rcvDraft = null;
 }
 const inBiz = (x) => !bizF || x.business === bizF;
 
@@ -756,6 +773,16 @@ async function doReverse(table, id) {
 /* ===== customer / supplier statement (no cost data: counter and office) ===== */
 // Old Retail Plus entries carry a date only; entries of these books a date and time.
 const stmtWhen = (r) => (r.old ? r.datetime.slice(0, 10) : r.datetime.slice(0, 16));
+// The clock time, where there is a real one (an opening balance is only stamped at day's end).
+const stmtTime = (r) => (r.old || r.refTable === "opening_entries" ? "" : r.datetime.slice(11, 16));
+// Total taken on credit and total paid in the rows shown; a reversal takes its entry back out.
+// Old Retail Plus rows that were never carried into these books are left out.
+function stmtTotals(L) {
+  const rows = L.history && !L.history.chained ? L.rows.filter((r) => !r.old) : L.rows;
+  const sum = (plus, minus) =>
+    rows.reduce((a, r) => a + (r.reversal ? -(r[minus] || 0) : r[plus] || 0), 0);
+  return { credit: sum("increase", "decrease"), paid: sum("decrease", "increase") };
+}
 // One line saying where the old part of a statement comes from (L.history, src/db/fullledger.js).
 function stmtHistoryNote(L) {
   const h = L.history;
@@ -770,24 +797,35 @@ async function partyLedgerModal(id, from = "", to = "") {
   const L = await call("partyLedger", id, { from: from || undefined, to: to || undefined });
   if (!L) return;
   const sup = L.party.type === "supplier",
-    inc = sup ? "We owe more" : "Owes more",
-    dec = sup ? "Paid / less" : "Paid / less";
-  const rows = L.rows.map((r) => [
-    stmtWhen(r),
-    r.ref,
-    r.note,
-    r.increase ? stNumber(r.increase) : "",
-    r.decrease ? stNumber(r.decrease) : "",
-    stNumber(r.balance),
-  ]);
+    inc = sup ? "We owe more" : "On credit",
+    dec = "Paid";
+  const T = stmtTotals(L);
+  // Excel: one row for each item, the bill's own amounts on its first row
+  const rows = L.rows.flatMap((r) => {
+    const items = entryLines(r);
+    const text = items.length ? "" : r.note;
+    return (items.length ? items : [null]).map((l, i) => [
+      r.datetime.slice(0, 10),
+      stmtTime(r),
+      r.ref,
+      l ? l.name : text,
+      l ? l.code : "",
+      l ? l.qty : "",
+      l ? l.price : "",
+      l ? l.amount : "",
+      !i && r.increase ? r.increase : "",
+      !i && r.decrease ? r.decrease : "",
+      i ? "" : r.balance,
+    ]);
+  });
   stReport(
     "Statement " + safeName(L.party.name),
-    ["Date", "Entry", "Note", inc, dec, "Balance"],
-    [["", "Brought forward", "", "", "", stNumber(L.broughtForward)], ...rows],
-    `${bizName(L.party.business)}   ${from || "start"} to ${to || today()}   Balance ${stNumber(L.balance)}${sup ? " (we owe)" : " (owes us)"}`,
+    ["Date", "Time", "Entry", "Item", "Barcode", "Qty", "Price", "Amount", inc, dec, "Balance"],
+    [["", "", "Brought forward", "", "", "", "", "", "", "", L.broughtForward], ...rows],
+    `${bizName(L.party.business)}   ${from || "start"} to ${to || today()}   ${sup ? "Total purchases on credit" : "Total credit"} ${stNumber(T.credit)}   Paid ${stNumber(T.paid)}   Balance ${stNumber(L.balance)}${sup ? " (we owe)" : " (owes us)"}`,
   );
   window.__plDoc = { id, from, to };
-  openModal(`<h3>Ledger — ${escapeHtml(L.party.name)}</h3>
+  openModal(`<h3>Statement — ${escapeHtml(L.party.name)}</h3>
     <p class="muted u-fs12">${escapeHtml(bizName(L.party.business))} · ${sup ? "supplier: balance = what we owe them" : "customer: balance = what they owe us"} · negative = advance${L.party.phone ? " · " + escapeHtml(L.party.phone) : ""}</p>
     ${stmtHistoryNote(L) ? `<p class="hint u-fs12">${escapeHtml(stmtHistoryNote(L))}</p>` : ""}
     <div class="row">
@@ -798,10 +836,15 @@ async function partyLedgerModal(id, from = "", to = "") {
       <div class="fld" style="align-self:flex-end;flex:0 0 auto"><div class="seg" id="plquick"><button onclick="partyLedgerModal(${id},today().slice(0,8)+'01',today())">This month</button><button onclick="partyLedgerModal(${id},addDays(today(),-89),today())">Last 90 days</button><button onclick="partyLedgerModal(${id},today().slice(0,4)+'-01-01',today())">This year</button><button onclick="partyLedgerModal(${id})">All</button></div></div>
       <div class="fld u-self-end"><div class="exp"><button class="btn sm sec" onclick='window.__x("Statement ${escapeHtml(safeName(L.party.name))}")'>${icon("download")} Excel</button><button class="btn sm sec" onclick="statementPdf()" title="The statement on the ${escapeHtml(bizName(L.party.business))} letterhead, A4">${icon("filetype-pdf")} PDF</button></div></div>
     </div>
-    <div class="tablewrap" style="max-height:50vh;margin-top:6px">
-      <table>
+    <div class="kpi-row u-mt6" id="plfigs">
+      <div class="kpi"><div class="l">${sup ? "Total on credit" : "Total credit given"}</div><div class="v s">${stMoney(T.credit)}</div></div>
+      <div class="kpi"><div class="l">Total paid</div><div class="v s">${stMoney(T.paid)}</div></div>
+      <div class="kpi ${L.balance > 0 ? "d" : ""}"><div class="l">${L.balance < 0 ? "Paid ahead" : sup ? "We owe now" : "Owes us now"}</div><div class="v s">${stMoney(Math.abs(L.balance))}</div></div>
+    </div>
+    <div class="tablewrap patable u-mt6">
+      <table id="pltable" class="stmt">
         <thead>
-          <tr><th>Date</th><th>Entry</th><th>Note</th><th class="n">${inc}</th><th class="n">${dec}</th><th class="n">Balance</th>
+          <tr><th>Date &amp; time</th><th>Entry</th><th>Items</th><th class="n">${inc}</th><th class="n">${dec}</th><th class="n">Balance</th>
           </tr>
         </thead>
         <tbody>
@@ -810,7 +853,7 @@ async function partyLedgerModal(id, from = "", to = "") {
             .map(
               (
                 r,
-              ) => `<tr${r.reversal ? ' style="color:var(--danger)"' : ""}><td>${escapeHtml(stmtWhen(r))}</td><td>${escapeHtml(r.ref)}</td><td class="muted">${escapeHtml(r.note)}${r.user ? " · " + escapeHtml(r.user) : ""}</td><td class="n">${r.increase ? stNumber(r.increase) : ""}</td><td class="n">${r.decrease ? stNumber(r.decrease) : ""}</td><td class="n b">${stNumber(r.balance)}</td>
+              ) => `<tr${r.reversal ? ' class="neg"' : ""}><td class="u-nowrap">${formatDate(r.datetime)}<div class="muted">${stmtTime(r)}</div></td><td>${escapeHtml(r.ref)}${r.reversal ? "<div>reversal</div>" : ""}</td><td>${mode === "office" ? accountItems(r) : entryItems(r)}${r.user ? `<div class="muted u-fs11">by ${escapeHtml(r.user)}</div>` : ""}</td><td class="n">${r.increase ? stNumber(r.increase) : ""}</td><td class="n">${r.decrease ? stNumber(r.decrease) : ""}</td><td class="n b">${stNumber(r.balance)}</td>
       </tr>`,
             )
             .join("")}
@@ -821,8 +864,8 @@ async function partyLedgerModal(id, from = "", to = "") {
       <div class="flex">${mode === "office" && !sup ? `<button class="btn sec" title="Everything this customer bought, by product and by month" onclick="purchaseHistoryFor(${id})">${icon("bag-check")} Purchase history</button>` : ""}${mode === "office" && appData.meta.history ? `<button class="btn sec" title="This account in the old Retail Plus books" onclick="rpAccountFor(${id})">${icon("clock-history")} Retail Plus</button>` : ""}<button class="btn sec" onclick="printStatement(${id},'${escapeHtml(from)}','${escapeHtml(to)}')">${icon("printer")} Print statement</button><button class="btn sec" onclick="closeModal()">Close</button>
       </div>
     </div>`);
+  document.getElementById("modal").classList.add("wide");
 }
-// Stock card: every movement of one product with running quantity.
 // The statement as a document on the business letterhead: the same page is printed or saved as PDF.
 async function statementPage(id, from, to) {
   const L = await call("partyLedger", +id, { from: from || undefined, to: to || undefined });
@@ -887,10 +930,14 @@ let mode = "counter",
 // suppliers, expenses, vouchers, today's figures) follows it.
 // counterBusiness() = the business this PC's counter works for (Settings → This PC; the counter
 //   cannot change it).
-// shownBusiness() = the business on screen: the counter's at the counter, Admin's chosen view in Admin.
+// shownBusiness() = the business on screen: the counter's at the counter (for a web admin, the one
+//   picked in the dashboard: posBiz), Admin's chosen view in Admin.
 const counterBusiness = () => appData.meta.counterBusiness || "pets_medic";
-const shownBusiness = () => (mode === "office" && bizF ? bizF : counterBusiness());
+const shownBusiness = () => (mode === "office" && bizF ? bizF : posBiz() || counterBusiness());
 const isKT = () => shownBusiness() === "khosa_traders";
+// Khosa Traders is one company with no branches (owner, 2026-12-19): its admin pages offer no
+// branch choice, no "Send to branch" and no Branches & group page.
+const hasBranches = () => bizF !== "khosa_traders";
 // The owner sets it in Settings → Branches; the counter cannot change it.
 // Counter menus per business. Khosa Traders is a distributor: no OPD, orders come first.
 // [screen, label, colour class, daily?] — daily screens sit on the bar, the rest under "More".
@@ -1033,6 +1080,12 @@ const ONAV = [
     "allEnd",
   ],
 ];
+// The long explanations on the admin pages (class "help") stay hidden until ? in the header is
+// pressed: the owner wants simple screens (2026-12-19). Warnings and figures never get that class.
+function toggleHelp() {
+  const on = document.body.classList.toggle("showhelp");
+  document.getElementById("helpBtn").setAttribute("aria-pressed", on);
+}
 const USER_PERMISSIONS = [
   "users.view",
   "users.create",
@@ -1044,10 +1097,20 @@ const USER_PERMISSIONS = [
 // send: just the pages that read every branch are offered there.
 const HEAD_OFFICE_PAGES = ["OwnerReport", "DayBook", "Group", "Users", "Settings"];
 const headOffice = () => !!appData?.meta?.headOffice;
+// May this account see that branch's figures? (null = all; the server leaves the others out)
+const seesBranch = (code) =>
+  !appData?.meta?.seesBranches || appData.meta.seesBranches.includes(code);
 // May this account open the admin page (and, for Reports, the group of reports)?
 function canPage(tab, grp) {
   if (headOffice() && !HEAD_OFFICE_PAGES.includes(tab)) return false;
   if (tab === "Users") return !!authInfo?.permissions && can(...USER_PERMISSIONS);
+  if (
+    tab === "Group" &&
+    !hasBranches() &&
+    (headOffice() ||
+      can("admin.daybook", "admin.ownerreport", "admin.stock", "admin.sales", "admin.settings"))
+  )
+    return false;
   if (tab === "Reports") return can(grp === "profit" ? "admin.statements" : "admin.sales");
   if (tab === "Staff") return can("admin.settings", "admin.staff");
   const needs = {
@@ -1070,8 +1133,13 @@ const OMOVED = {
   Dashboard: () => (oTab = "DayBook"),
   Products: () => ((oTab = "Stock"), (skTab = "products")),
   Alerts: () => ((oTab = "Reports"), (rTab = "alerts")),
-  Branches: () => ((oTab = "Group"), (grpTab = "branches")),
-  Combined: () => ((oTab = "Group"), (grpTab = "all")),
+  // the branches are the clinics': a link from Khosa Traders moves the view to The Pets Medic
+  Branches: () => (
+    (bizF = onlyBusiness() || "pets_medic"),
+    (oTab = "Group"),
+    (grpTab = "branches")
+  ),
+  Combined: () => ((bizF = onlyBusiness() || "pets_medic"), (oTab = "Group"), (grpTab = "all")),
 };
 const reportGroup = () => (REPORT_GROUPS.find((g) => g[2].some((t) => t[0] === rTab)) || [])[0];
 const navOn = (it) => it[1] === oTab && (!it[2] || reportGroup() === it[2]);
@@ -1147,7 +1215,7 @@ async function tryPin() {
   const ok = await call("unlock", document.getElementById("pin").value);
   if (ok === true) {
     mode = "office";
-    oTab = "DayBook";
+    oTab = "OwnerReport";
     bizF = counterBusiness(); // the owner starts on this PC's business and may switch the view
     closeModal();
     await refresh();
@@ -1218,7 +1286,7 @@ new MutationObserver(() => {
 window.addEventListener("resize", () => setTimeout(fitPhoneTables, 60));
 
 // Tab rows that slide sideways (phones): an arrow at an edge that has more tabs past it.
-const HINT_ROWS = ".seg.groups, .ctabs, .often";
+const HINT_ROWS = ".seg.groups, .ctabs";
 function scrollHints() {
   document.querySelectorAll(HINT_ROWS).forEach((row) => {
     const more = row.scrollWidth - row.clientWidth > 2;
@@ -1362,14 +1430,16 @@ function render() {
         : it[1] === "Stock" && lowN
           ? `<span class="nb" title="low or out of stock">${lowN}</span>`
           : "";
-    const bizSwitch = `<div class="seg bizseg" role="group" aria-label="Business shown" title="Which business these pages show. The counter is not affected.">${Object.entries(
-      appData.meta.businessNames,
-    )
-      .map(
-        ([k, nm]) =>
-          `<button class="${bizF === k ? "on" : ""}" data-k="${k}" onclick="setMode('${k}')">${icon(k === "khosa_traders" ? "capsule" : "heart-pulse")}${escapeHtml(nm)}</button>`,
-      )
-      .join("")}</div>`;
+    const bizSwitch = onlyBusiness()
+      ? ""
+      : `<div class="seg bizseg" role="group" aria-label="Business shown" title="Which business these pages show. The counter is not affected.">${Object.entries(
+          appData.meta.businessNames,
+        )
+          .map(
+            ([k, nm]) =>
+              `<button class="${bizF === k ? "on" : ""}" data-k="${k}" onclick="setMode('${k}')">${icon(k === "khosa_traders" ? "capsule" : "heart-pulse")}${escapeHtml(nm)}</button>`,
+          )
+          .join("")}</div>`;
     const comparing = oTab === "Group" && grpTab === "all";
     const line = (it) =>
       `<button class="${navOn(it) ? "on" : ""}" onclick="openOwnerPage('${it[1]}','${it[2] || ""}')"><span>${it[0]}</span>${badge(it)}</button>`;
@@ -1394,7 +1464,7 @@ function render() {
         </div>
       </div>
       <div class="szone biz${comparing ? " dim" : ""}" id="zoneBiz">
-        <div class="szt">You are in</div>
+        ${bizSwitch && '<div class="szt">You are in</div>'}
         ${bizSwitch}
         <div id="zoneAll">${navItems("all").map(group).join("")}</div>
         ${navItems("biz").map(group).join("")}
@@ -1405,7 +1475,7 @@ function render() {
     bar.appendChild(
       makeElement(`<header class="ohead">
         <button type="button" class="hamb" aria-label="Menu" title="Menu" onclick="toggleSide()">${icon("list")}</button>
-        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz"${oTab === "Users" ? " hidden" : ""}>${comparing ? "Both businesses" : escapeHtml(bizName(bizF))}</span><span class="sp"></span><label class="gsbox"${appData.meta.office ? "" : " hidden"} title="Find a customer, supplier, product or record number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search customer, product, bill # …" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><span id="clock" class="clock">${clockNow()}</span>${authInfo?.required ? `<span class="oacts">${authInfo.canCounter && !headOffice() ? `<button type="button" id="modeBtn" class="btn pos-shortcut" onclick="openPos()">${icon("cart3")} POS</button>` : ""}${accountButton()}<button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button></span>` : ""}</header>`),
+        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz"${oTab === "Users" ? " hidden" : ""}>${comparing ? "Both businesses" : escapeHtml(bizName(bizF))}</span><span class="sp"></span><label class="gsbox"${appData.meta.office ? "" : " hidden"} title="Find a customer, supplier, product or record number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search customer, product, bill # …" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><button type="button" class="helpbtn" id="helpBtn" title="Show or hide the help texts" aria-label="Help" aria-pressed="${document.body.classList.contains("showhelp")}" onclick="toggleHelp()">?</button><span id="clock" class="clock">${clockNow()}</span>${authInfo?.required ? `<span class="oacts">${authInfo.canCounter && !headOffice() ? `<button type="button" id="modeBtn" class="btn pos-shortcut" onclick="openPos()">${icon("cart3")} POS</button>` : ""}${accountButton()}<button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button></span>` : ""}</header>`),
     );
     office(v);
   }

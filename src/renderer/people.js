@@ -636,7 +636,7 @@ function messagesCard() {
         <div class="fld"><label>Pet due-date reminder</label><textarea id="msg_pet" rows="5">${escapeHtml(msgTemplate("pet"))}</textarea><span class="muted u-fs11">Fill-ins: ${MSG_HELP.pet}</span>
         </div>
       </div>
-      <div class="sb u-mt6"><span class="muted u-fs11">Staff can still change a message before sending. Empty a box to go back to the built-in wording.</span><button class="btn" onclick="saveMessages()">Save</button>
+      <div class="sb u-mt6"><span class="muted u-fs11 help">Staff can still change a message before sending. Empty a box to go back to the built-in wording.</span><button class="btn" onclick="saveMessages()">Save</button>
       </div>
     </div>`);
   return box;

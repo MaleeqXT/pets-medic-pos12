@@ -19,6 +19,7 @@ const zlib = require('node:zlib');
 const crypto = require('node:crypto');
 const Database = require('better-sqlite3');
 const { migrate } = require('./connection');
+const { openBooks } = require('./bizscope');
 const { getSetting, setSetting } = require('./state');
 const reports = require('./reports');
 
@@ -355,7 +356,26 @@ function readInfo(file) {
   }
 }
 
-function storedFiles(dir, db) {
+// Which branches a person may see (owner, 2026-12-19). Every report that reads the other
+// branches' books gets them through storedFiles, so giving it limitTo(dir, codes) in place of the
+// folder hides the rest everywhere. codes = null: all of them. This PC's own books always show.
+// business: an account that works for one business only sees that business's branches, and their
+// books are opened with that business's rows only (src/db/bizscope.js).
+const limitTo = (dir, codes, business = null) => ({
+  dir,
+  codes: codes && new Set(codes),
+  business,
+});
+const ofBusiness = (dir, db, code) =>
+  !dir?.business ||
+  db.prepare('SELECT business FROM branches WHERE code = ?').pluck().get(code) === dir.business;
+const maySee = (dir, db, code) =>
+  ((!dir?.codes || dir.codes.has(code)) && ofBusiness(dir, db, code)) ||
+  (!isHeadOffice(db) && thisBranch(db).code === code);
+const openCopy = (dir, file) => openBooks(file, dir?.business);
+
+function storedFiles(folder, db) {
+  const dir = folder.dir || folder;
   if (!fs.existsSync(dir)) return [];
   const currentName = db?.prepare('SELECT name FROM branches WHERE id = ? AND code = ?');
   return fs
@@ -371,14 +391,29 @@ function storedFiles(dir, db) {
         return null;
       }
     })
-    .filter(Boolean);
+    .filter(
+      (f) =>
+        f &&
+        (!folder.codes || folder.codes.has(f.info.code)) &&
+        ofBusiness(folder, db, f.info.code),
+    );
 }
 
-function importBranchFile(db, ctx, file, dir, { allowOlder = false, fileName = null } = {}) {
+function importBranchFile(
+  db,
+  ctx,
+  file,
+  dir,
+  { allowOlder = false, fileName = null, maySee = () => true } = {},
+) {
   if (isXlsx(file)) {
     const tmp = sqliteFromXlsx(file);
     try {
-      return importBranchFile(db, ctx, tmp, dir, { allowOlder, fileName: path.basename(file) });
+      return importBranchFile(db, ctx, tmp, dir, {
+        allowOlder,
+        fileName: path.basename(file),
+        maySee,
+      });
     } finally {
       fs.rmSync(tmp, { force: true });
     }
@@ -390,6 +425,7 @@ function importBranchFile(db, ctx, file, dir, { allowOlder = false, fileName = n
   const known = db.prepare('SELECT id, name, code FROM branches WHERE id = ?').get(info.branch_id);
   if (!known || known.code !== info.code)
     throw new Error(`Unknown branch in the file (${info.name})`);
+  if (!maySee(known.code)) throw new Error(`You do not have access to ${known.name}.`);
   fs.mkdirSync(dir, { recursive: true });
   const target = path.join(dir, `${known.code}.sqlite`);
   const current = fs.existsSync(target) ? readInfo(target) : null;
@@ -557,7 +593,7 @@ function withSources(db, dir, fn) {
   const sources = selfSources(db, me);
   for (const { file, info } of storedFiles(dir, db)) {
     if (ownCopy(db, me, info)) continue;
-    sources.push({ db: new Database(file, { readonly: true }), info });
+    sources.push({ db: openCopy(dir, file), info });
   }
   try {
     return fn(sources);
@@ -572,7 +608,7 @@ function combined(db, dir, { from, to, business } = {}) {
   const sources = selfSources(db, me);
   for (const { file, info } of storedFiles(dir, db)) {
     if (ownCopy(db, me, info)) continue;
-    sources.push({ db: new Database(file, { readonly: true }), info });
+    sources.push({ db: openCopy(dir, file), info });
   }
   try {
     const branches = sources.map((s) => {
@@ -636,8 +672,9 @@ function combined(db, dir, { from, to, business } = {}) {
         add('info', `${b.name}: file only covers up to ${b.lastEntry.slice(0, 10)}`);
     }
     const registered = db
-      .prepare('SELECT id, name FROM branches WHERE (? IS NULL OR business = ?) ORDER BY id')
-      .all(business || null, business || null);
+      .prepare('SELECT id, code, name FROM branches WHERE (? IS NULL OR business = ?) ORDER BY id')
+      .all(business || null, business || null)
+      .filter((br) => maySee(dir, db, br.code));
     for (const br of registered) {
       if (!present.has(br.id)) add('info', `${br.name}: no file yet`);
     }
@@ -705,7 +742,7 @@ function bankReceiptsAll(db, dir, opts) {
     : reports.bankReceipts(db, opts).map((r) => ({ ...r, fromFile: false }));
   for (const { file, info } of storedFiles(dir, db)) {
     if (ownCopy(db, me, info)) continue;
-    const x = new Database(file, { readonly: true });
+    const x = openCopy(dir, file);
     try {
       const has = x
         .prepare("SELECT 1 FROM pragma_table_info('payments') WHERE name = 'bank_ref'")
@@ -780,6 +817,8 @@ function branchChanges(db) {
 
 module.exports = {
   isHeadOffice,
+  limitTo,
+  maySee,
   branchLocked,
   branchInfo,
   localNow,

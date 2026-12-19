@@ -122,6 +122,26 @@
   text-align: right;
 }
 
+/* nothing typed: the items sold last */
+.rcap {
+  padding: 8px 14px 4px;
+  font-size: 11.5px;
+  color: #6b6f76;
+}
+.restable .scroll.fit {
+  max-height: none;
+}
+.rtr[hidden] {
+  display: none;
+}
+.rtr .sold {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 400;
+  color: #6b6f76;
+  white-space: nowrap;
+}
+
 /* Khosa Traders also shows the company column. */
 .restable.kt .rth,
 .restable.kt .rtr {
@@ -157,34 +177,6 @@
   .rtr .co {
     display: none;
   }
-}
-
-.often {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-  margin-top: 8px;
-  font-size: 11.5px;
-}
-
-.often button {
-  border: 1px solid #d9d6cd;
-  background: #fff;
-  border-radius: 999px;
-  padding: 2px 9px;
-  font-size: 11.5px;
-  cursor: pointer;
-  color: var(--ink);
-  max-width: 190px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.often button:hover {
-  border-color: var(--acc);
-  box-shadow: 0 1px 4px rgba(28, 31, 36, 0.08);
 }
 
 .receipt {

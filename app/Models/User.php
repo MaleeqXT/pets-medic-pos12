@@ -13,7 +13,7 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Str;
 use Spatie\Permission\Traits\HasRoles;
 
-#[Fillable(['name', 'email', 'username', 'password', 'pos_user_id', 'active'])]
+#[Fillable(['name', 'email', 'username', 'password', 'pos_user_id', 'active', 'branches'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {
@@ -43,6 +43,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'pos_user_id' => 'integer',
             'active' => 'boolean',
+            'branches' => 'array',
         ];
     }
 
@@ -57,6 +58,34 @@ class User extends Authenticatable
         return $this->isPosAdmin()
             ? PosAccess::names()
             : array_values(array_intersect(PosAccess::names(), $this->getAllPermissions()->pluck('name')->all()));
+    }
+
+    /**
+     * The branches this account may see besides the one its PC belongs to: those of its role and
+     * those ticked for the person. Codes, or ['*'] for all.
+     *
+     * @return list<string>
+     */
+    public function posBranches(): array
+    {
+        if ($this->isPosAdmin()) {
+            return ['*'];
+        }
+        $all = [...$this->roles->flatMap(fn (Role $role): array => $role->branches ?? []), ...($this->branches ?? [])];
+
+        return in_array('*', $all, true) ? ['*'] : array_values(array_unique($all));
+    }
+
+    /** The one business this account works for; null = both (Admin only). */
+    public function posBusiness(): ?string
+    {
+        return $this->isPosAdmin() ? null : ($this->roles->first()?->business ?? PosAccess::BUSINESSES[0]);
+    }
+
+    /** @param list<string> $branches */
+    public function seesBranches(array $branches): bool
+    {
+        return in_array('*', $this->posBranches(), true) || array_diff($branches, $this->posBranches()) === [];
     }
 
     public function canPos(string $permission): bool

@@ -238,29 +238,27 @@ function invoiceHtml(db, d, table, id, { duplicate = false, footer } = {}) {
 
 /** What each ledger line was: the products on a bill, or how a payment came in. */
 function details(db, r) {
-  const prod = db.prepare('SELECT name FROM products WHERE id = ?');
-  const it = (name, qty, price) => `${name} ( ${q(qty)}@${n(price)} )`;
+  const prod = db.prepare('SELECT name, code FROM products WHERE id = ?');
+  const it = (p, qty, price) =>
+    `${p?.name || '?'}${p?.code ? ` [${p.code}]` : ''} ( ${q(qty)}@${n(price)} )`; // [barcode]
   try {
     if (r.refTable === 'sales')
       return db
         .prepare('SELECT product_id, qty, unit_price FROM sale_lines WHERE sale_id = ?')
         .all(r.refId)
-        .map((l) => it(prod.get(l.product_id)?.name || '?', Math.abs(l.qty), l.unit_price));
+        .map((l) => it(prod.get(l.product_id), Math.abs(l.qty), l.unit_price));
     if (r.refTable === 'sale_returns')
       return db
         .prepare('SELECT product_id, qty, unit_price FROM sale_return_lines WHERE return_id = ?')
         .all(r.refId)
-        .map(
-          (l) =>
-            'Return: ' + it(prod.get(l.product_id)?.name || '?', Math.abs(l.qty), l.unit_price),
-        );
+        .map((l) => 'Return: ' + it(prod.get(l.product_id), Math.abs(l.qty), l.unit_price));
     if (r.refTable === 'opd') {
       const o = db.prepare('SELECT services FROM opd WHERE id = ?').get(r.refId);
       const svc = JSON.parse(o?.services || '[]').map((x) => x.name);
       const meds = db
         .prepare('SELECT product_id, qty, unit_price FROM opd_lines WHERE opd_id = ?')
         .all(r.refId)
-        .map((l) => it(prod.get(l.product_id)?.name || '?', Math.abs(l.qty), l.unit_price));
+        .map((l) => it(prod.get(l.product_id), Math.abs(l.qty), l.unit_price));
       return [...svc, ...meds];
     }
     if (r.refTable === 'payments') {
@@ -325,7 +323,7 @@ function ledgerHtml(db, partyId, { from, to } = {}, given) {
       const ref = REF_NAME[r.refTable]
         ? REF_NAME[r.refTable] + (r.refTable === 'opening_entries' ? '' : ' ' + no)
         : r.ref;
-      return `<tr${r.reversal ? ' style="color:#a00"' : ''}><td>${dMon(r.datetime)}</td><td>${esc(ref)}${r.reversal ? '<br>(reversal)' : ''}</td><td>${lines.map(esc).join('<br>') || '&nbsp;'}</td><td class="num">${rs(dr)}</td><td class="num">${rs(cr)}</td><td class="num">${rs(r.balance)}</td></tr>`;
+      return `<tr${r.reversal ? ' style="color:#a00"' : ''}><td>${dMon(r.datetime)}${r.old || r.refTable === 'opening_entries' ? '' : '<br>' + tm(r.datetime)}</td><td>${esc(ref)}${r.reversal ? '<br>(reversal)' : ''}</td><td>${lines.map(esc).join('<br>') || '&nbsp;'}</td><td class="num">${rs(dr)}</td><td class="num">${rs(cr)}</td><td class="num">${rs(r.balance)}</td></tr>`;
     })
     .join('');
   const body = `

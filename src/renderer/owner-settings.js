@@ -41,7 +41,7 @@ ownerPages.Settings = (v) => {
             <div class="fld xs u-self-end"><button class="btn sec" onclick="changePin()">Change PIN</button>
             </div>
           </div>
-          <p class="muted u-fs12 u-m-6-0-0">Sales markup sets the suggested sale price when you add stock.${isKT() ? "" : " OPD markup is the target margin on OPD medicines."}</p>
+          <p class="muted u-fs12 u-m-6-0-0 help">Sales markup sets the suggested sale price when you add stock.${isKT() ? "" : " OPD markup is the target margin on OPD medicines."}</p>
         </div>`),
     );
     v.appendChild(controlsCard());
@@ -66,7 +66,7 @@ ownerPages.Settings = (v) => {
           </div>
           <div class="row u-mt6"><label class="flex" style="font-size:13px"><input type="checkbox" id="rca" ${rc.autoPrint ? "checked" : ""} class="u-w-auto"> Print a receipt automatically after each sale / OPD / return</label>&nbsp;&nbsp;<label class="flex" style="font-size:13px"><input type="checkbox" id="rcs" ${rc.silent ? "checked" : ""} class="u-w-auto"> Print straight to the default printer (no dialog)</label><span class="u-flex1"></span><button class="btn" onclick="saveReceipt()">Save</button>
           </div>
-          <p class="muted u-fs12 u-m-6-0-0">Receipts never show cost or profit. Staff can see and reprint any bill with the Receipt button in the saved list.</p>
+          <p class="muted u-fs12 u-m-6-0-0 help">Receipts never show cost or profit. Staff can see and reprint any bill with the Receipt button in the saved list.</p>
         </div>`),
     );
     v.appendChild(messagesCard());
@@ -95,7 +95,7 @@ function controlsCard() {
       ${box("ctlExp", c.expenseNote, "Every expense needs a note (a “Miscellaneous” expense always does)")}
       ${box("ctlToday", c.counterTodayOnly, "The counter can reverse only today's entries (older ones need the owner and show in that day's report)")}
       ${box("ctlCash", c.cashNeverNegative !== false, "Never pay out more cash than the drawer holds (cash cannot go below zero)")}
-      <div class="sb u-mt6"><span class="muted u-fs12">Stock transfers are reversed by the owner only. Every changed price appears in the owner report's red flags.</span><button class="btn" onclick="saveControls()">Save</button></div>
+      <div class="sb u-mt6"><span class="muted u-fs12 help">Stock transfers are reversed by the owner only. Every changed price appears in the owner report's red flags.</span><button class="btn" onclick="saveControls()">Save</button></div>
     </div>`);
 }
 async function saveControls() {
@@ -222,7 +222,7 @@ function openingsCard() {
     </div>`
       : ""
   }
-      <p class="muted u-fs11 u-m-6-0-0">Each opening posts against opening capital. A wrong one is reversed (red), never edited.</p>
+      <p class="muted u-fs11 u-m-6-0-0 help">Each opening posts against opening capital. A wrong one is reversed (red), never edited.</p>
     </div>`);
 }
 async function saveCutoff() {
@@ -351,11 +351,11 @@ function historyCard() {
     : `<p class="muted u-fs12">Nothing brought in yet.</p>`;
   return makeElement(`<div class="card">
       <h3>Retail Plus history</h3>
-      <p style="font-size:12px;margin:4px 0 8px">On the PC where Retail Plus works, press <b>Read from Retail Plus</b>: the app finds the Retail Plus database, backs it up and reads every table. On any other PC, bring an export folder on USB (made with <b>Export Retail Plus data.cmd</b>) and press <b>Bring in from a folder</b>.</p>
+      <p class="help" style="font-size:12px;margin:4px 0 8px">On the PC where Retail Plus works, press <b>Read from Retail Plus</b>: the app finds the Retail Plus database, backs it up and reads every table. On any other PC, bring an export folder on USB (made with <b>Export Retail Plus data.cmd</b>) and press <b>Bring in from a folder</b>.</p>
     ${info}
       <div class="flex"><button class="btn" onclick="rpRead()">${icon("plug")} Read from Retail Plus${h ? " again" : ""}</button><button class="btn sec" onclick="historyImport()">${icon("folder2-open")} Bring in from a folder</button>
       </div>
-      <p class="muted u-fs11 u-m-6-0-0">Read-only, shown below and in Sales → Insights &amp; forecast → Month by month. The previous copy is kept as a backup.</p>
+      <p class="muted u-fs11 u-m-6-0-0 help">Read-only, shown below and in Sales → Insights &amp; forecast → Month by month. The previous copy is kept as a backup.</p>
     </div>`);
 }
 // Reads Retail Plus on this PC. The SQL login (if the server asks for one) is typed by the owner,
@@ -495,7 +495,7 @@ async function closingCard() {
     .slice(0, 8);
   return makeElement(`<div class="card">
       <h3>Closing days and months</h3>
-      <div class="hint">The counter closes each day after counting the cash. Close a month once its figures are final: nothing can then be entered or reversed in it. A mistake found later is corrected with a journal voucher in the open month.</div>
+      <div class="hint help">The counter closes each day after counting the cash. Close a month once its figures are final: nothing can then be entered or reversed in it. A mistake found later is corrected with a journal voucher in the open month.</div>
       <table>
         <thead>
           <tr><th>Month</th><th>Status</th><th class="n">Days with entries</th><th>Days</th><th></th>
@@ -575,7 +575,7 @@ async function backupCard() {
     b.secondFolder && (!b.secondLast || Date.now() - new Date(b.secondLast) > 7 * 864e5);
   return makeElement(`<div class="card">
       <h3>Backups</h3>
-      <div class="hint">Automatic: when the app opens each day (last 30 kept), every hour while it is open, and when it closes. Nothing for staff to remember.</div>
+      <div class="hint help">Automatic: when the app opens each day (last 30 kept), every hour while it is open, and when it closes. Nothing for staff to remember.</div>
       <table>
         <tbody>
           <tr><td>Last backup</td><td>${escapeHtml(when(b.last?.at))}${b.last?.problem ? ` <span class="chip danger">${escapeHtml(b.last.problem)}</span>` : ""}</td>
@@ -634,7 +634,7 @@ async function branchesCard() {
               .join("; ")}</div>`
           : ""
       }
-      <p class="muted u-fs11 u-m-6-0-0">${r.locked ? "To move this PC to another branch, pick it and press Change branch…; it asks for the Admin PIN and a reason, and the change is listed above. Entries already made keep their own branch." : "Do this once, when the software is installed, before the first entry."} The switch at the top of the owner screens only changes what you are looking at; the counter keeps the business chosen here. Register branches and exchange branch files in <a href="#" onclick="openOwnerPage('Branches');return false">Branches &amp; group</a>.</p>
+      <p class="muted u-fs11 u-m-6-0-0 help">${r.locked ? "To move this PC to another branch, pick it and press Change branch…; it asks for the Admin PIN and a reason, and the change is listed above. Entries already made keep their own branch." : "Do this once, when the software is installed, before the first entry."} The switch at the top of the owner screens only changes what you are looking at; the counter keeps the business chosen here. Register branches and exchange branch files in <a href="#" onclick="openOwnerPage('Branches');return false">Branches &amp; group</a>.</p>
     </div>`);
 }
 async function saveCounterBusiness() {
@@ -758,7 +758,7 @@ function rulesCard() {
   const r = appData.settings.accountRules;
   return makeElement(`<div class="card" id="rulescard">
       <h3>Account rules</h3>
-      <div class="hint">These numbers decide the account alerts (Reminders bell, Account alerts), the active / slowing / dormant label in an evaluation, and the A B C classes in Accounts. They apply to both businesses. "Older than 90 days" stays at 90: it is the last column of the ageing table.</div>
+      <div class="hint help">These numbers decide the account alerts (Reminders bell, Account alerts), the active / slowing / dormant label in an evaluation, and the A B C classes in Accounts. They apply to both businesses. "Older than 90 days" stays at 90: it is the last column of the ageing table.</div>
       <div class="row">${RULE_FIELDS.map(([k, l]) => `<div class="fld sm"><label>${l}</label><input id="rule_${k}" type="number" min="1" value="${r[k]}"></div>`).join("")}</div>
       <div class="flex u-mt8"><button class="btn" onclick="saveRules()">Save rules</button><button class="btn sec" onclick="saveRules(true)">Back to the usual numbers</button></div>
     </div>`);

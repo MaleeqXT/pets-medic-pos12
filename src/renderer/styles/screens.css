@@ -726,6 +726,30 @@
 .seg.groups + .pills[hidden] {
   display: none;
 }
+/* reports: the sub-tabs on the left, Excel / PDF / Refresh on the right of the same line */
+.rtop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+#insPeriods button {
+  white-space: nowrap;
+}
+.seg.groups + .rtop {
+  margin-top: 10px;
+}
+.rtop .pills,
+.rtop .exp {
+  margin-bottom: 0;
+}
+.rtools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
 
 /* Date stepper: ‹ date › in one box, Today beside it (Day book, Day-end, Trial balance, Stock value) */
 .dstepw {
@@ -817,6 +841,41 @@
   gap: 6px;
 }
 
+/* Day book: Refresh sits at the end of the tab row, not on a line of its own */
+.dbtop .seg.groups {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+}
+
+.card.daynav {
+  align-items: center;
+}
+
+/* Day book: search and the two lists share the toolbar with the date */
+.dfilt {
+  display: flex;
+  flex: 1 1 320px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dfilt[hidden],
+.dfilt > [hidden] {
+  display: none;
+}
+
+.dfilt input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.dfilt select {
+  flex: 0 1 150px;
+  min-width: 0;
+  width: auto;
+}
+
 @media (max-width: 599px) {
   .daynav .dstepw,
   .daynav .dexp {
@@ -900,4 +959,9 @@
 }
 .seg.trto button .bi {
   margin-right: 5px;
+}
+
+/* Stock: a tab without a second row keeps the same gap to what is under it */
+#skt[hidden] + #skb {
+  margin-top: 14px;
 }

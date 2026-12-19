@@ -111,7 +111,7 @@ function priceSheet(v) {
           <h3>Price sheet — ${escapeHtml(bizName(bizF))}</h3>
           <div class="flex"><button class="btn sm sec" onclick="dlTemplate()">${icon("download")} Same sheet in Excel</button></div>
         </div>
-        <div class="hint">Change any white cell and press Enter. Changed cells turn yellow; nothing is saved until you press <b>Save changes</b>. Enter or ↓ moves down, ↑ moves up. You can paste a column copied from Excel into the first cell. Stock and cost are read-only here (stock changes through Stock in / Adjust; cost is the average of what you paid). Every change is kept in the <b>Change log</b>.</div>
+        <div class="hint help">Change any white cell and press Enter. Changed cells turn yellow; nothing is saved until you press <b>Save changes</b>. Enter or ↓ moves down, ↑ moves up. You can paste a column copied from Excel into the first cell. Stock and cost are read-only here (stock changes through Stock in / Adjust; cost is the average of what you paid). Every change is kept in the <b>Change log</b>.</div>
         <div class="row" style="margin:8px 0;align-items:flex-end">
           <div class="fld"><label>Search</label><input id="psQ" placeholder="code, name, category…" value="${escapeHtml(priceSheetSearch)}"></div>
           <label style="font-size:12px;display:flex;gap:6px;align-items:center;margin-bottom:6px"><input type="checkbox" id="psOnly" ${psOnlyChanged ? "checked" : ""} class="u-w-auto"> Only changed</label>
@@ -318,7 +318,7 @@ async function productLog(v) {
           : "no"
         : escapeHtml(x);
   box.innerHTML = `<div class="sb"><h3>Product changes — ${escapeHtml(bizName(bizF))} (${mine.length})</h3><button class="btn sm sec" onclick="psLogXls()">${icon("file-earmark-spreadsheet")} Excel</button></div>
-    <div class="hint">Every change made to a product in the form, the price sheet or an Excel import, newest first. This list cannot be edited.</div>
+    <div class="hint help">Every change made to a product in the form, the price sheet or an Excel import, newest first. This list cannot be edited.</div>
     ${
       mine.length
         ? `<div class="tablewrap"><table><thead><tr><th>When</th><th>Product</th><th>What</th><th>Was</th><th>Now</th><th>By</th><th>From</th></tr></thead><tbody>${mine

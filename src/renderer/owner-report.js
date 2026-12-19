@@ -46,14 +46,10 @@ const periodShortLabel = (s) =>
   orData.cur.short === orData.prev.short ? orData[s].label : orData[s].short;
 const orSide = () => (orView === "prev" ? "prev" : "cur");
 const periodRange = (s = orSide()) => ({ from: orData[s].from, to: orData[s].to });
-const orShort = (n) =>
-  n == null
-    ? "–"
-    : Math.abs(n) >= 1e6
-      ? (n / 1e6).toFixed(2) + "m"
-      : Math.abs(n) >= 1e3
-        ? Math.round(n / 1e3) + "k"
-        : String(Math.round(n));
+// Whole rupees, always in full: 2,000, never "2k" (owner, 2026-12-19).
+const orShort = (n) => (n == null ? "–" : formatNumber(n));
+// Room on the left of a chart for its largest amount.
+const orAxisWidth = (max) => Math.max(44, orShort(max).length * 7 + 12);
 const reportNumber = (n) => (n == null ? "–" : stNumber(n));
 const orPct = (a, b) => (b ? ((a - b) / Math.abs(b)) * 100 : 0);
 function orDelta(a, b, goodUp = true) {
@@ -70,7 +66,7 @@ let orPage = "period";
 // The day-end report reads every branch's books (drill.dayEnd), so the online head office has it too.
 const orPageTabs = () =>
   `<div class="seg groups u-mb10" id="orpg">${[
-    ["period", `${icon("graph-up")} Business report (any period)`],
+    ["period", `${icon("graph-up")} Business report`],
     ["dayend", `${icon("calendar-check")} Day-end report`],
   ]
     .map(
@@ -96,6 +92,7 @@ ownerPages.OwnerReport = async (v) => {
       `<div class="or-wait">${icon("hourglass-split")} Reading every branch's books…</div>`,
     ),
   );
+  if (orBiz === "khosa_traders") orBr = null;
   const opts = { today: today(), branch: orBr || undefined };
   if (orCur) {
     opts.cur = orCur;
@@ -287,8 +284,8 @@ function orHeader(r, hasKT) {
     : `The ${r.cur.days} days before`;
   return `<header class="or-head">
       <div>
-        <h1>Business report — ${orBiz === "both" ? "The Pets Medic &amp; Khosa Traders" : escapeHtml(bizName(orBiz))}${r.branch ? " · " + escapeHtml(orBranchName(r)) : ""}</h1>
-        <div class="or-sub">${escapeHtml(periodLabel("cur"))} (${r.cur.days} day${r.cur.days === 1 ? "" : "s"}${r.cur.daysSoFar < r.cur.days ? `, ${r.cur.daysSoFar} so far` : ""}) compared with ${escapeHtml(periodLabel("prev"))} (${r.prev.days} days) · ${escapeHtml(orBranchWords(r))} · amounts in Pakistani rupees (Rs)</div>
+        <h1>Business report${r.branch ? " · " + escapeHtml(orBranchName(r)) : ""}</h1>
+        <div class="or-sub">${escapeHtml(periodLabel("cur"))} ${r.cur.daysSoFar < r.cur.days ? ` (${r.cur.daysSoFar} days so far)` : ""}${orBiz === "khosa_traders" ? "" : " · " + escapeHtml(orBranchWords(r))}</div>
       </div>
       <div class="or-tools">
         <span class="or-lab">Period</span>
@@ -298,10 +295,14 @@ function orHeader(r, hasKT) {
         <span class="or-dates">${d("orFrom", r.cur.from, "orSetPeriod(this.value,document.getElementById('orTo').value)")}<span>to</span>${d("orTo", r.cur.to, "orSetPeriod(document.getElementById('orFrom').value,this.value)")}</span>
       </div>
       <div class="or-tools or-tools2">
-        <span class="or-lab">Branch</span>
+        ${
+          orBiz === "khosa_traders"
+            ? ""
+            : `<span class="or-lab">Branch</span>
         <select onchange="orSetBranch(this.value)" aria-label="Branch" id="orBr">
           ${orBranchOptions(r)}
-        </select>
+        </select>`
+        }
         <span class="or-lab">Compare with</span>
         <select onchange="orSetCmp(this.value)" aria-label="Compare with">
           ${[
@@ -663,7 +664,7 @@ function orOld(r) {
       <div class="or-oldh"><b>${icon("clock-history")} From the old Retail Plus books</b>
         <span>${a ? escapeHtml(span(a)) + (a.salesBills != null ? ` · ${a.salesBills} bill(s)` : "") : "nothing in " + escapeHtml(periodLabel(s))}</span></div>
       <div class="or-kpis" id="orOldK">${tiles}</div>
-      <p id="orOldNote">These books began after ${escapeHtml(formatDate(o.cutoff))}, so ${part ? `the days of this period up to ${escapeHtml(formatDate(o.cutoff))} are` : "this period is"} in Retail Plus, not here. The figures above are what Retail Plus recorded${part ? "; the tiles at the top hold the days after that" : ""}. They are shown for reference only: nothing is posted into these books, and Retail Plus kept one set of figures, not split between The Pets Medic and Khosa Traders. Its expenses come from its expense vouchers and may not match its own reports exactly.</p>
+      <p id="orOldNote" class="help">These books began after ${escapeHtml(formatDate(o.cutoff))}, so ${part ? `the days of this period up to ${escapeHtml(formatDate(o.cutoff))} are` : "this period is"} in Retail Plus, not here. The figures above are what Retail Plus recorded${part ? "; the tiles at the top hold the days after that" : ""}. They are shown for reference only: nothing is posted into these books, and Retail Plus kept one set of figures, not split between The Pets Medic and Khosa Traders. Its expenses come from its expense vouchers and may not match its own reports exactly.</p>
     </div>`;
 }
 
@@ -812,13 +813,13 @@ function orKT(r) {
   const months = cmp ? ["prev", "cur"] : [orView];
   const net = months.map((m) => kt[m].collected - kt[m].paidOut);
   document.getElementById("orKT").innerHTML = `
-    <p class="or-lead">${
+    <p class="or-lead help">${
       cmp
         ? `Sales ${kt.cur.summary.revenue >= kt.prev.summary.revenue ? "rose" : "fell"} from Rs ${orShort(kt.prev.summary.revenue)} to Rs ${orShort(kt.cur.summary.revenue)} (${orDelta(kt.cur.summary.revenue, kt.prev.summary.revenue)}).`
         : `${escapeHtml(orLabel())}: ${explainLinkIf(orvSales(orSide(), "khosa_traders", undefined, x.summary.sales, x.summary.opd), `Rs ${orShort(x.summary.revenue)}`)} of sales across ${x.byCompany.length} supplier range(s); ${explainLinkIf(orvCollected(orSide(), "khosa_traders", x), `Rs ${orShort(x.collected)}`)} collected; ${explainLinkIf(orvPaidOut(orSide(), "khosa_traders", x), `Rs ${orShort(x.paidOut)}`)} paid out.`
     }</p>
     <div class="or-g2">
-      <div class="or-card"><h3>Sales by supplier range</h3><div class="or-hint">Click a bar to see its products below.</div>${orLegend(
+      <div class="or-card"><h3>Sales by supplier range</h3><div class="or-hint help">Click a bar to see its products below.</div>${orLegend(
         cmp
           ? [
               [periodShortLabel("prev"), OR_C.blueLight],
@@ -834,8 +835,8 @@ function orKT(r) {
         <div class="or-hint">${months.map((m, i) => `${escapeHtml(periodShortLabel(m))}: ${explainLinkIf(orvCollected(m, "khosa_traders", kt[m]), `in Rs ${reportNumber(kt[m].collected)}`)} − ${explainLinkIf(orvPaidOut(m, "khosa_traders", kt[m]), `out Rs ${reportNumber(kt[m].paidOut)}`)} = net cash ${net[i] >= 0 ? "+" : ""}Rs ${reportNumber(net[i])}`).join(" · ")}</div></div>
     </div>
     <div class="or-g2">
-      <div class="or-card"><div class="or-sb"><h3>Products — ${escapeHtml(orRange || "")}</h3>${orRange ? explainLinkIf({ kind: "lines", title: `${orRange} — every line`, spec: orSp(orSide(), "khosa_traders", undefined, { company: orRange }) }, `${icon("list-ul")} Every line`) : ""}</div><div class="or-hint">Click a product to see every bill it was sold on.</div><div class="or-scroll"><table class="or-t" id="orTbProd"></table></div></div>
-      <div class="or-card"><h3>Payments to suppliers and others</h3><div class="or-hint">Amber: paid but nothing was ever bought from them. Red: we owe them and paid nothing.</div><div class="or-scroll"><table class="or-t" id="orTbPay"></table></div></div>
+      <div class="or-card"><div class="or-sb"><h3>Products — ${escapeHtml(orRange || "")}</h3>${orRange ? explainLinkIf({ kind: "lines", title: `${orRange} — every line`, spec: orSp(orSide(), "khosa_traders", undefined, { company: orRange }) }, `${icon("list-ul")} Every line`) : ""}</div><div class="or-hint help">Click a product to see every bill it was sold on.</div><div class="or-scroll"><table class="or-t" id="orTbProd"></table></div></div>
+      <div class="or-card"><h3>Payments to suppliers and others</h3><div class="or-hint help">Amber: paid but nothing was ever bought from them. Red: we owe them and paid nothing.</div><div class="or-scroll"><table class="or-t" id="orTbPay"></table></div></div>
     </div>`;
   const short = (c) => (c.length > 14 ? c.slice(0, 13) + "…" : c);
   orVbars(
@@ -1174,11 +1175,11 @@ function orPM(r) {
     ? `Clinic sales ${orDelta(r.pets_medic.cur.summary.revenue, r.pets_medic.prev.summary.revenue)} on ${m("prev")}; net profit Rs ${orShort(r.pets_medic.prev.summary.netProfit)} → Rs ${orShort(r.pets_medic.cur.summary.netProfit)}.`
     : `${escapeHtml(orLabel())}: Rs ${orShort(pmx.summary.revenue)} of sales; net profit Rs ${orShort(pmx.summary.netProfit)} on a ${pmx.summary.marginPct.toFixed(1)}% gross margin.`;
   document.getElementById("orPM").innerHTML = `
-    <p class="or-lead">${lead}</p>
+    <p class="or-lead help">${lead}</p>
     <div class="or-card"><h3>Branch by branch</h3><div class="or-wide"><table class="or-t or-pmt">${head}${body}</table></div>
-      <div class="or-hint">Profit is from the books: cost of what was sold, and every expense head of each branch. Cash is what the books say each branch holds at the end of the period. Click any figure to see the entries behind it.</div></div>
+      <div class="or-hint help">Profit is from the books: cost of what was sold, and every expense head of each branch. Cash is what the books say each branch holds at the end of the period. Click any figure to see the entries behind it.</div></div>
     <div class="or-g2">
-      <div class="or-card"><div class="or-sb"><h3>Daily sales</h3><select onchange="orBranch=this.value;orPM(orData)">${C.map((c) => `<option ${c.name === orBranch ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div><div id="orLgDaily"></div><div id="orChDaily"></div><div class="or-hint">Hover to see each day; click a day to open its day book.</div></div>
+      <div class="or-card"><div class="or-sb"><h3>Daily sales</h3><select onchange="orBranch=this.value;orPM(orData)">${C.map((c) => `<option ${c.name === orBranch ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div><div id="orLgDaily"></div><div id="orChDaily"></div><div class="or-hint help">Hover to see each day; click a day to open its day book.</div></div>
       <div class="or-card"><div class="or-sb"><h3>${escapeHtml(orBranch || "")} — sales by item</h3><input type="search" id="orQItem" placeholder="Search item" oninput="orItems()"></div><div class="or-scroll" style="max-height:330px"><table class="or-t" id="orTbItems"></table></div></div>
     </div>`;
   const b = C.find((c) => c.name === orBranch) || C[0];
@@ -1314,11 +1315,11 @@ function orCust(r) {
   );
   document.getElementById("orCust").innerHTML = `
     <div class="or-sb" style="margin-bottom:6px">
-      <p class="or-lead u-m0">Customers owe ${escapeHtml(bizName(orCustBiz))} ${explainLinkIf(orvOwed("cur", orCustBiz), `Rs ${orShort(owed)}`)} at the end of ${escapeHtml(periodLabel("cur"))}.${owed ? ` Only ${Math.round((payers / owed) * 100)}% of it belongs to customers who paid anything in the period.` : ""} Colours show each customer's behaviour in ${escapeHtml(periodLabel("cur"))}. Click a name for the customer's account.</p>
+      <p class="or-lead u-m0">Customers owe ${escapeHtml(bizName(orCustBiz))} ${explainLinkIf(orvOwed("cur", orCustBiz), `Rs ${orShort(owed)}`)} at the end of ${escapeHtml(periodLabel("cur"))}.${owed ? ` Only ${Math.round((payers / owed) * 100)}% of it belongs to customers who paid anything in the period.` : ""}<span class="help"> Colours show each customer's behaviour in ${escapeHtml(periodLabel("cur"))}. Click a name for the customer's account.</span></p>
       ${orBiz !== "both" ? "" : `<div class="or-seg">${["khosa_traders", "pets_medic"].map((b) => `<button class="${orCustBiz === b ? "on" : ""}" onclick="orCustBiz='${b}';orSeg=null;orCust(orData)">${escapeHtml(bizName(b))}</button>`).join("")}</div>`}
     </div>
     <div class="or-g2">
-      <div class="or-card"><h3>Balance by payment behaviour</h3><div class="or-hint">Click a bar to filter the table.</div><div id="orChSegs"></div></div>
+      <div class="or-card"><h3>Balance by payment behaviour</h3><div class="or-hint help">Click a bar to filter the table.</div><div id="orChSegs"></div></div>
       <div class="or-card"><h3>Largest balances</h3><div id="orChTop"></div></div>
     </div>
     <div class="or-card">
@@ -1436,8 +1437,8 @@ function orMargin(r) {
   document.getElementById("orMargin").innerHTML = `
     <p class="or-lead">${escapeHtml(bizName(hasKT ? "khosa_traders" : "pets_medic"))} earned a ${explainLinkIf(orvProfit(orSide(), B, undefined, { ...x.summary, sales: x.summary.revenue, shop: x.summary.sales }, "", true), x.summary.marginPct.toFixed(1) + "%")} gross margin in ${escapeHtml(orLabel())}${hasKT && ref.revenue ? `, against ${ref.marginPct.toFixed(1)}% at the clinics` : ""}.${x.products.some((p) => p.value > 0 && !p.cost) ? " Items sold with no cost are left out (they would show 100%)." : ""}</p>
     <div class="or-g2">
-      <div class="or-card"><h3>Gross margin by product, ${escapeHtml(orLabel())}</h3>${hasKT && ref.revenue ? `<div class="or-hint">Dashed line = clinics' gross margin (${ref.marginPct.toFixed(1)}%).</div>` : ""}<div id="orChMargin"></div></div>
-      <div class="or-card"><h3>Price given below the usual price (${escapeHtml(periodLabel("cur"))})</h3><div class="or-hint">Usual = the middle price that product sold at in the period. Discounts given inside the price show up here. Click a row for the bills.</div><div class="or-scroll"><table class="or-t" id="orTbPrice"></table></div></div>
+      <div class="or-card"><h3>Gross margin by product, ${escapeHtml(orLabel())}</h3>${hasKT && ref.revenue ? `<div class="or-hint help">Dashed line = clinics' gross margin (${ref.marginPct.toFixed(1)}%).</div>` : ""}<div id="orChMargin"></div></div>
+      <div class="or-card"><h3>Price given below the usual price (${escapeHtml(periodLabel("cur"))})</h3><div class="or-hint help">Usual = the middle price that product sold at in the period. Discounts given inside the price show up here. Click a row for the bills.</div><div class="or-scroll"><table class="or-t" id="orTbPrice"></table></div></div>
     </div>`;
   const rows = prods
     .map((p) => ({
@@ -1497,7 +1498,7 @@ function orFlags(r) {
   const vis = all.filter((f) => !orSev || f.sev === orSev);
   const n = (s) => all.filter((f) => f.sev === s).length;
   document.getElementById("orFlags").innerHTML = `
-    <p class="or-lead">These are questions to put to the staff, not proof of wrongdoing. Each one needs a written answer.</p>
+    <p class="or-lead help">These are questions to put to the staff, not proof of wrongdoing. Each one needs a written answer.</p>
     <div class="or-chips">${[
       ["", `All (${all.length})`],
       ["High", `High (${n("High")})`],
@@ -1561,12 +1562,12 @@ function orVbars(id, cats, series, opt = {}) {
   box.innerHTML = "";
   const W = box.clientWidth || 520,
     H = opt.h || 240,
-    L = 46,
+    max = orNiceMax(Math.max(1, ...series.flatMap((s) => s.v)) * 1.08),
+    L = orAxisWidth(max),
     R = 8,
     T = 18,
     B = 34;
   const svg = orSvg("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", height: H }, box);
-  const max = orNiceMax(Math.max(1, ...series.flatMap((s) => s.v)) * 1.08);
   for (let i = 0; i <= 4; i++) {
     const y = T + (H - T - B) * (1 - i / 4);
     orSvg("line", { x1: L, x2: W - R, y1: y, y2: y, stroke: "#e7e7e7" }, svg);
@@ -1592,12 +1593,17 @@ function orVbars(id, cats, series, opt = {}) {
       );
       rect.addEventListener("mouseleave", (e) => orTip(e));
       if (opt.click) rect.addEventListener("click", () => opt.click(i));
-      if (series.length <= 3)
-        orText(svg, x + bw / 2, y - 4, orShort(v), {
-          "text-anchor": "middle",
+      if (series.length <= 3) {
+        // a long amount beside its neighbour: a pair spreads outwards, and the text shrinks to fit
+        const text = orShort(v),
+          wide = text.length * 5.9,
+          pair = series.length === 2 && wide > bw;
+        orText(svg, pair ? (j ? x : x + bw) : x + bw / 2, y - 4, text, {
+          "text-anchor": pair ? (j ? "start" : "end") : "middle",
           fill: "#191919",
-          "font-size": 10.5,
+          "font-size": Math.max(7.5, Math.min(10.5, (10.5 * (gw / series.length - 2)) / wide)),
         });
+      }
     });
     const lab = orText(svg, L + gw * i + gw / 2, H - B + 15, c, {
       "text-anchor": "middle",
@@ -1646,12 +1652,14 @@ function orHbars(id, rows, opt = {}) {
   });
   const max = opt.max || orNiceMax(Math.max(1, ...rows.map((r) => r.v)) * 1.35);
   const plotW = W - LW - 10;
+  // full amounts need room: only 0, middle and end when the chart is narrow
+  const ticks = plotW / 4 < orShort(max).length * 7 + 8 ? 2 : 1;
   if (opt.axis)
-    for (let i = 0; i <= 4; i++) {
+    for (let i = 0; i <= 4; i += ticks) {
       const x = LW + (plotW * i) / 4;
       orSvg("line", { x1: x, x2: x, y1: T, y2: H - B, stroke: "#eee" }, svg);
       orText(svg, x, H - 6, opt.axisFmt ? opt.axisFmt((max * i) / 4) : orShort((max * i) / 4), {
-        "text-anchor": "middle",
+        "text-anchor": i === 4 ? "end" : "middle",
       });
     }
   if (opt.ref) {
@@ -1712,12 +1720,12 @@ function orLines(id, series, opt = {}) {
   box.innerHTML = "";
   const W = box.clientWidth || 520,
     H = opt.h || 230,
-    L = 44,
+    max = orNiceMax(Math.max(1, ...series.flatMap((s) => s.v.map((p) => p[1]))) * 1.08),
+    L = orAxisWidth(max),
     R = 10,
     T = 12,
     B = 26;
   const svg = orSvg("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", height: H }, box);
-  const max = orNiceMax(Math.max(1, ...series.flatMap((s) => s.v.map((p) => p[1]))) * 1.08);
   const n = Math.max(2, opt.n || Math.max(...series.map((s) => s.v.length)), 2);
   const X = (d) => L + ((W - L - R) * (d - 1)) / (n - 1),
     Y = (v) => T + (H - T - B) * (1 - v / max);
@@ -1734,7 +1742,8 @@ function orLines(id, series, opt = {}) {
     orText(svg, L - 6, y + 4, orShort((max * i) / 4), { "text-anchor": "end" });
   }
   const step = Math.max(1, Math.ceil((n - 1) / 6));
-  for (let d = 1; d <= n; d += step) orText(svg, X(d), H - 8, tick(d), { "text-anchor": "middle" });
+  for (let d = 1; d <= n; d += step)
+    orText(svg, X(d), H - 8, tick(d), { "text-anchor": d === n ? "end" : "middle" });
   for (const s of series)
     if (s.v.length)
       orSvg(
@@ -2305,8 +2314,8 @@ const OR_CSS = `
 .or-sec .or-seg{background:#eef1f5;color:#3b4350}
 .or-btn{border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;border-radius:7px;padding:7px 11px;font:600 12.5px inherit;cursor:pointer}
 .or-btn:hover{background:rgba(255,255,255,.12)}
-.or-toc{position:sticky;top:0;z-index:20;display:flex;gap:6px;flex-wrap:wrap;background:var(--navy);padding:8px 12px;margin-top:6px;border-radius:10px;box-shadow:0 4px 10px rgba(0,0,0,.14)}
-[id^="or-"]{scroll-margin-top:56px}
+.or-toc{display:flex;gap:6px;flex-wrap:wrap;background:var(--navy);padding:8px 12px;margin-top:6px;border-radius:10px}
+[id^="or-"]{scroll-margin-top:12px}
 .or-tools2{grid-column:1/-1;justify-content:flex-start;background:rgba(255,255,255,.07);border-radius:9px;padding:6px 8px}
 .or-lab{font-size:12.5px;color:#c9d6e8}
 .or-sp{flex:1}
@@ -2319,7 +2328,7 @@ const OR_CSS = `
 .or-kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-top:14px}
 .or-kpi{background:#fff;border:1px solid var(--line);border-left:4px solid;border-radius:10px;padding:10px 12px}
 .or-kpi .l{font-size:12px;color:var(--sec)}
-.or-kpi .v{font-size:22px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
+.or-kpi .v{font-size:17px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
 .or-kpi .d{font-size:12px;margin-top:2px;color:var(--sec)}
 .or-up{color:#006c10;font-weight:600}.or-down{color:#b3261e;font-weight:600}
 .or-old{margin-top:14px;border:1px dashed #9fb7cf;background:#f4f8fc;border-radius:12px;padding:12px 14px}
@@ -2379,5 +2388,5 @@ const OR_CSS = `
 .or-seg button{flex:1;padding:9px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .or-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 8px}
 }
-@media (max-width:599px){.or-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.or-flag{grid-template-columns:1fr;gap:4px}.or-head{padding:12px}.or-head h1{font-size:17px}.or-sub{font-size:12px}.or-kpi .v{font-size:18px}}
+@media (max-width:599px){.or-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.or-flag{grid-template-columns:1fr;gap:4px}.or-head{padding:12px}.or-head h1{font-size:17px}.or-sub{font-size:12px}.or-kpi .v{font-size:15px}}
 `;

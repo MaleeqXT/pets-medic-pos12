@@ -53,7 +53,7 @@ async function syncCard() {
   const r = st.receive;
   return makeElement(`<div class="card" id="synccard">
       <h3>${headOffice() ? "Online server: receives every branch" : "Online sync: clinics → Admin"}</h3>
-      <div class="hint">${
+      <div class="hint help">${
         headOffice()
           ? "This is the online head office. It makes no entries: it receives what every branch PC sends and shows it in Reports, Day book and Branches &amp; group. On the server itself the address is http://127.0.0.1:8787 with the Admin key."
           : "Every PC keeps working on its own when there is no internet. When there is, each branch sends what it saved within seconds. The owner's PC shows live reports in Branches &amp; group."
@@ -74,7 +74,7 @@ async function syncCard() {
           <input id="syncadmin" type="password" autocomplete="off" placeholder="${set.hasAdminKey ? "key saved: leave blank to keep" : "the Admin key from the server"}"></div>
       </div>
       <div class="flex u-mt8" style="flex-wrap:wrap"><button class="btn" onclick="saveSync()">${icon("cloud-check")} Save and connect</button><button class="btn sec" onclick="syncNowCard()">${icon("arrow-repeat")} Send and fetch now</button>${set.hasSendKey || set.hasAdminKey ? '<button class="btn sm sec" onclick="clearSyncKeys()">Remove the keys</button>' : ""}</div>
-      <p class="muted u-fs11 u-m-6-0-0">Only the owner can change these. Keys are kept ${set.encrypted ? "encrypted by Windows" : "on this PC only"} and never shown again. PINs are never sent.</p>
+      <p class="muted u-fs11 u-m-6-0-0 help">Only the owner can change these. Keys are kept ${set.encrypted ? "encrypted by Windows" : "on this PC only"} and never shown again. PINs are never sent.</p>
     </div>`);
 }
 async function saveSync() {

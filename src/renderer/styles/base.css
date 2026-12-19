@@ -203,6 +203,19 @@ select:focus {
   max-width: 120px;
 }
 
+/* a label with its action at the other end, above the box */
+.lblrow {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.btn.savefull {
+  width: 100%;
+  min-height: 34px;
+}
+
 .fld.xs {
   max-width: 90px;
 }
@@ -532,6 +545,14 @@ tr:hover td {
 .fullwrap {
   flex: 1;
   max-height: calc(100vh - 170px);
+}
+
+.topsold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
 }
 
 .iconbtn {

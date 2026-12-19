@@ -29,7 +29,7 @@ async function readIdentity(cookies) {
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) return null;
-    const { posUserId, posKey, name, username, role, permissions, csrfToken } =
+    const { posUserId, posKey, name, username, role, permissions, branches, business, csrfToken } =
       await response.json();
     const linked = Number.isSafeInteger(posUserId) && posUserId > 0;
     return (linked || posKey) && typeof csrfToken === 'string'
@@ -40,6 +40,8 @@ async function readIdentity(cookies) {
           username,
           role,
           permissions,
+          branches,
+          business,
           csrfToken,
           headers,
         }

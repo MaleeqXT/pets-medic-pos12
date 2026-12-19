@@ -603,7 +603,8 @@ function dayEnd(db, dir, { day, business, branch }) {
     .prepare(
       'SELECT code, name, business FROM branches WHERE (@b IS NULL OR business = @b) ORDER BY id',
     )
-    .all({ b: business || null });
+    .all({ b: business || null })
+    .filter((b) => branches.maySee(dir, db, b.code));
   for (const b of all)
     if (!found.some((x) => x.src === b.code) && (!branch || branch === b.code))
       found.push({

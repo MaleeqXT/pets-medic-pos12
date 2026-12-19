@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Role;
 use App\Models\User;
 use App\Support\PosAccess;
 use Illuminate\Http\JsonResponse;
@@ -12,7 +13,6 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Permission;
-use Spatie\Permission\Models\Role;
 
 /**
  * User management for the POS (roles and permissions by spatie/laravel-permission).
@@ -22,15 +22,23 @@ use Spatie\Permission\Models\Role;
  */
 class PosAccessController extends Controller
 {
+    private const BRANCH_RULES = [
+        'branches' => ['sometimes', 'array', 'max:50'],
+        'branches.*' => ['string', 'regex:/\A(\*|[A-Z][A-Z0-9-]{1,7})\z/'],
+    ];
+
     public function index(Request $request): JsonResponse
     {
         $actor = $this->allow($request, 'users.view', 'users.create', 'users.update', 'users.delete', 'roles.manage');
 
         return response()->json([
             'me' => $actor->id,
+            // a person who works for one business does not see the other one's people and roles
             'users' => User::query()->with('roles.permissions', 'permissions')->orderBy('name')->get()
+                ->filter(fn (User $user): bool => $actor->isPosAdmin() || $user->posBusiness() === $actor->posBusiness())->values()
                 ->map(fn (User $user): array => $this->userData($actor, $user)),
             'roles' => Role::query()->where('guard_name', 'web')->with('permissions')->withCount('users')->orderBy('id')->get()
+                ->filter(fn (Role $role): bool => $actor->isPosAdmin() || $role->business === $actor->posBusiness())->values()
                 ->map(fn (Role $role): array => $this->roleData($actor, $role)),
             'groups' => PosAccess::catalog()['groups'],
         ])->header('Cache-Control', 'no-store');
@@ -41,14 +49,16 @@ class PosAccessController extends Controller
         $actor = $this->allow($request, 'users.create');
         $data = $this->userInput($request);
         $role = $this->grantableRole($actor, $data['role']);
+        $branches = $this->grantableBranches($actor, $role, $data['branches'] ?? []);
 
-        $user = DB::transaction(function () use ($data, $role): User {
+        $user = DB::transaction(function () use ($data, $role, $branches): User {
             $user = User::query()->create([
                 'name' => $data['name'],
                 'username' => $data['username'],
                 'email' => Str::uuid().'@petsmedic.local',
                 'password' => $data['password'],
                 'active' => $data['active'] ?? true,
+                'branches' => $branches,
             ]);
 
             return $user->assignRole($role);
@@ -63,6 +73,7 @@ class PosAccessController extends Controller
         $this->assertManages($actor, $user);
         $data = $this->userInput($request, $user);
         $role = $this->grantableRole($actor, $data['role']);
+        $branches = $this->grantableBranches($actor, $role, $data['branches'] ?? $user->branches ?? []);
         $active = $data['active'] ?? $user->active;
         if ($actor->is($user) && (! $active || ! $user->hasRole($role))) {
             $this->refuse('You cannot switch off your own account or change your own role.');
@@ -70,11 +81,11 @@ class PosAccessController extends Controller
 
         // The signed-in account is the same object, so its session keeps working after a new password.
         $target = $actor->is($user) ? $actor : $user;
-        DB::transaction(function () use ($target, $data, $role, $active): void {
+        DB::transaction(function () use ($target, $data, $role, $active, $branches): void {
             if (! $active || $role->name !== PosAccess::ADMIN) {
                 $this->assertAnotherAdmin($target);
             }
-            $target->fill(['name' => $data['name'], 'username' => $data['username'], 'active' => $active]);
+            $target->fill(['name' => $data['name'], 'username' => $data['username'], 'active' => $active, 'branches' => $branches]);
             if (filled($data['password'] ?? null)) {
                 $target->password = $data['password'];
             }
@@ -104,8 +115,10 @@ class PosAccessController extends Controller
     {
         $actor = $this->allow($request, 'roles.manage');
         $data = $this->roleInput($request, $actor);
-        $role = DB::transaction(function () use ($data): Role {
-            $role = Role::create(['name' => $data['name'], 'guard_name' => 'web']);
+        $business = $this->allowedBusiness($actor, $data['business'] ?? null);
+        $branches = $this->roleBranches($actor, $business, $data['branches'] ?? []);
+        $role = DB::transaction(function () use ($data, $business, $branches): Role {
+            $role = Role::create(['name' => $data['name'], 'guard_name' => 'web', 'business' => $business, 'branches' => $branches]);
 
             return $role->syncPermissions($this->permissions($data['permissions']));
         });
@@ -118,8 +131,13 @@ class PosAccessController extends Controller
         $actor = $this->allow($request, 'roles.manage');
         $this->assertManagesRole($actor, $role);
         $data = $this->roleInput($request, $actor, $role);
-        DB::transaction(function () use ($role, $data): void {
-            $role->update(['name' => $data['name']]);
+        $business = $this->allowedBusiness($actor, $data['business'] ?? $role->business);
+        if ($business !== $role->business && $role->users()->exists()) {
+            $this->refuse('People have this role, so its business cannot change. Make a new role for the other business.');
+        }
+        $branches = $this->roleBranches($actor, $business, $data['branches'] ?? $role->branches ?? []);
+        DB::transaction(function () use ($role, $data, $business, $branches): void {
+            $role->update(['name' => $data['name'], 'business' => $business, 'branches' => $branches]);
             $role->syncPermissions($this->permissions($data['permissions']));
         });
 
@@ -178,6 +196,7 @@ class PosAccessController extends Controller
             'password' => $this->passwordRules($user === null),
             'role' => ['required', 'integer'],
             'active' => ['sometimes', 'boolean'],
+            ...self::BRANCH_RULES,
         ], [
             'username.regex' => 'Username: 3 to 48 letters, numbers, dots, dashes or underscores, no spaces.',
             'username.unique' => 'That username is already taken.',
@@ -203,6 +222,8 @@ class PosAccessController extends Controller
             'name' => ['required', 'string', 'max:48', Rule::unique('roles', 'name')->where('guard_name', 'web')->ignore($role)],
             'permissions' => ['required', 'array', 'min:1'],
             'permissions.*' => ['string', 'distinct', Rule::in(PosAccess::names())],
+            'business' => ['sometimes', 'string', Rule::in(PosAccess::BUSINESSES)],
+            ...self::BRANCH_RULES,
         ], [
             'name.unique' => 'There is already a role with that name.',
             'permissions.required' => 'Tick at least one thing this role may do.',
@@ -229,16 +250,60 @@ class PosAccessController extends Controller
         return $role;
     }
 
+    /**
+     * An Admin sees every branch anyway, so nothing is kept for one.
+     *
+     * @param  list<string>  $branches
+     * @return list<string>|null
+     */
+    private function grantableBranches(User $actor, Role $role, array $branches): ?array
+    {
+        return $role->name === PosAccess::ADMIN ? null : $this->roleBranches($actor, $role->business, $branches);
+    }
+
+    /** Khosa Traders is one company without branches, so there is nothing to tick for it. */
+    private function roleBranches(User $actor, ?string $business, array $branches): ?array
+    {
+        return $business === 'khosa_traders' ? null : $this->allowedBranches($actor, $branches);
+    }
+
+    /** The business of a role. Only an Admin chooses; everyone else makes roles for their own. */
+    private function allowedBusiness(User $actor, ?string $business): string
+    {
+        $business ??= $actor->posBusiness() ?? $this->refuse('Choose the business this role is for.');
+        if (! $actor->isPosAdmin() && $business !== $actor->posBusiness()) {
+            $this->refuse('You can only make roles for your own business.');
+        }
+
+        return $business;
+    }
+
+    /**
+     * @param  list<string>  $branches
+     * @return list<string>|null
+     */
+    private function allowedBranches(User $actor, array $branches): ?array
+    {
+        $branches = in_array('*', $branches, true) ? ['*'] : array_values(array_unique($branches));
+        if (! $actor->seesBranches($branches)) {
+            $this->refuse('You can only give branches you can see yourself.');
+        }
+
+        return $branches ?: null;
+    }
+
     private function covers(User $actor, Role $role): bool
     {
         return $actor->isPosAdmin()
-            || ($role->name !== PosAccess::ADMIN && $role->permissions->pluck('name')->diff($actor->posPermissions())->isEmpty());
+            || ($role->name !== PosAccess::ADMIN && $role->business === $actor->posBusiness() && $role->permissions->pluck('name')->diff($actor->posPermissions())->isEmpty()
+                && $actor->seesBranches($role->branches ?? []));
     }
 
     private function manages(User $actor, User $user): bool
     {
         return $actor->isPosAdmin()
-            || (! $user->isPosAdmin() && array_diff($user->posPermissions(), $actor->posPermissions()) === []);
+            || (! $user->isPosAdmin() && $user->posBusiness() === $actor->posBusiness() && array_diff($user->posPermissions(), $actor->posPermissions()) === []
+                && $actor->seesBranches($user->posBranches()));
     }
 
     private function assertManages(User $actor, User $user): void
@@ -277,8 +342,11 @@ class PosAccessController extends Controller
             'username' => $user->username,
             'roleId' => $role?->id,
             'role' => $role?->name,
+            'business' => $user->posBusiness(),
             'active' => $user->active,
             'permissions' => $user->posPermissions(),
+            'branches' => $user->posBranches(),
+            'ownBranches' => $user->branches ?? [], // ticked for the person, without those of the role
             'created' => $user->created_at?->toDateString(),
             'manageable' => $this->manages($actor, $user),
         ];
@@ -292,8 +360,10 @@ class PosAccessController extends Controller
             'id' => $role->id,
             'name' => $role->name,
             'locked' => $admin,
+            'business' => $admin ? null : $role->business,
             'users' => $role->users_count ?? $role->users()->count(),
             'permissions' => $admin ? PosAccess::names() : $role->permissions->pluck('name')->all(),
+            'branches' => $admin ? ['*'] : ($role->branches ?? []),
             'grantable' => $this->covers($actor, $role),
         ];
     }

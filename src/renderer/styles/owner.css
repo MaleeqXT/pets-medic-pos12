@@ -683,6 +683,10 @@ body.kt .bizseg button.on {
 .permgrp li {
   padding: 2px 0;
 }
+.permline[hidden],
+.permgrp[hidden] {
+  display: none;
+}
 .permline {
   display: flex;
   gap: 8px;
@@ -718,6 +722,13 @@ body.kt .bizseg button.on {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
+}
+/* the staff table has many columns: its buttons go on a second line rather than off the edge */
+.sttable .umacts {
+  flex-wrap: wrap;
+}
+.sttable .chip {
   white-space: nowrap;
 }
 .umacts .btn.umedit {
@@ -899,4 +910,106 @@ body.kt .bizseg button.on {
 }
 .brlock .bi {
   margin-right: 4px;
+}
+
+/* Help texts: hidden until ? in the header is pressed (toggleHelp in core.js) */
+body.office:not(.showhelp) .help {
+  display: none !important;
+}
+body.office:not(.showhelp) .sb > .help:first-child + * {
+  margin-left: auto;
+}
+.helpbtn {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: #fff;
+  color: var(--sec);
+  font-weight: 700;
+  cursor: pointer;
+}
+.helpbtn:hover,
+.helpbtn[aria-pressed='true'] {
+  border-color: var(--acc);
+  background: var(--acc);
+  color: #fff;
+}
+
+/* One account in full (partyAccount) and the names that open it */
+.agrow {
+  cursor: pointer;
+}
+.link.agname {
+  padding: 0;
+  font-weight: 600;
+  text-align: left;
+}
+.patable {
+  max-height: 52vh;
+  overflow: auto;
+}
+#patable td,
+.stmt td {
+  vertical-align: top;
+}
+#patable .it,
+.stmt .it {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+#patable .it .q,
+#patable .it-note,
+.stmt .it .q,
+.stmt .it-note,
+.it .bc {
+  color: var(--sec);
+  font-size: 12px;
+}
+.it .bc,
+.it .q {
+  white-space: nowrap;
+}
+.it .bc {
+  font-size: 11px;
+}
+#patable .pagot {
+  color: #0b7a3b;
+}
+@media (max-width: 599px) {
+  /* statements: quantity and amount go under the item */
+  .stmt .it,
+  #patable .it {
+    flex-wrap: wrap;
+    gap: 0 8px;
+  }
+  .stmt th,
+  .stmt td {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+  /* Day book entries: the date goes on its own line under the record */
+  .xp-page .dlist tr {
+    display: grid;
+    grid-template-columns: 40px 1fr auto;
+  }
+  .xp-page .dlist .dwhen {
+    grid-column: 2;
+    grid-row: 2;
+    padding-top: 0;
+    text-align: left;
+  }
+  .xp-page .dlist .damt {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .xp-page .dlist td {
+    border-bottom: none;
+  }
+  .xp-page .dlist tr {
+    border-bottom: 1px solid var(--line);
+  }
 }

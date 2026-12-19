@@ -29,8 +29,13 @@ test('every action of the app has a rule, and no rule names something that does 
     assert.ok(used.has(p), `permission ${p} does nothing`);
 });
 
+test('every action says how it stays inside one business', () => {
+  const { ACTIONS } = require('../src/db/bizscope');
+  assert.deepEqual(Object.keys(ACTIONS).sort(), Object.keys(access.RULES).sort());
+});
+
 test('a cashier: the counter work of the role and nothing else', () => {
-  const who = { permissions: access.clean(defaultRoles.Cashier), office: false };
+  const who = { permissions: access.clean(defaultRoles.Cashier.permissions), office: false };
   const may = (action, ...args) => access.allowed(`db:${action}`, args, who);
   assert.ok(may('post', 'sale') && may('post', 'opd') && may('post', 'expense'));
   assert.ok(

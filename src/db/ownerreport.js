@@ -848,7 +848,7 @@ function ownerReport(db, dir, { month, cur: c0, prev: p0, today, branch } = {}) 
     const missing = db
       .prepare('SELECT code, name FROM branches ORDER BY id')
       .all()
-      .filter((b) => !have.some((h) => h.code === b.code))
+      .filter((b) => !have.some((h) => h.code === b.code) && branches.maySee(dir, db, b.code))
       .map((b) => ({ code: b.code, name: b.name, self: false, exportedAt: null, ready: false }));
     // One branch picked: the whole report is that branch's books only. A branch with no books
     // on this PC yet still opens (empty, with `noBooks`); a code that is no branch at all = all.

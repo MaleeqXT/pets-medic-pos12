@@ -68,8 +68,8 @@ async function startApp() {
       return;
     }
     mode = authInfo.workspace;
-    cSub = authInfo.canManage ? "sale" : "summary"; // render() moves on if the role has no such screen
-    oTab = "DayBook";
+    cSub = "sale"; // render() moves on if the role has no such screen
+    oTab = "OwnerReport"; // the dashboard opens on Reports (owner, 2026-12-19)
   }
   await refresh();
   if (!appData) return;
@@ -139,6 +139,7 @@ async function openPos() {
     const changed = await call("setWorkspace", "counter");
     if (!changed) return;
     authInfo = changed;
+    if (authInfo.canManage && !authInfo.business && bizF) setPosBiz(bizF);
   }
   mode = "counter";
   cSub = "sale";
@@ -152,7 +153,7 @@ async function openDashboard() {
     if (!changed) return;
     authInfo = changed;
     mode = "office";
-    oTab = "DayBook";
+    oTab = "OwnerReport"; // the dashboard opens on Reports (owner, 2026-12-19)
     await refresh();
     render();
   }
@@ -168,6 +169,7 @@ async function signOutOfApp() {
     }))
   )
     return;
+  sessionStorage.removeItem("posBiz");
   const logout = await window.db.signOut();
   if (!logout.ok && logout.code !== "AUTH_REQUIRED") {
     toast(logout.error);

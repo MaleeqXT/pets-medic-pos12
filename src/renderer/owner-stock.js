@@ -13,6 +13,7 @@ ownerPages.Stock = (v) => {
   // "From the counter" and "Reorder" are no longer tabs (owner, 2026-12-15). Old links to them:
   // a delivery waiting from the counter opens under Stock in; reorder opens the low-stock list.
   if (skTab === "transfers") skTab = "send";
+  if (skTab === "send" && !hasBranches()) skTab = "products";
   if (skTab === "reorder") {
     skTab = "report";
     srStatus = "low";
@@ -22,7 +23,9 @@ ownerPages.Stock = (v) => {
     ["products", `${icon("box-seam")} Products`, [["products", "Products"]]],
     ["in", `${icon("box-arrow-in-down")} Stock in${nb}`, [["in", "Stock in"]]],
     ["out", `${icon("box-arrow-up")} Stock out`, [["out", "Stock out"]]],
-    ["send", `${icon("truck")} Send to branch`, [["send", "Send to branch"]]],
+    ...(hasBranches()
+      ? [["send", `${icon("truck")} Send to branch`, [["send", "Send to branch"]]]]
+      : []),
     ["count", `${icon("clipboard-check")} Count`, [["count", "Count"]]],
     [
       "reports",
@@ -218,7 +221,16 @@ stockPages.out = (box) => {
       "Return to a supplier",
       "Sends goods back on a purchase",
     ],
-    ["branch", icon("truck"), "Send to another branch", "Moves stock to Queens Road, Bhalwal…"],
+    ...(hasBranches()
+      ? [
+          [
+            "branch",
+            icon("truck"),
+            "Send to another branch",
+            "Moves stock to Queens Road, Bhalwal…",
+          ],
+        ]
+      : []),
   ];
   box.innerHTML = `<div class="outpick">${kinds
     .map(
@@ -320,7 +332,7 @@ function outToSupplier(b) {
   b.innerHTML = `<div class="card">
       <h3>Return to a supplier</h3>
       <input id="returnSearch" placeholder="Find invoice, supplier or item" aria-label="Find purchase">
-      <div class="hint">Choose the purchase the goods came on. The money comes off what we owe the supplier, or comes back in cash.</div>
+      <div class="hint help">Choose the purchase the goods came on. The money comes off what we owe the supplier, or comes back in cash.</div>
       ${
         list.length
           ? `<div class="tablewrap"><table>
@@ -367,7 +379,7 @@ stockPages.in = (box) => {
   );
   box.innerHTML = `<div class="card">
       <h3>Stock in (purchase) <span class="chip" id="pbizn">${escapeHtml(bizName(purchaseDraft.business))}</span></h3>
-      <div class="hint">Adds stock and recomputes the weighted-average cost; suggested sale price uses ${appData.settings.retailMarkup || 0}% markup.</div>
+      <div class="hint help">Adds stock and recomputes the weighted-average cost; suggested sale price uses ${appData.settings.retailMarkup || 0}% markup.</div>
       <div class="row">
         <div class="fld"><label>Supplier</label><select id="psup"><option value="">— none (paid in full) —</option>${sup.map((s) => `<option value="${s.id}" ${s.id == purchaseDraft.supplierId ? "selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select>
         </div>
@@ -737,7 +749,7 @@ stockPages.report = (box) => {
           <div class="fld sm"><label>Status</label><select id="srst">${SR_STATUS.map(([k, l]) => `<option value="${k}" ${k === srStatus ? "selected" : ""}>${l} (${k ? allRows.filter((r) => r.status === k || (k === "low" && r.status === "out")).length : allRows.length})</option>`).join("")}</select></div>
         </div>
         <p class="muted u-mt6">Showing ${rows.length} of ${allRows.length} product(s), worth ${money(shownValue)} at cost.</p>
-        <div class="hint">Expected = opening + purchases + received − sold − sent ± adjustments. Returns reduce the original quantities. ${mism.length ? "<b>" + mism.length + " mismatch(es) in red.</b>" : `<b>All reconciled ${icon("check-lg")}</b>`}</div>
+        <div class="u-m-0-0-6 u-fs12"><span class="help">Expected = opening + purchases + received − sold − sent ± adjustments. Returns reduce the original quantities. </span>${mism.length ? "<b>" + mism.length + " mismatch(es) in red.</b>" : `<b>All reconciled ${icon("check-lg")}</b>`}</div>
         <div class="tablewrap">
           <table>
             <thead>
@@ -854,7 +866,7 @@ function countSheet(box, seg) {
     .sort((a, b) => a.name.localeCompare(b.name));
   box.innerHTML = `${seg}<div class="card">
       <h3>Physical count — ${escapeHtml(bizName(bizF || "pets_medic"))}</h3>
-      <div class="hint">Count the shelf and type what you find. Only the products you type and that differ from the books are changed: each difference is saved as a stock adjustment at average cost, with the reason below. Leave a box empty to skip that product.</div>
+      <div class="hint help">Count the shelf and type what you find. Only the products you type and that differ from the books are changed: each difference is saved as a stock adjustment at average cost, with the reason below. Leave a box empty to skip that product.</div>
       <div class="row">
         <div class="fld"><label>Search</label><input id="cntq" placeholder="Code or name" value="${escapeHtml(cntQ)}"></div>
         <div class="fld sm"><label>Category</label><select id="cntcat"><option value="">All</option>${cats.map((c) => `<option ${c === cntCat ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select></div>
@@ -1333,7 +1345,7 @@ stockPages.slow = (box) => {
     `No sale in ${slowDays} days`,
   );
   box.innerHTML = `<div class="card">
-      <div class="hint">Stock that has not sold in the period. Consider a return to the supplier, a discount, or moving it to another branch. Never-sold items may simply be new.</div>
+      <div class="hint help">Stock that has not sold in the period. Consider a return to the supplier, a discount, or moving it to another branch. Never-sold items may simply be new.</div>
       <div class="row">
         <div class="fld xs"><label>No sale in (days)</label><input id="sld" type="number" value="${slowDays}"></div>
         <div class="fld xs u-self-end"><button class="btn sm" onclick="slowDays=Math.max(7,+document.getElementById('sld').value||60);stockPages.slow(document.getElementById('skb'))">Show</button>

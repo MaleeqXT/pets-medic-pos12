@@ -1,7 +1,7 @@
 "use strict";
 /* Owner side: the sidebar screens table (O), Home page, attention list and month pace. */
 
-let oTab = "DayBook";
+let oTab = "OwnerReport";
 const OTABS = [
   "Dashboard",
   "Reports",
@@ -88,7 +88,7 @@ ownerPages.Dashboard = async (v) => {
             (
               d,
               i,
-            ) => `<div class="bar" title="${escapeHtml(formatDate(d))}: ${money(per[i])}"><b class="bv">${shortAmt(per[i])}</b><i class="${i === 6 ? "now" : ""}" style="height:${Math.round((per[i] / max) * 78)}%"></i><span>${dayName(d)}</span>
+            ) => `<div class="bar" title="${escapeHtml(formatDate(d))}: ${money(per[i])}"><b class="bv">${formatNumber(per[i])}</b><i class="${i === 6 ? "now" : ""}" style="height:${Math.round((per[i] / max) * 78)}%"></i><span>${dayName(d)}</span>
       </div>`,
           )
           .join("")}</div>
@@ -145,7 +145,7 @@ async function dataHealthCard() {
     : `<span class="chip ok">${icon("check-lg")} Clean</span>`;
   return makeElement(`<div class="card">
       <h3>Data health ${chip}</h3>
-      <p class="muted u-fs12 u-m-0-0-6">Things that make the reports less reliable. Click a line to see the items.</p>
+      <p class="muted u-fs12 u-m-0-0-6 help">Things that make the reports less reliable. Click a line to see the items.</p>
       ${list.map(group).join("")}
       <style>.dh{border-top:1px solid #e5e7eb;padding:6px 0}.dh summary{cursor:pointer}.dhbody{max-height:260px;overflow:auto;margin-top:6px}</style>
     </div>`);

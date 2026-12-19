@@ -937,6 +937,69 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   gzip for text over 1 KB (cached per file version): a repeat page open downloads nothing instead of 6.7 MB (brand-data.js
   alone is 4.1 MB, 2.8 MB gzipped). 97 screens (counter + admin, both businesses) opened on a copy of the real books: no
   errors, each drawn in < 120 ms.
+- **Branches a person may see** (owner, 2026-12-19: "one branch must not see another branch's data, only the admin and the
+  accountant"): web accounts carry `users.branches` in Laravel (NULL = only the branch of the PC they work on, `["*"]` = all, else
+  codes; Admin is always all; nobody gives a branch they cannot see). Ticked in the user form (`umBranchBoxes`, owner-users.js).
+  The server enforces it: ipc.js hands every report `visibleDir()` = `branches.limitTo(branchDir, codes)` instead of the folder and
+  `storedFiles` leaves the rest out, so **a new report that reads other branches must take `visibleDir()`, never `branchDir`**.
+  A **role** has branches too (`roles.branches`, model `App\Models\Role`, ticked in the role form; owner, 2026-12-19): a person sees
+  the role's branches plus their own (`User::posBranches`; the user form shows the role's ticked and locked, `ownBranches` = the person's).
+  This PC's own books always show; on the head office only the ticked branches do. Screens: `seesBranch(code)`
+  (`meta.seesBranches`). Desktop PIN logins see all. Test: "each account sees only its own branch…" in `test/web.test.js`.
+- **Staff list** (owner, 2026-12-19): "Salary after advance" = `salaryDue` in staff.js, the same figures as the salary sheet
+  (`listStaff(...).due`, null for a manager); **Advance details** (`advanceDetailsModal`) lists each advance with date, time, method,
+  who entered it and the salary that cut it. Header buttons (`.obtn`) are filled with `--acc`. Day book rows show date + time.
+- **Khosa Traders has no branches** (owner, 2026-12-19): `hasBranches()` (core.js) is false while the admin views Khosa Traders, and
+  then there is no Branch list (business report, Day-end, Day book, Expenses by month), no "Send to branch" in Stock and no
+  Branches & group page; switch to The Pets Medic for it. A new branch choice on a screen must check it.
+- **Low stock in "Needs you today"** (owner, 2026-12-19): alerts.js names each product with what is left, per business, ahead of the
+  other warnings; level = the product's low alert, else `ui.lowStock` (5). Test `test/lowstock.test.js`.
+- **Simple admin screens** (owner, 2026-12-19: "no manual-like text, a beginner must be able to use it"): explanations on admin pages
+  carry the class `help` and stay hidden until **?** in the header (`toggleHelp`, core.js); figures, warnings and results never get it.
+  The counter is not affected. Keep new pages short: one toolbar, no sentence that repeats a heading. Day book = figures, money
+  table, entry list with icons (`dayBookHtml`, `dayMoneyHtml`, `dayEntryRow`). The dashboard opens on **Reports** (`oTab = "OwnerReport"`).
+- **One account in full** (owner, 2026-12-19): a name under Who owes / we owe or Customers & suppliers opens `partyAccount(id)`
+  (owner-custhistory.js): every bill, visit, payment and return with date, time and items, newest first. A bill paid in full has no
+  AR row, so `accountEntries` adds it from `appData`; bill − paid always adds up to the ledger balance. Who owes has Add customer / supplier.
+- **Statement with items** (owner, 2026-12-19): `partyLedgerModal` shows per entry the date, time, items with barcode
+  (= `products.code`), qty × price, "Bill / paid / on credit" of a part-paid bill, and totals (`stmtTotals`, reversals taken out). Item
+  data = `entryLines(r)`, HTML = `entryItems(r)` (counter.js), shared by the letterhead statement and the account pop-up; Excel has one row
+  per item; the Khosa Traders page (rpformat.js) prints `Name [barcode] ( qty@price )` and the time. Test: first step of `test/sales-steps.js`.
+- **Recently sold** (owner, 2026-12-19): with nothing typed, the Sale screen's table lists the items sold last (`recentSold`, each once,
+  newest first, reversed bills out), as many as reach the
+  bottom of the bill beside it (`fitRecent`). "Often sold" is gone.
+- **Amounts are never shortened** (owner, 2026-12-19): no "2k" / "1.2M" / "1.5L" anywhere, charts included; `shortAmt` is gone. Chart
+  margins follow the longest amount (`orAxisWidth`).
+- **Business report contents bar** (owner, 2026-12-19) scrolls away with the page; it is no longer sticky.
+- **Today's entries** (counter Today screen; owner, 2026-12-19): the latest 20 (`DAY_ROWS`); the full-screen button (`dayEntriesFull`) shows
+  every entry with a search and the 10 most sold items (`topSold`, by quantity, returns and reversals out, OPD items included).
+- **POS follows the admin's business switch, web only** (owner, 2026-12-19; changes the 0.2.24 rule for web accounts): `openPos` →
+  `setPosBiz(bizF)`, kept per browser tab in sessionStorage (`posBiz()`), only for accounts with admin pages. Cashiers, the desktop
+  app and the PC's `counter_business` are not affected; each business keeps its own half-typed bill (`posDrafts`).
+- **Returns without a receipt** (owner, 2026-12-19: the shop gives none): Return items (`askReturn`, `returnMatches` in counter.js) lists the
+  latest sales and finds one by item, barcode, customer, phone or day (a bill number still works). The return is still made from that sale, so the
+  price paid, the stock and the books stay right; a bill with nothing left to return is not listed.
+- **Signing in opens the POS for everyone** (owner, 2026-12-19; web accounts): `bindLaravelUser` starts on the counter, on the Sale screen; the
+  Dashboard button shows only for accounts with admin pages. A page reload stays where the person was. Exceptions: an account with no counter
+  screens, and the online head office (no counter), open the dashboard.
+- **Each business has its own roles, and their data never mixes** (owner, 2026-12-19; web accounts only): `roles.business` in Laravel
+  (`pets_medic` | `khosa_traders`; only Admin has none = sees both). `/pos/session` sends `business`; the server enforces it, not the menus:
+  - **Reading**: `src/db/bizscope.js` `openBooks(file, business)` = a read-only connection where temporary views with the tables' own names hold
+    only that business's rows. In ipc.js **every report must read from `books()`, never `db`** (and `oldBooks()` for the Retail Plus
+    history, which is Khosa Traders' only); branch files are opened the same way (`limitTo(dir, codes, business)`).
+  - **Changing**: `bizscope.check` runs before every action: the business named and every id sent must belong to the account. **A new `db:`
+    action needs a line in `ACTIONS` there** (as in access.js), else it is refused. What covers the whole PC (branch file, month close,
+    cut-off, updates…) is refused while the books hold the other business; the cash count and day close belong to the business the PC's counter
+    works for (one drawer), so the other business's cashier does not get that card (`meta.otherDrawer`).
+  - Screens: `onlyBusiness()` (core.js): no business switch, `meta.businessNames` has the one name. Users & roles: a role list per business,
+    the role form has a Business choice, Khosa Traders roles have no OPD / branches / transfers. Starting roles: Manager, Cashier (Pets Medic), Khosa
+    Traders Manager, Khosa Traders Cashier. Tests `test/twobusinesses.test.js` (asks every report for the other business), `test/access.test.js`, PosAccessTest.
+- **Data on this PC, 2026-12-19 (replaces the earlier data notes)**: at the owner's request the books were emptied for go-live: no
+  products, customers, suppliers, sales, advances or staff; only the branches, settings, the owner PIN and the web login `admin` remain.
+  No cut-off date is set. Old books: `backups\before_clean_start_2026-12-19-13-43-18` (original + verified copy) and
+  `backups\mysql_before_clean_start_2026-12-19.sql`. The read-only Retail Plus history was kept.
+  The owner's later test entries (customer hamza, product Nourvet, one bill) were removed the same day; backup
+  `backups\before_clean_start_2026-12-19-14-32-52`.
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test
   without Electron: `npm run ui-test` (headless Edge over CDP against `test/ui-serve.js`).
 

@@ -76,7 +76,7 @@ ownerPages.Combined = async (v) => {
   );
   v.appendChild(
     makeElement(`<div>
-      <div class="hint" id="cmbnote">${icon("info-circle")} Both businesses side by side, for the owner. Their books stay separate: nothing is posted or mixed here. To work in one business, open it below.</div>
+      <div class="hint help" id="cmbnote">${icon("info-circle")} Both businesses side by side, for the owner. Their books stay separate: nothing is posted or mixed here. To work in one business, open it below.</div>
       <div class="cmbcards" id="cmbcards">${data
         .map(
           (d) => `<div class="card cmbcard">
@@ -110,7 +110,7 @@ function openBusiness(k) {
 ownerPages.Alerts = (v) => {
   v.appendChild(
     makeElement(
-      `<div class="card"><div class="hint">Collections for <b>${escapeHtml(bizName(bizF))}</b>: who to call today and this week, what they promised, and the clean-up list. The counter sees the same list and notes each call. Nothing is posted.</div><div id="colbox" class="u-mt8"></div></div>`,
+      `<div class="card"><div class="hint help">Collections for <b>${escapeHtml(bizName(bizF))}</b>: who to call today and this week, what they promised, and the clean-up list. The counter sees the same list and notes each call. Nothing is posted.</div><div id="colbox" class="u-mt8"></div></div>`,
     ),
   );
   showCollections(document.getElementById("colbox"));
@@ -132,7 +132,7 @@ ownerPages.Group = async (v) => {
         .join("")}</div>`,
     ),
   );
-  if (grpTab === "all") return ownerPages.Combined(v);
+  if (grpTab === "all" && !onlyBusiness()) return ownerPages.Combined(v);
   const seq = renderSeq;
   const business = bizF;
   const strip = await syncStrip(business);

@@ -24,7 +24,7 @@ const stMoney = (v) => escapeHtml(currencySymbol()) + " " + stNumber(v);
 function stReport(name, head, rows, extra) {
   // Preserve product codes and labels verbatim, including numeric codes.
   const text =
-    /^(?:Code|Product|Customer|Phone|WhatsApp|Farm|Address|Business|Bank reference \/ TID|Into account|Branch|Note|Patient|Doctor|Services|Pay|Time|Entry|Source|Unit)$/;
+    /^(?:Code|Barcode|Item|Product|Customer|Phone|WhatsApp|Farm|Address|Business|Bank reference \/ TID|Into account|Branch|Note|Patient|Doctor|Services|Pay|Time|Entry|Source|Unit)$/;
   const data = rows.map((row) =>
     row.map((v, i) => (i === 0 || text.test(head[i]) ? v : asNumber(v))),
   );
@@ -156,7 +156,7 @@ window.cashFlowRun = async () => {
       <div style="flex:1 1 360px;max-width:520px">
         <div class="b">Why cash differs from profit</div>
         ${r.bridge.map(([l, v], i) => stLine(escapeHtml(l), v, i === r.bridge.length - 1 ? "tot" : "")).join("")}
-        <p class="muted u-fs11">Profit counts a sale when it is made and stock when it is sold. Cash counts money when it actually comes in or goes out. Credit sales, stock bought and supplier credit make the two differ.</p>
+        <p class="muted u-fs11 help">Profit counts a sale when it is made and stock when it is sold. Cash counts money when it actually comes in or goes out. Credit sales, stock bought and supplier credit make the two differ.</p>
       </div>
     </div>`;
 };
@@ -295,7 +295,7 @@ reportPages.expmonth = (box) => {
       <div class="row">
         <div class="fld sm"><label>Up to</label><input id="ext" type="date" value="${stDay || today()}" max="${today()}" onchange="exmRun()"></div>
         <div class="fld xs"><label>Months</label><input id="exn" type="number" value="${exmMonths}" onkeydown="if(event.key==='Enter')exmRun()" min="1" max="36"></div>
-        <div class="fld sm"><label>Branch</label><select id="exb" onchange="exmRun()"><option value="">All</option></select></div>
+        <div class="fld sm"${hasBranches() ? "" : " hidden"}><label>Branch</label><select id="exb" onchange="exmRun()"><option value="">All</option></select></div>
         <div class="fld xs u-self-end"><button class="btn sm" onclick="exmRun()">Show</button></div>
       </div>
       <div id="exo"></div></div>`;
@@ -348,6 +348,6 @@ window.exmRun = async () => {
         <tfoot><tr class="b"><td>Total</td>${r.monthTotals.map((v) => `<td class="n">${stNumber(v)}</td>`).join("")}<td class="n">${stNumber(r.total)}</td><td class="n">${stNumber(Math.round((100 * r.total) / r.months.length) / 100)}</td></tr></tfoot>
       </table>
     </div>
-    <p class="muted u-fs11">From the books, so reversals are already taken off and the totals match Profit & loss. <span class="neg b">Red</span> = a month well above that head's average.</p>`
+    <p class="muted u-fs11 help">From the books, so reversals are already taken off and the totals match Profit & loss. <span class="neg b">Red</span> = a month well above that head's average.</p>`
       : '<div class="empty">No expenses in these months.</div>');
 };

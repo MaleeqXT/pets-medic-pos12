@@ -118,7 +118,7 @@ function summaryScreen(v) {
           </div>
         </div>`),
     );
-  if (isToday && !closed) v.appendChild(cashCountCard(t));
+  if (isToday && !closed && !appData.meta.otherDrawer) v.appendChild(cashCountCard(t));
   if (isToday) {
     // Stock alerts: a sale is never blocked when stock shows 0 (deliveries are sometimes
     // entered late), but staff see what is running out so it can be ordered or entered.
@@ -195,6 +195,7 @@ function summaryScreen(v) {
     ),
   ].sort((a, b) => (b.x.time || "").localeCompare(a.x.time || ""));
 
+  const title = isToday ? "Today's entries" : "Entries of " + formatDate(d);
   // A reversal made on this day of an entry from an earlier day is a correction to that day.
   const origDate = (a) => (a.x.isReversal ? findEntry(a.table, a.x.refId)?.date : null);
   const corrections = acts.filter((a) => {
@@ -202,14 +203,8 @@ function summaryScreen(v) {
     return o && o < d;
   });
   const normal = acts.filter((a) => !corrections.includes(a));
-  const table = (list, showOrig) => `<div class="tablewrap">
-      <table>
-        <thead>
-          <tr><th>Time</th><th>Type</th><th>Detail</th><th>Pay</th><th class="n">Amount</th><th></th>
-          </tr>
-        </thead>
-        <tbody>
-    ${list
+  const entryRows = (list, showOrig) =>
+    list
       .map(
         (
           a,
@@ -218,18 +213,27 @@ function summaryScreen(v) {
       <td class="n ${a.amt < 0 ? "neg" : ""}">${formatNumber(a.amt)}</td><td>${revCell(a.table, a.x, a.type.toLowerCase())}</td>
           </tr>`,
       )
-      .join("")}</tbody>
-      </table>
-    </div>`;
+      .join("");
+  const table = (list, showOrig) =>
+    `<div class="tablewrap"><table><thead>${DAY_HEAD}</thead><tbody>${entryRows(list, showOrig)}</tbody></table></div>`;
+  dayEntries = {
+    title,
+    count: acts.length,
+    rows: entryRows(normal, false) + entryRows(corrections, true),
+    top: topSold(sales, opd),
+  };
   const c = makeElement(
     `<div class="scr">
-        <h3 class="u-m-0-0-8">${isToday ? "Today's entries" : "Entries of " + escapeHtml(d)}</h3>
+        <div class="sb u-mb8">
+          <h3 class="u-m0">${title}</h3>
+          ${acts.length ? `<div class="flex"><span class="muted">${normal.length > DAY_ROWS ? `Latest ${DAY_ROWS} of ${normal.length}` : `${normal.length} entries`}</span><button class="iconbtn" id="dayfull" title="Full screen: every entry and the most sold items" aria-label="Full screen" onclick="dayEntriesFull()">${icon("arrows-fullscreen")}</button></div>` : ""}
+        </div>
       </div>`,
   );
   c.appendChild(
     makeElement(
       normal.length
-        ? table(normal, false)
+        ? table(normal.slice(0, DAY_ROWS), false)
         : `<div class="empty">No entries${isToday ? " yet today" : " on this day"}.</div>`,
     ),
   );
@@ -242,6 +246,36 @@ function summaryScreen(v) {
       ),
     );
   v.appendChild(c);
+}
+// The Today screen lists the latest 20 entries; full screen shows them all (owner, 2026-12-19).
+const DAY_ROWS = 20;
+const DAY_HEAD =
+  '<tr><th>Time</th><th>Type</th><th>Detail</th><th>Pay</th><th class="n">Amount</th><th></th></tr>';
+let dayEntries = null; // what the full-screen view shows: set each time the screen is drawn
+// Products by quantity sold, returns and reversed bills taken out.
+function topSold(sales, opd, max = 10) {
+  const sold = new Map();
+  const lines = [...sales.flatMap((s) => s.lines || []), ...opd.flatMap((o) => o.products || [])];
+  for (const l of lines) {
+    const x = sold.get(l.productId) || { p: prod(l.productId), qty: 0, amount: 0 };
+    x.qty += l.qtyBase;
+    x.amount += l.amount;
+    sold.set(l.productId, x);
+  }
+  return [...sold.values()]
+    .filter((x) => x.p && !x.p.isService && x.qty > 0.0005)
+    .sort((a, b) => b.qty - a.qty || b.amount - a.amount)
+    .slice(0, max);
+}
+function dayEntriesFull() {
+  const { title, count, rows, top } = dayEntries;
+  fullList(title, "", DAY_HEAD, rows, `<span class="b">${count} entries</span>`);
+  if (!top.length) return;
+  const box = makeElement(`<div class="topsold" id="topsold">
+      <b>${icon("trophy")} Most sold</b>
+      ${top.map((x, i) => `<span class="chip">${i + 1}. ${escapeHtml(x.p.name)} <b>${formatQty(x.qty)} ${escapeHtml(x.p.unit || "PCS")}</b></span>`).join("")}
+    </div>`);
+  document.querySelector("#modal .fullwrap").before(box);
 }
 // Money taken in on a day, split by how it was paid, plus what was left on customers' accounts.
 // Sales and OPD count what was received; recoveries count in full. Returns net out.
@@ -638,7 +672,6 @@ function saleScreen(v) {
             </div>
             <div class="scroll" id="res"></div>
           </div>
-          <div class="often" id="often"></div>
           <div id="openord"></div>
         </section>
     <aside aria-label="${kt ? "Invoice" : "Bill"}">
@@ -700,8 +733,8 @@ function saleScreen(v) {
   drawPay();
   drawRes("");
   drawBill();
-  drawOften();
   drawOpenOrders();
+  fitRecent();
   const t = today(),
     todaySales = appData.sales.filter((s) => s.date === t && s.business === shownBusiness());
   if (todaySales.length) {
@@ -838,12 +871,55 @@ function matchP(qq) {
     .slice(0, 30)
     .map((x) => x[1]);
 }
+// The products sold last, newest first, each once: { p, when, id } (nothing typed in the search).
+function recentSold(max = 40) {
+  const seen = new Map();
+  const bills = appData.sales
+    .filter((s) => s.business === shownBusiness() && !s.isReturn && !s.isReversal && !s.reversedBy)
+    .sort(
+      (a, b) => (b.date + (b.time || "")).localeCompare(a.date + (a.time || "")) || b.id - a.id,
+    );
+  for (const s of bills) {
+    for (const l of s.lines || []) {
+      const p = prod(l.productId);
+      if (p && p.active !== false && !seen.has(p.id))
+        seen.set(p.id, {
+          p,
+          when:
+            (s.date === today() ? "today" : formatDate(s.date)) + " " + (s.time || "").slice(0, 5),
+        });
+      if (seen.size >= max) return [...seen.values()];
+    }
+  }
+  return [...seen.values()];
+}
+// The list reaches down to the bottom of the bill beside it, with as many recent items as fit
+// (at least five). On a phone the bill is below the list, so it stays short.
+function fitRecent() {
+  const res = document.getElementById("res");
+  if (!res) return;
+  const rows = [...res.querySelectorAll(".rtr.recent")],
+    section = res.closest("section"),
+    box = res.closest(".restable"),
+    bottom = (e) => e.getBoundingClientRect().bottom;
+  box.style.minHeight = "";
+  res.classList.toggle("fit", rows.length > 0);
+  rows.forEach((r) => (r.hidden = false));
+  const phone = innerWidth <= 900,
+    end = bottom(section.parentElement.querySelector("aside"));
+  for (let i = rows.length - 1; i >= 5 && (phone || bottom(section) > end); i--)
+    rows[i].hidden = true;
+  if (!phone && bottom(section) < end)
+    box.style.minHeight = box.offsetHeight + end - bottom(section) + "px";
+}
+window.addEventListener("resize", () => setTimeout(fitRecent, 60));
 let resHi = 0; // which search result Enter adds (moved with ↑ ↓)
 function drawRes(qq) {
   const b = document.getElementById("res");
   if (!b) return;
-  const list = matchP(qq);
-  if (!qq) {
+  const recent = qq ? [] : recentSold();
+  const list = qq ? matchP(qq) : recent.map((x) => x.p);
+  if (!qq && !list.length) {
     b.innerHTML = `<div class="empty">Type a product name or code, or scan the barcode. F2 brings you back here from any screen.</div>`;
     return;
   }
@@ -853,38 +929,22 @@ function drawRes(qq) {
   }
   // Company only matters to Khosa Traders (many makers of the same vaccine).
   const company = (p) => (isKT() ? `<span class="co">${escapeHtml(p.company || "")}</span>` : "");
-  b.innerHTML = list
-    .map((p, i) => {
-      const st = p.isService ? '<span class="muted">service</span>' : formatQty(p.qty);
-      const w =
-        !p.isService && p.qty <= 0
-          ? ' <span class="chip danger">out</span>'
-          : !p.isService && p.qty <= lowOf(p)
-            ? ' <span class="chip warn">low</span>'
-            : "";
-      return `<div class="rtr ${i === resHi ? "hot" : ""}" onclick="addToBill(${p.id})"><span class="cd">${escapeHtml(p.code)}</span><span class="nm">${escapeHtml(p.name)}${p.sellByWeight ? ' <span class="chip">by weight</span>' : ""}</span>${company(p)}<span class="un">${escapeHtml(p.isService ? "" : p.unit || "PCS")}</span><span class="n">${st}${w}</span><span class="n b">${formatNumber(p.retail)}</span>
+  b.innerHTML =
+    (qq ? "" : '<div class="rcap">Recently sold · click to add</div>') +
+    list
+      .map((p, i) => {
+        const st = p.isService ? '<span class="muted">service</span>' : formatQty(p.qty);
+        const w =
+          !p.isService && p.qty <= 0
+            ? ' <span class="chip danger">out</span>'
+            : !p.isService && p.qty <= lowOf(p)
+              ? ' <span class="chip warn">low</span>'
+              : "";
+        return `<div class="rtr ${qq ? (i === resHi ? "hot" : "") : "recent"}" onclick="addToBill(${p.id})"><span class="cd">${escapeHtml(p.code)}</span><span class="nm">${escapeHtml(p.name)}${p.sellByWeight ? ' <span class="chip">by weight</span>' : ""}${qq ? "" : ` <small class="sold">${recent[i].when}</small>`}</span>${company(p)}<span class="un">${escapeHtml(p.isService ? "" : p.unit || "PCS")}</span><span class="n">${st}${w}</span><span class="n b">${formatNumber(p.retail)}</span>
         </div>`;
-    })
-    .join("");
-}
-// The products this counter sold most often in the last 30 days, one tap to add.
-function drawOften() {
-  const b = document.getElementById("often");
-  if (!b) return;
-  const since = addDays(today(), -30),
-    n = new Map();
-  for (const s of appData.sales)
-    if (s.business === shownBusiness() && s.date >= since && !s.isReturn && !s.isReversal)
-      for (const l of s.lines || []) n.set(l.productId, (n.get(l.productId) || 0) + 1);
-  const top = [...n.entries()]
-    .sort((a, c) => c[1] - a[1])
-    .map((x) => prod(x[0]))
-    .filter((p) => p && p.active !== false)
-    .slice(0, 6);
-  b.innerHTML = top.length
-    ? `<span class="muted">Often sold:</span>` +
-      top.map((p) => `<button onclick="addToBill(${p.id})">${escapeHtml(p.name)}</button>`).join("")
-    : "";
+      })
+      .join("");
+  fitRecent();
 }
 function addToBill(id) {
   const p = prod(id);
@@ -999,6 +1059,7 @@ function drawBill() {
   document.getElementById("bcount").textContent = bill.lines.length;
   drawCust();
   updateBillTotal();
+  fitRecent(); // the bill grew or shrank
 }
 function stepQ(i, d) {
   bill.lines[i].qty = Math.max(0, (bill.lines[i].qty || 0) + d);
@@ -1262,18 +1323,91 @@ function saleActions(s) {
   const t = s.table || "sales";
   return `${revCell("sales", s, "sale")}${canReturn ? ` <button class="link" onclick="returnModal(${s.id})">${icon("arrow-return-left")} return</button>` : ""}${s.isReversal && !s.isReturn ? "" : ` <button class="rcpt" title="Show and print the receipt" onclick="previewReceipt('${t}',${s.id})">${RCPT}</button>`}`;
 }
-function askReturn() {
+// The shop gives no receipts (owner, 2026-12-19), so nobody knows a bill number: the sale is found
+// by what came back, who bought it or the day. Bills from before stay the base of every return,
+// so the price given back is the price that was paid.
+const RETURN_ROWS = 50;
+function returnMatches(text, day) {
+  const q = text.trim().toLowerCase();
+  const digits = q.replace(/\D/g, "");
+  const found = [];
+  const bills = appData.sales
+    .filter(
+      (s) =>
+        s.business === billBiz() &&
+        !s.isReturn &&
+        !s.isReversal &&
+        !s.reversedBy &&
+        (!day || s.date === day),
+    )
+    .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time) || b.id - a.id);
+  for (const s of bills) {
+    const c = party(s.customerId);
+    const items = s.lines.filter((l) => {
+      const p = prod(l.productId);
+      return q && p && (p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q));
+    });
+    const who =
+      (c?.name || "walk-in").toLowerCase().includes(q) ||
+      (digits.length >= 4 && (c?.phone || "").replace(/\D/g, "").includes(digits));
+    if (q && !items.length && !who && q.replace("#", "") !== String(s.id)) continue;
+    const left = returnableLines(s, appData.sales, "saleLineId", "qtyBase").filter(
+      (l) => l.left > 0,
+    );
+    if (!left.length) continue; // everything on it came back already
+    const hit = left.find((l) => items.some((x) => x.lineId === l.lineId));
+    if (items.length && !hit && !who) continue;
+    found.push({ s, left, hit });
+    if (found.length > RETURN_ROWS) break;
+  }
+  return found;
+}
+let returnSearch = { text: "", day: "" }; // kept while going back from a sale to the list
+function askReturn(keep) {
+  if (!keep) returnSearch = { text: "", day: "" };
   openModal(`<h3>${icon("arrow-return-left")} Return items</h3>
-    <p class="muted u-fs12">Enter the bill number from the customer's receipt (or use ${icon("arrow-return-left")} in today's list).</p>
     <div class="row">
-      <div class="fld sm"><label>Bill #</label><input id="rbill" type="number" onkeydown="if(event.key==='Enter')returnModal(+this.value)"></div>
-      <div class="fld xs u-self-end"><button class="btn" onclick="returnModal(+document.getElementById('rbill').value)">Open</button>
-      </div>
-    </div>`);
-  setTimeout(() => document.getElementById("rbill")?.focus(), 50);
+      <div class="fld"><label for="rfind">Which item came back, or who bought it?</label><input id="rfind" type="search" autocomplete="off" placeholder="Item name, barcode, customer or phone" value="${escapeHtml(returnSearch.text)}" oninput="drawReturns()" onkeydown="if(event.key==='Enter')document.querySelector('#rlist button')?.click()"></div>
+      <div class="fld sm"><label for="rday">Day sold (if known)</label><input id="rday" type="date" max="${today()}" value="${returnSearch.day}" oninput="drawReturns()"></div>
+    </div>
+    <div class="tablewrap u-mt10" style="max-height:52vh" id="rlist"></div>`);
+  document.getElementById("modal").classList.add("wide");
+  drawReturns();
+  setTimeout(() => document.getElementById("rfind")?.focus(), 50);
+}
+function drawReturns() {
+  const text = document.getElementById("rfind").value,
+    day = document.getElementById("rday").value;
+  returnSearch = { text, day };
+  const all = returnMatches(text, day),
+    list = all.slice(0, RETURN_ROWS);
+  const row = ({ s, left, hit }) => {
+    const c = party(s.customerId);
+    // the item searched for comes first
+    const items = [...left].sort((a, b) => (b === hit) - (a === hit));
+    const name = (l) =>
+      `${escapeHtml(prod(l.productId)?.name || "")} <span class="muted">× ${formatQty(l.left)}</span>`;
+    return `<tr>
+        <td class="u-nowrap">${s.date === today() ? "Today" : escapeHtml(formatDate(s.date))}<div class="muted u-fs11">${escapeHtml(s.time)}</div></td>
+        <td>${escapeHtml(c?.name || "Walk-in")}</td>
+        <td>${items
+          .slice(0, 4)
+          .map((l) => (l === hit ? `<b>${name(l)}</b>` : name(l)))
+          .join(", ")}${items.length > 4 ? ` and ${items.length - 4} more` : ""}</td>
+        <td class="n">${money(s.total)}</td>
+        <td class="n"><button class="btn sm" onclick="returnModal(${s.id}, ${hit ? hit.lineId : 0}, true)">Return</button></td>
+      </tr>`;
+  };
+  document.getElementById("rlist").innerHTML = list.length
+    ? `<table>
+        <thead><tr><th>Sold</th><th>Customer</th><th>Items</th><th class="n">Bill total</th><th></th></tr></thead>
+        <tbody>${list.map(row).join("")}</tbody>
+      </table>${all.length > list.length ? `<p class="muted u-fs12">The latest ${RETURN_ROWS} sales. Type the item or choose the day to find an older one.</p>` : ""}`
+    : `<div class="empty">${text || day ? "No sale found. Try another name, or clear the day." : "No sales yet."}</div>`;
 }
 let saleReturnDraft = null;
-function returnModal(id) {
+// lineId = the item that was searched for: its quantity starts at 1. fromList = opened from the search.
+function returnModal(id, lineId = 0, fromList = false) {
   const s = appData.sales.find((x) => x.business === billBiz() && !x.isReturn && x.id === id);
   if (!s) {
     toast(`Bill #${id || "?"} not found`);
@@ -1297,6 +1431,8 @@ function returnModal(id) {
       back: 0,
     })),
   };
+  const came = saleReturnDraft.lines.find((l) => lineId && l.lineId === lineId);
+  if (came) came.back = Math.min(1, came.left);
   if (!saleReturnDraft.lines.some((l) => l.left > 0)) {
     toast(`Everything on bill #${id} has already been returned`);
     return;
@@ -1321,7 +1457,7 @@ function returnModal(id) {
             (
               l,
               i,
-            ) => `<tr${l.left > 0 ? "" : ' class="muted"'}><td>${escapeHtml(prod(l.productId)?.name || "")}</td><td class="n">${formatQty(l.qtyBase)}</td><td class="n">${formatQty(l.left)}</td><td class="n">${formatNumber(l.unit)}</td><td class="n">${l.left > 0 ? `<input class="rq" type="number" min="0" max="${l.left}" step="any" value="0" style="width:80px;text-align:right" oninput="saleReturnDraft.lines[${i}].back=+this.value||0;rtnTot()">` : "—"}</td>
+            ) => `<tr${l.left > 0 ? "" : ' class="muted"'}><td>${escapeHtml(prod(l.productId)?.name || "")}</td><td class="n">${formatQty(l.qtyBase)}</td><td class="n">${formatQty(l.left)}</td><td class="n">${formatNumber(l.unit)}</td><td class="n">${l.left > 0 ? `<input class="rq" type="number" min="0" max="${l.left}" step="any" value="${l.back}" style="width:80px;text-align:right" oninput="saleReturnDraft.lines[${i}].back=+this.value||0;rtnTot()">` : "—"}</td>
       </tr>`,
           )
           .join("")}</tbody>
@@ -1335,10 +1471,11 @@ function returnModal(id) {
       <div class="fld"><label>Reason (required)</label><input id="rwhy" placeholder="e.g. wrong size, damaged, expired"></div>
     </div>
     <div class="sb u-mt12"><span class="muted u-fs11">Stock comes back. The original bill stays as it was.</span>
-      <div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveReturn()">Save return</button>
+      <div class="flex">${fromList ? `<button class="btn sec" onclick="askReturn(true)">Back</button>` : `<button class="btn sec" onclick="closeModal()">Cancel</button>`}<button class="btn" onclick="saveReturn()">Save return</button>
       </div>
     </div>`);
-  setTimeout(() => document.querySelector("#modal .rq")?.focus(), 50);
+  rtnTot();
+  setTimeout(() => document.querySelector(came ? "#rwhy" : "#modal .rq")?.focus(), 50);
 }
 function rtnTot() {
   const t =
@@ -2165,7 +2302,7 @@ async function recoveryScreen(v) {
 
   const pick = page
     ? `<input type="hidden" id="rc" value="${open.id}">`
-    : `<div class="fld"><label for="rc">Customer</label><select id="rc" data-search onchange="rcBal()"><option value="">${eligible.length ? "Choose a customer" : "No active customers"}</option>${eligible
+    : `<div class="fld"><div class="lblrow"><label for="rc">Customer</label><button class="link" id="rcnew" onclick="newRecoveryCustomer()">+ New customer</button></div><select id="rc" data-search onchange="rcBal()"><option value="">${eligible.length ? "Choose a customer" : "No active customers"}</option>${eligible
         .slice()
         .sort((a, b) => (b.balance > 0) - (a.balance > 0) || a.name.localeCompare(b.name))
         .map(
@@ -2173,7 +2310,6 @@ async function recoveryScreen(v) {
             `<option value="${c.id}">${escapeHtml(c.name)} — ${c.balance > 0 ? "owes " + stMoney(c.balance) : c.balance < 0 ? "advance " + stMoney(-c.balance) : "no balance"}</option>`,
         )
         .join("")}</select>
-          ${eligible.length ? "" : '<button class="link" onclick="newRecoveryCustomer()">+ New customer</button>'}
           </div>`;
   const head = page
     ? `<div class="scrh">
@@ -2204,9 +2340,9 @@ async function recoveryScreen(v) {
           </div>
         </div>
         <div class="row">
-          <div class="fld xs"><label>Discount</label><input id="rd" type="number" placeholder="0" title="Discount given to settle the balance"></div>
+          <div class="fld sm"><label>Discount</label><input id="rd" type="number" placeholder="0" title="Discount given to settle the balance"></div>
           <div class="fld"><label>Note</label><input id="rn"></div>
-          <div class="fld xs u-self-end"><button class="btn r" id="rcSave" onclick="saveRecovery()">${icon("floppy")} Save</button>
+          <div class="fld sm u-self-end"><button class="btn r savefull" id="rcSave" onclick="saveRecovery()">${icon("floppy")} Save</button>
           </div>
         </div>
         <div id="rbank"></div>
@@ -2442,44 +2578,66 @@ async function loadRecStatement(id) {
   buttons.innerHTML = `<button class="btn sm" onclick="statementPdf(${+id})">${icon("filetype-pdf")} PDF</button><button class="btn sm sec" onclick="statementPicture(${+id})">${icon("image")} Save as picture</button><button class="btn sm sec" onclick="printStatement(${+id},'','')">${icon("printer")} Print</button><button class="btn sm sec" onclick="reminderModal('balance',${+id})">${icon("chat-dots")} Reminder</button>`;
 }
 
+// The saved record behind a statement line (a bill, return or visit), if this screen holds it.
+function entryDoc(r) {
+  if (r.refTable === "sales" || r.refTable === "sale_returns")
+    return appData.sales.find((x) => x.id === r.refId && (x.table || "sales") === r.refTable);
+  return r.refTable === "opd" ? appData.opd.find((x) => x.id === r.refId) : null;
+}
+// The products and services on a statement line. code = the barcode / code the item is sold by.
+function entryLines(r) {
+  const doc = entryDoc(r);
+  if (!doc) return [];
+  const product = (l) => ({
+    name: prod(l.productId)?.name || "?",
+    code: prod(l.productId)?.code || "",
+    qty: Math.abs(l.qtyBase),
+    price: l.price,
+    amount: Math.abs(l.amount),
+  });
+  if (r.refTable !== "opd") return doc.lines.map(product);
+  const service = (x) => ({
+    name: x.name,
+    code: "",
+    qty: 1,
+    price: Math.abs(x.fee),
+    amount: Math.abs(x.fee),
+  });
+  return [...doc.services.map(service), ...doc.products.map(product)];
+}
 // What a statement line was: the products on a bill, or how a payment came in.
 function entryItems(r) {
-  const item = (name, q, price, amount) =>
-    `<div class="it"><span>${escapeHtml(name)}</span><span class="q">${formatQty(q)} × ${formatNumber(price)} = ${formatNumber(amount)}</span></div>`;
-  const note = r.note ? `<div class="it-note">${escapeHtml(r.note)}</div>` : "";
+  const line = (text) => `<div class="it-note">${text}</div>`;
+  const note = r.note ? line(escapeHtml(r.note)) : "";
   // an old Retail Plus entry: its items are already written out, one per line
   if (r.old && r.lines && r.lines.length)
     return r.lines.map((l) => `<div class="it"><span>${escapeHtml(l)}</span></div>`).join("");
-  if (r.refTable === "sales" || r.refTable === "sale_returns") {
-    const s = appData.sales.find((x) => x.id === r.refId && (x.table || "sales") === r.refTable);
-    if (s)
-      return (
-        s.lines
-          .map((l) =>
-            item(prod(l.productId)?.name || "?", Math.abs(l.qtyBase), l.price, Math.abs(l.amount)),
+  const doc = entryDoc(r);
+  if (doc) {
+    const owed = Math.abs(doc.total) - Math.abs(doc.paid);
+    return (
+      entryLines(r)
+        .map(
+          (l) =>
+            `<div class="it"><span>${escapeHtml(l.name)}${l.code ? ` <small class="bc">Barcode ${escapeHtml(l.code)}</small>` : ""}</span><span class="q">${formatQty(l.qty)} × ${formatNumber(l.price)} = ${formatNumber(l.amount)}</span></div>`,
+        )
+        .join("") +
+      (doc.discount ? line(`Bill discount ${formatNumber(doc.discount)}`) : "") +
+      (doc.paid && owed > 0.005
+        ? line(
+            `Bill ${formatNumber(Math.abs(doc.total))}, paid ${formatNumber(Math.abs(doc.paid))}, on credit ${formatNumber(owed)}`,
           )
-          .join("") +
-        (s.discount ? `<div class="it-note">Bill discount ${formatNumber(s.discount)}</div>` : "") +
-        note
-      );
-  }
-  if (r.refTable === "opd") {
-    const o = appData.opd.find((x) => x.id === r.refId);
-    if (o)
-      return (
-        o.services.map((x) => item(x.name, 1, Math.abs(x.fee), Math.abs(x.fee))).join("") +
-        o.products
-          .map((l) =>
-            item(prod(l.productId)?.name || "?", Math.abs(l.qtyBase), l.price, Math.abs(l.amount)),
-          )
-          .join("") +
-        note
-      );
+        : "") +
+      note
+    );
   }
   if (r.refTable === "payments") {
     const p = appData.payments.find((x) => x.id === r.refId);
     if (p)
-      return `<div class="it-note">${escapeHtml([p.mop, p.bankRef, p.note].filter(Boolean).join(" · "))}${p.discount ? " · discount " + formatNumber(p.discount) : ""}</div>`;
+      return line(
+        escapeHtml([p.mop, p.bankRef, p.note].filter(Boolean).join(" · ")) +
+          (p.discount ? " · discount " + formatNumber(p.discount) : ""),
+      );
   }
   return note;
 }

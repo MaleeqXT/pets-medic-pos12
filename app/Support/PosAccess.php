@@ -2,9 +2,10 @@
 
 namespace App\Support;
 
+use App\Models\Role;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
-use Spatie\Permission\Models\Role;
 
 /**
  * What a POS account may be allowed to do. The list is shared with the POS server,
@@ -15,7 +16,10 @@ class PosAccess
     /** The Admin role always has every permission and cannot be changed or deleted. */
     public const ADMIN = 'Admin';
 
-    /** @return array{groups: list<array<string, mixed>>, defaultRoles: array<string, list<string>>} */
+    /** Khosa Traders and The Pets Medic each have their own roles (owner, 2026-12-19). */
+    public const BUSINESSES = ['pets_medic', 'khosa_traders'];
+
+    /** @return array{groups: list<array<string, mixed>>, defaultRoles: array<string, array{business: string, permissions: list<string>}>} */
     public static function catalog(): array
     {
         static $catalog;
@@ -39,10 +43,13 @@ class PosAccess
             Permission::findOrCreate($name, 'web');
         }
         Role::findOrCreate(self::ADMIN, 'web');
-        foreach (self::catalog()['defaultRoles'] as $name => $permissions) {
+        foreach (self::catalog()['defaultRoles'] as $name => $start) {
             $role = Role::findOrCreate($name, 'web');
             if ($role->wasRecentlyCreated) {
-                $role->syncPermissions($permissions);
+                if (Schema::hasColumn('roles', 'business')) { // not yet, while the first migrations run
+                    $role->update(['business' => $start['business']]);
+                }
+                $role->syncPermissions($start['permissions']);
             }
         }
     }

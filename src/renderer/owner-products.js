@@ -30,7 +30,7 @@ function productViews(v) {
     makeElement(
       `<div class="pills u-mb10">${[
         ["list", "Product list"],
-        ["sheet", "Price sheet (edit like Excel)"],
+        ["sheet", "Price sheet"],
         ["fields", "Own fields"],
         ["log", "Change log"],
       ]
@@ -56,7 +56,7 @@ ownerPages.Products = (v) => {
           <h3>${prRemoved ? "Removed products" : "Products"} (${prRemoved ? removed : all.length - removed})</h3>
           <div class="flex wrap">${removed ? `<button class="btn sm sec" id="prremoved" onclick="prRemoved=!prRemoved;render()">${prRemoved ? "Back to the list" : `Removed (${removed})`}</button>` : ""}<button class="btn sm sec" onclick="dlTemplate()">${icon("download")} Template</button><button class="btn sm sec" onclick="document.getElementById('xin').click()">${icon("upload")} Upload Excel</button><button class="btn sm" id="prnew" onclick="editProduct()">${icon("plus-lg")} Add product</button><input type="file" id="xin" accept=".xlsx,.xls,.csv" style="display:none" onchange="uploadXls(event)"></div>
         </div>
-        <div class="hint">Download the template (your products pre-filled), edit in Excel keeping the column names, upload back — matching codes update, new codes add. <b>business</b> = PM or KT. <b>opening_stock</b> + <b>cost</b> are used only for a product that has no stock yet. <b>The unit decides:</b> prices and cost are for ONE unit, stock is a number of units. Unit <b>KG</b> = price per kg, stock in kg, sold by weight. <b>PCS</b> = per piece. <b>VIAL</b> = per vial. The rules are on the template's first sheet.</div>
+        <div class="hint help">Download the template (your products pre-filled), edit in Excel keeping the column names, upload back — matching codes update, new codes add. <b>business</b> = PM or KT. <b>opening_stock</b> + <b>cost</b> are used only for a product that has no stock yet. <b>The unit decides:</b> prices and cost are for ONE unit, stock is a number of units. Unit <b>KG</b> = price per kg, stock in kg, sold by weight. <b>PCS</b> = per piece. <b>VIAL</b> = per vial. The rules are on the template's first sheet.</div>
         ${productFilters(all)}
         <div id="ptb"></div>
       </div>`),
@@ -153,7 +153,7 @@ function editProduct(id) {
     p.avgCost > 0 ? Math.round(p.avgCost * (1 + (appData.settings.retailMarkup || 0) / 100)) : 0;
   openModal(`<h3>${id ? "Edit" : "New"} product</h3>
     <div class="row">
-      <div class="fld sm"><label>Code</label><input id="fid" value="${escapeHtml(p.code)}" placeholder="auto"></div>
+      <div class="fld sm"><label>Barcode / code</label><input id="fid" value="${escapeHtml(p.code)}" placeholder="scan, or leave for auto"></div>
       <div class="fld"><label>Name</label><input id="fn" value="${escapeHtml(p.name)}"></div>
     </div>
     <div class="row u-mt6">
@@ -457,7 +457,7 @@ ownerPages.Parties = (v) => {
             <h3>${ptRemoved ? "Removed " + what : what === "customers" ? "Customers" : "Suppliers"} (${ptRemoved ? removed : all.length - removed})</h3>
             <div class="flex wrap">${removed ? `<button class="btn sm sec" id="ptremoved" onclick="ptRemoved=!ptRemoved;render()">${ptRemoved ? "Back to the list" : `Removed (${removed})`}</button>` : ""}<button class="btn sm sec" onclick="dlPartyTemplate()">${icon("download")} Template</button><button class="btn sm sec" onclick="document.getElementById('pin2').click()">${icon("upload")} Upload Excel</button><button class="btn sm" id="ptnew" onclick="newParty()">${icon("plus-lg")} Add ${ptSub}</button><input type="file" id="pin2" accept=".xlsx,.xls,.csv" style="display:none" onchange="uploadXls(event,'importParties')"></div>
           </div>
-          <details class="hint"><summary>How the Excel template works</summary>The template has the same fields as the form: <b>name, type</b> (customer / supplier), <b>business</b> (PM / KT), phone, whatsapp (blank = phone), farm_name, address, notes, credit_limit, <b>opening_balance</b> (customer: owes us; supplier: we owe; negative = advance), and contact1_name / role / phone for other contacts. Khosa Traders customers need farm name, address and WhatsApp. Filled cells update an existing account; blank cells leave it as it is. Opening balances apply to new accounts only and are dated at the cut-off.</details>
+          <details class="hint help"><summary>How the Excel template works</summary>The template has the same fields as the form: <b>name, type</b> (customer / supplier), <b>business</b> (PM / KT), phone, whatsapp (blank = phone), farm_name, address, notes, credit_limit, <b>opening_balance</b> (customer: owes us; supplier: we owe; negative = advance), and contact1_name / role / phone for other contacts. Khosa Traders customers need farm name, address and WhatsApp. Filled cells update an existing account; blank cells leave it as it is. Opening balances apply to new accounts only and are dated at the cut-off.</details>
           <input id="ptsearch" type="search" class="u-mt8 u-mb8" placeholder="Search name, phone, address…" value="${escapeHtml(ptSearch)}" oninput="ptSearch=this.value;drawParties()">
           <div id="ptb2"></div>
         </div>
@@ -501,7 +501,7 @@ function drawParties() {
           <tbody>${list
             .map(
               (p) => `<tr data-id="${p.id}">
-            <td class="b">${escapeHtml(p.name)}${p.farmName ? ` <span class="muted">${escapeHtml(p.farmName)}</span>` : ""}</td>
+            <td class="b"><button type="button" class="link agname" title="Everything on this account" onclick="partyAccount(${p.id})">${escapeHtml(p.name)}</button>${p.farmName ? ` <span class="muted">${escapeHtml(p.farmName)}</span>` : ""}</td>
             <td data-l="Phone">${escapeHtml(p.phone || "")}</td>
             <td data-l="Address">${escapeHtml(p.address || "")}</td>
             <td data-l="Balance" class="n"><span>${balance(p)}</span></td>

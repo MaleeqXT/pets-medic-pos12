@@ -563,12 +563,12 @@ function vouchersScreen(v) {
   const opt = (list, sel) =>
     list.map((m) => `<option ${m === sel ? "selected" : ""}>${escapeHtml(m)}</option>`).join("");
   const forms = {
-    cashout: `<div class="hint">Money taken <b>out of the till</b>. It is not an expense: it moves to the safe or bank, to the owner, or to ${escapeHtml(bizName(other))}. The slip prints for signatures.</div>
+    cashout: `<div class="hint">Money taken <b>out of the till</b>. It is not an expense: it moves to the safe or bank, to the owner${other ? `, or to ${escapeHtml(bizName(other))}` : ""}. The slip prints for signatures.</div>
       <div class="row">
         <div class="fld sm"><label>From</label><select id="vfrom">${opt(moneyModes(), "Cash")}</select>
         </div>
         <div class="fld"><label>Going to</label><select id="vdest" onchange="document.getElementById('vtob').style.display=this.value==='other_business'?'':'none'">
-        <option value="Safe">Safe (kept at the shop)</option><option value="Bank">Bank deposit</option><option value="drawings">Owner took it (home / personal)</option><option value="other_business">${escapeHtml(bizName(other))}</option></select>
+        <option value="Safe">Safe (kept at the shop)</option><option value="Bank">Bank deposit</option><option value="drawings">Owner took it (home / personal)</option>${other ? `<option value="other_business">${escapeHtml(bizName(other))}</option>` : ""}</select>
         </div>
         <div class="fld sm" id="vtob" style="display:none"><label>Into their</label><select id="vto2">${opt(moneyModes(), "Cash")}</select>
         </div>
@@ -748,7 +748,7 @@ function transfersScreen(v) {
           <div class="fld xs u-self-end"><button class="btn" id="trsend" onclick="sendTransfer()">${icon("truck")} Send</button>
           </div>
         </div>
-        <div class="hint u-mt6">After sending: save the transfer file (or WhatsApp it) and print the delivery note to go with the goods. The other branch opens the file with <b>Receive stock from a branch</b>.</div>
+        <div class="hint u-mt6">After sending: save the transfer file (or WhatsApp it) to the other branch.<span class="help"> Print the delivery note to go with the goods. The other branch opens the file with <b>Receive stock from a branch</b>.</span></div>
       </div>`),
   );
   document.querySelectorAll("#trto button").forEach(

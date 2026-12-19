@@ -80,8 +80,17 @@ module.exports = [
     await a.wait(()=>document.querySelector('#modalbg.show'));
     closeModal();
     a.el('[onclick="askReturn()"]').click();
-    a.input('#rbill',sale.id);
-    a.el('#modal button[onclick^="returnModal"]').click();
+    // no receipt: the sale is found by the item, the customer or the day
+    const rows=()=>[...document.querySelectorAll('#rlist tbody tr')];
+    const open=()=>a.el('#rlist button[onclick^="returnModal('+sale.id+',"]');
+    if(!rows().length) throw Error('recent sales not listed');
+    a.input('#rfind','no such thing'); if(rows().length) throw Error('found nothing?');
+    a.input('#rfind','POS-UI'); open();
+    a.input('#rday',addDays(today(),-400)); if(rows().length) throw Error('day');
+    a.input('#rday',''); a.input('#rfind',prod(sale.lines[0].productId).name.toUpperCase()); open().click();
+    if(a.el('#modal .rq').value!=='1' || !/105/.test(a.el('#rtot').textContent)) throw Error('the item found starts at 1');
+    a.el('#modal [onclick="askReturn(true)"]').click();
+    if(!a.el('#rfind').value) throw Error('search lost'); open().click();
     a.input('#modal .rq','2');
     a.input('#rwhy','POS test return');
     const stock = prod(sale.lines[0].productId).qty;
@@ -413,6 +422,29 @@ module.exports = [
       to_branch: { id: 1, name: 'Satellite Town' },
       lines: [{ code: 'POS-UI', name: 'POS click audit', qty: 25, cost: 0, unit: 'PCS' }],
     },
+  ],
+  [
+    'POS Today: 20 entries on the screen, all of them and the most sold items in full screen',
+    `
+    const a=posCheck;
+    const keep=appData.sales, p=appData.products.find(x=>x.code==='POS-UI');
+    const bill=(id,qty,more={})=>({id,date:today(),time:'10:'+String(id%60).padStart(2,'0'),customerId:null,business:'pets_medic',
+      lines:[{productId:p.id,qtyBase:qty,price:10,disc:0,amount:10*qty}],subtotal:10*qty,discount:0,total:10*qty,paid:10*qty,mop:'Cash',note:'',...more});
+    appData.sales=[...Array(30)].map((_,i)=>bill(90001+i,2)).concat(bill(90040,-5,{isReturn:true,table:'sale_returns'}));
+    const want=55+appData.opd.filter(s=>s.date===today()&&s.business==='pets_medic')
+      .flatMap(s=>[...(s.lines||[]),...(s.products||[])]).filter(l=>l.productId===p.id).reduce((t,l)=>t+l.qtyBase,0);
+    openCounter('summary'); render();
+    const btn=a.el('#dayfull'), card=btn.closest('.scr');
+    const shown=card.querySelectorAll('tbody tr').length;
+    btn.click();
+    const all=document.querySelectorAll('#flt tbody tr').length, top=a.el('#topsold').innerText;
+    const total=+a.el('#modal').innerText.match(/(\\d+) entries/)[1];
+    a.input('#flq','return'); const found=[...document.querySelectorAll('#flt tbody tr')].filter(r=>!r.hidden).length;
+    closeModal(); appData.sales=keep; render();
+    if(shown!==20) throw Error('shown '+shown);
+    if(all!==total||all<31) throw Error('full screen '+all+' of '+total);
+    if(!top.replace(/\\s+/g,' ').includes(p.name+' '+formatQty(want)+' ')) throw Error('most sold '+want+' '+top.replace(/\\s+/g,' '));
+    return found===1;`,
   ],
   [
     'POS Today: date navigation, period report, counted drawer and day closing',

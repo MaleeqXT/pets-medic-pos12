@@ -233,7 +233,7 @@ test('Khosa Traders statement is the Customer Ledger page; Pets Medic keeps its 
     'Document Details',
     'Closing Balance',
     'Green Farm',
-    'ND vaccine ( 1@1,000 )',
+    'ND vaccine [V1] ( 1@1,000 )', // the item's barcode / code in front of quantity and price
     'Customer Receipt Voucher',
   ])
     assert.ok(html.includes(s), s);

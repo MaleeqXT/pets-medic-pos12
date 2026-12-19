@@ -2,6 +2,43 @@
 // node test/ui-browser.js --sales uses a temporary database and an isolated browser profile.
 module.exports = [
   [
+    'Statement: a credit sale shows its items, barcode, date, time and the total credit',
+    `
+    await window.db.unlock('1234'); mode='office'; bizF='pets_medic';
+    const must=async(p)=>{const r=await p;if(!r.ok)throw Error(r.error);return r.data;};
+    await must(window.db.saveParty({name:'Udhar Test',business:bizF,type:'customer',phone:'03001112223'}));
+    await must(window.db.saveProduct({name:'Cat Food 1kg',code:'8961234567890',business:bizF,unit:'PCS',sale_price:250}));
+    await refresh();
+    const c=appData.parties.find(p=>p.name==='Udhar Test').id, p=appData.products.find(x=>x.code==='8961234567890').id;
+    const sell=(qty,paid,method)=>must(window.db.post('sale',{business:bizF,customer_id:c,payment_method:method,paid,is_credit:true,lines:[{product_id:p,qty,unit_price:250}]}));
+    await sell(2,0,'Credit');
+    await sell(4,400,'Cash');
+    const wrong=await sell(1,0,'Credit');
+    await must(window.db.reverse('sales',wrong,'typed twice'));
+    await must(window.db.post('payment',{business:bizF,party_id:c,direction:'in',amount:300,payment_method:'Cash'}));
+    await refresh(); window.udhar=c;
+    for (const m of ['office','counter']) {
+      mode=m; render(); await partyLedgerModal(c);
+      const t=document.getElementById('pltable').innerText, f=document.getElementById('plfigs').innerText.replace(/\\s+/g,' ');
+      for (const w of ['Cat Food 1kg','Barcode 8961234567890','2 × 250 = 500','Bill 1,000, paid 400, on credit 600',formatDate(today())])
+        if(!t.includes(w)) throw Error(m+' statement lacks '+w+': '+t);
+      if(!/\\d\\d:\\d\\d/.test(t)) throw Error('time missing');
+      if(!/1,100.*300.*800/.test(f)) throw Error('totals '+f); // the reversed bill is not counted
+    }
+    mode='counter'; bizF='pets_medic'; closeModal(); cSub='sale'; render(); await sleep(100);
+    const first=()=>document.querySelector('#res .rtr.recent');
+    if(!first()||!first().innerText.includes('Cat Food 1kg')||!/today \\d\\d:/.test(first().innerText)) throw Error('recently sold '+document.getElementById('res').innerText);
+    if(document.querySelectorAll('#res .rtr').length!==new Set(appData.sales.filter(s=>s.business===bizF&&!s.isReturn&&!s.isReversal&&!s.reversedBy).flatMap(s=>s.lines.map(l=>l.productId))).size) throw Error('each item once');
+    first().click(); if(bill.lines.length!==1||bill.lines[0].productId!==p) throw Error('click adds the item');
+    bill=null;
+    const r=_reportData['Statement Udhar Test'], row=r.rows.find(x=>x[5]===4);
+    if(row[4]!=='8961234567890'||row[7]!==1000||row[8]!==600) throw Error('excel '+JSON.stringify(row));
+    mode='office'; closeModal();
+    const doc=statementDoc(await must(window.db.partyLedger(c,{})));
+    if(!doc.includes('Barcode 8961234567890')) throw Error('print lacks the barcode');
+    return true;`,
+  ],
+  [
     'Sales: OPD services, discounts, returns and live forecast controls',
     `
     await window.db.unlock('1234'); mode='office'; bizF='pets_medic'; oTab='Reports'; rTab='insights';
@@ -45,7 +82,7 @@ module.exports = [
     await refresh();render(); await a.wait('#insMetrics');
     for(const i of [2,3,1]){
       await a.click('#insPeriods button:nth-child('+i+')','#insMetrics');
-      const rows=await a.files('#rb > .exp');
+      const rows=await a.files('.rtop .exp');
       if(!rows.some(r=>r[1]==='Audit Item' && r[4]===285 && r[5]===3)) throw Error('sale or return mismatch');
     }
     await a.click('#insMetrics [data-xp]','#xpBody .xp-rows tr');await a.click('#xp [onclick="xpClose()"]');
@@ -121,6 +158,12 @@ module.exports = [
       document.querySelectorAll('#agbar button')[i].click(); await a.wait('#agtable,#agnone');
     }
     await a.click('#agbar button','#agtable');
+    await a.click('#agnew','#pf_name');await a.click('#modal .modal-x');
+    await a.click([...document.querySelectorAll('#agtable .agname')].find(b=>b.textContent==='Sales Test Customer')?'#agtable [onclick="partyAccount('+a.c+')"]':'#none','#patable');
+    const led=(await window.db.partyLedger(a.c,{})).data, acc=accountEntries(led), net=acc.reduce((t,r)=>t+(r.bill||0)-(r.paid||0),0);
+    if(Math.abs(net-led.balance)>0.01||!/\\d\\d:\\d\\d/.test(a.el('#patable').innerText)||!document.querySelector('#patable .it'))throw Error('account '+net+' '+led.balance);
+    if(acc.length<appData.sales.filter(x=>x.customerId===a.c).length)throw Error('paid bills missing');
+    await a.click('#modal .modal-x');
     if(!a.el('#agtable').innerText.includes('274.75'))throw Error('AR');
     await a.files('#ago .exp'); await a.click('#agtable [onclick^=partyLedgerModal]','#modalbg.show #plt');
     if(a.el('#plt').value!==today())throw Error('ledger date');

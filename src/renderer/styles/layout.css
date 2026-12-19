@@ -36,7 +36,7 @@ body:not(.office) {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 14px;
+  padding: 11px 14px;
   flex-wrap: wrap;
   position: sticky;
   top: 0;
@@ -168,20 +168,22 @@ img.lg {
   white-space: nowrap;
 }
 
+/* Header buttons (Dashboard, account, Sign out): the business colour, green Pets Medic and blue
+   Khosa Traders (owner, 2026-12-19). */
 .obtn {
-  border: 1px solid #d9d6cd;
-  background: #fff;
+  border: 1px solid var(--acc);
+  background: var(--acc);
   border-radius: 8px;
   padding: 6px 12px;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  color: var(--ink);
+  color: #fff;
 }
 
 .obtn:hover {
-  border-color: var(--acc);
-  box-shadow: 0 1px 4px rgba(28, 31, 36, 0.1);
+  filter: brightness(1.12);
+  box-shadow: 0 1px 4px rgba(28, 31, 36, 0.2);
 }
 
 body:not(.office) main {
@@ -290,7 +292,7 @@ body.office #side {
 .ohead {
   background: #fff;
   border-bottom: 1px solid var(--line);
-  padding: 8px 18px;
+  padding: 14px 18px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -533,6 +535,44 @@ body.office main {
 }
 
 /* admin header: POS and Sign out always side by side at the right */
+/* on a computer the header stays on one line: the search box gives way first */
+@media (min-width: 960px) {
+  .ohead {
+    flex-wrap: nowrap;
+  }
+  .ohead h1,
+  .ohead .obiz,
+  .ohead .clock {
+    flex: none;
+    white-space: nowrap;
+  }
+  .ohead .gsbox {
+    flex: 0 1 300px;
+    min-width: 110px;
+  }
+}
+@media (min-width: 960px) and (max-width: 1150px) {
+  .ohead .clock {
+    display: none;
+  }
+}
+
+/* header buttons are all one size, the POS button's (owner, 2026-12-19) */
+.ohead .oacts .btn,
+.ohead .oacts .obtn,
+.chead .obtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 42px;
+  padding: 0 18px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .oacts {
   display: flex;
   align-items: center;

@@ -19,7 +19,11 @@ const PASSWORD = (process.env.DEMO_PASSWORD || '').trim();
 const COOKIE = 'pm_demo';
 const token = crypto.createHmac('sha256', PASSWORD).update('pets-medic-demo').digest('hex');
 const same = (a, b) => {
-  const hash = (v) => crypto.createHash('sha256').update(String(v || '')).digest();
+  const hash = (v) =>
+    crypto
+      .createHash('sha256')
+      .update(String(v || ''))
+      .digest();
   return crypto.timingSafeEqual(hash(a), hash(b));
 };
 
@@ -35,6 +39,8 @@ const account = {
   username: 'demo',
   role: 'Demo',
   permissions,
+  branches: ['*'],
+  business: null, // both
   csrfToken: 'demo',
 };
 
@@ -133,7 +139,10 @@ module.exports = async (req, res) => {
         const asked = JSON.parse((await readBody(req)).toString('utf8')).name;
         const answer =
           asked === 'authStatus'
-            ? { ok: true, data: { required: true, signedIn: false, people: [], loginUrl: '/login' } }
+            ? {
+                ok: true,
+                data: { required: true, signedIn: false, people: [], loginUrl: '/login' },
+              }
             : { ok: false, code: 'AUTH_REQUIRED', error: 'Sign in again.' };
         return send(200, 'application/json', JSON.stringify(answer));
       }

@@ -418,7 +418,7 @@ const STEPS = [
   ],
   [
     'owner login',
-    `toggleMode(); document.getElementById('pin').value = '1234'; await tryPin(); return mode === 'office';`,
+    `toggleMode(); document.getElementById('pin').value = '1234'; await tryPin(); if (oTab !== 'OwnerReport') throw new Error('admin opens on Reports'); openOwnerPage('Staff'); const h = document.querySelector('#view .help'); if (!h || h.offsetParent) throw new Error('help texts start hidden'); document.getElementById('helpBtn').click(); if (!h.offsetParent) throw new Error('? shows them'); document.getElementById('helpBtn').click(); if (h.offsetParent) throw new Error('? hides them'); openOwnerPage('DayBook'); return mode === 'office';`,
   ],
   [
     'every report opens',
@@ -589,14 +589,14 @@ const STEPS = [
     const zb = document.getElementById('zoneBiz'), za = document.getElementById('zoneAll');
     if (!zb || !za || !zb.querySelector('.bizseg')) throw new Error('menu zones');
     const names = (z) => [...z.querySelectorAll('.sgrp button')].map((b) => b.querySelector('span').textContent).join();
-    if (names(zb) !== 'User management,Customers & suppliers,Staff & salaries,Reports,Day book,Sales & insights,Stock management,Financial statements,Branches & group,Settings') throw new Error('business zone: ' + names(zb));
+    if (names(zb) !== 'User management,Customers & suppliers,Staff & salaries,Reports,Day book,Sales & insights,Stock management,Financial statements,Settings') throw new Error('business zone: ' + names(zb));
     if (names(za) !== 'User management,Customers & suppliers,Staff & salaries') throw new Error('group zone: ' + names(za));
-    if (names(document.getElementById('zoneAllEnd')) !== 'Branches & group,Settings') throw new Error('last zone');
+    if (names(document.getElementById('zoneAllEnd')) !== 'Settings') throw new Error('last zone: Khosa Traders has no branches');
     if (document.getElementById('obiz').textContent !== 'Khosa Traders') throw new Error('header badge');
     const on = () => (document.querySelector('#side .sgrp button.on span') || {}).textContent;
     // Day book holds day-end, vouchers and exceptions
     const dv = [...document.querySelectorAll('#dbseg button')].map((b) => b.textContent).join();
-    if (dv !== 'Every entry (one day),Cash book (money only),Day-end,Vouchers,Exceptions') throw new Error('day book views: ' + dv);
+    if (dv !== 'Every entry,Cash book,Day-end,Vouchers,Exceptions') throw new Error('day book views: ' + dv);
     for (const k of ['dayend', 'vouchers', 'exc']) { dbView = k; render(); await sleep(400); if (!document.getElementById('dbr').textContent.trim()) throw new Error('empty ' + k); }
     openOwnerPage('Reports', 'daily'); await sleep(300);
     if (oTab !== 'DayBook' || dbView !== 'dayend' || on() !== 'Day book') throw new Error('old day-end link');
@@ -689,16 +689,26 @@ const STEPS = [
     if (orBiz !== 'khosa_traders' || [...document.querySelectorAll('#orPage .or-lab')].some((x) => x.textContent === 'Show')) throw new Error('owner report follows the menu');
     oTab = 'Stock'; skTab = 'in'; render(); await sleep(400);
     if (document.getElementById('pbiz') || document.getElementById('pbizn').textContent !== 'Khosa Traders') throw new Error('stock in follows the menu');
+    // Khosa Traders has no branches (owner, 2026-12-19): no branch choice anywhere
+    if (document.querySelector('#skg [data-g="send"]')) throw new Error('send to branch at Khosa Traders');
+    const gone = (id, where) => { const n = document.getElementById(id); if (n && n.offsetParent) throw new Error('branch choice in ' + where); };
+    openOwnerPage('OwnerReport', ''); for (let i = 0; i < 80 && !document.getElementById('orKpis'); i++) await sleep(100);
+    gone('orBr', 'the report'); if (/branch/i.test(document.querySelector('.or-head').textContent)) throw new Error('branch words in the report header');
+    oTab = 'DayBook'; dbView = 'day'; render(); await sleep(400); gone('dbBranch', 'the day book');
+    dbView = 'dayend'; render(); await sleep(400); gone('deBr', 'day-end'); dbView = 'day';
+    oTab = 'Reports'; rTab = 'expmonth'; render(); await sleep(400); gone('exb', 'expenses by month'); rTab = 'insights';
+    oTab = 'Group'; render(); await sleep(200); if (oTab === 'Group') throw new Error('Branches & group opened for Khosa Traders');
+    document.querySelector('#zoneBiz button[data-k="pets_medic"]').click(); await sleep(200);
+    if (names(document.getElementById('zoneAllEnd')) !== 'Branches & group,Settings') throw new Error('the clinics keep their branch page');
     // The branch list and registration follow the selected business.
     openOwnerPage('Group', ''); grpTab = 'branches'; render();
     for (let i = 0; i < 80 && !document.getElementById('grptiles'); i++) await sleep(100);
     if (!document.getElementById('grptiles')) throw new Error('group page did not load');
-    if (document.getElementById('obiz').textContent !== 'Khosa Traders' || document.getElementById('zoneBiz').classList.contains('dim')) throw new Error('group header');
+    if (document.getElementById('obiz').textContent !== bizName('pets_medic') || document.getElementById('zoneBiz').classList.contains('dim')) throw new Error('group header');
     const branchNames = () => [...document.querySelectorAll('.brfiles .brfile b')].map((n) => n.textContent);
-    if (branchNames().join('|') !== 'Khosa Traders') throw new Error('Khosa branch list: ' + branchNames());
     document.getElementById('addBranchBtn').click();
     const form = document.getElementById('addBranchForm');
-    if (form.dataset.business !== 'khosa_traders') throw new Error('form business');
+    if (form.dataset.business !== 'pets_medic') throw new Error('form business');
     form.elements.name.value = 'North Depot';
     form.elements.code.value = 'AH-39899';
     if (!form.checkValidity()) throw new Error('hyphenated branch code rejected by the form');
@@ -725,7 +735,6 @@ const STEPS = [
     confirmation.querySelector('.branch-delete-action').click();
     for (let i = 0; i < 60 && branchNames().includes('Updated Depot'); i++) await sleep(100);
     if (branchNames().includes('Updated Depot')) throw new Error('deleted branch still listed');
-    document.querySelector('#zoneBiz button[data-k="pets_medic"]').click();
     for (let i = 0; i < 60 && !document.getElementById('grptiles'); i++) await sleep(100);
     if (oTab !== 'Group' || branchPageBusiness !== 'pets_medic' || branchNames().join('|') !== 'Satellite Town|Queens Road|Bhalwal') throw new Error('Pets Medic branch list: ' + branchNames());
     document.querySelector('.brfile[aria-label="Edit Satellite Town"]').click();
@@ -792,6 +801,70 @@ const STEPS = [
     `
     oTab = 'Reports'; rTab = 'bank'; render(); await sleep(600);
     return document.getElementById('bko').innerText.includes('TID 5551');`,
+  ],
+  [
+    'user form: branches a person may see are ticked there; header buttons take the business colour',
+    `
+    const was = [umData, oTab]; oTab = 'DayBook'; bizF = 'pets_medic'; render();
+    umData = { me: 1, groups: [], roles: [{ id: 1, name: 'Admin', locked: true, grantable: true, permissions: [], users: 1 }, { id: 2, name: 'Accountant', grantable: true, permissions: [], users: 1 }],
+      users: [{ id: 5, name: 'Acc', username: 'acc', roleId: 2, role: 'Accountant', active: true, permissions: [], branches: ['QR'], manageable: true }] };
+    const box = (v) => document.querySelector('#umBranches input[value="' + v + '"]');
+    umEditUser(5);
+    if (!box('QR').checked || box('BH').checked || !box('ST').checked || !box('ST').disabled) throw new Error('ticks');
+    if (umPickedBranches().join() !== 'QR') throw new Error('picked ' + umPickedBranches());
+    box('BH').click(); if (umPickedBranches().join() !== 'QR,BH') throw new Error('second branch');
+    box('*').click(); if (umPickedBranches().join() !== '*' || !box('BH').disabled) throw new Error('all branches');
+    box('*').click(); if (umPickedBranches().length || !box('ST').checked) throw new Error('none');
+    box('QR').click();
+    umData.roles[1].branches = ['BH']; umShowRole();
+    if (!box('BH').checked || !box('BH').disabled || umPickedBranches().join() !== 'QR') throw new Error('branch from the role');
+    umData.roles[1].branches = ['*']; umShowRole();
+    if (!box('*').disabled || umPickedBranches().join() !== 'QR') throw new Error('all from the role');
+    umData.roles[1].branches = ['BH']; umEditRole(2);
+    if (!box('BH').checked || box('QR').checked) throw new Error('role ticks');
+    box('QR').click(); if (umPickedBranches().join() !== 'QR,BH') throw new Error('role picked ' + umPickedBranches());
+    umEditUser(5);
+    document.getElementById('um_role').value = '1'; umShowRole();
+    if (document.getElementById('umBranchBox').offsetParent || !document.getElementById('umBranchAdmin').offsetParent) throw new Error('an Admin sees all');
+    closeModal();
+    if (umBranchNames(['QR']) !== 'Satellite Town, Queens Road' || umBranchNames(['*']) !== 'All branches') throw new Error('names');
+    const b = makeElement('<button class="obtn">x</button>'); document.body.appendChild(b);
+    const green = getComputedStyle(b).backgroundColor; bizF = 'khosa_traders'; render(); const blue = getComputedStyle(b).backgroundColor; b.remove();
+    [umData, oTab] = was; bizF = 'pets_medic'; render();
+    if (green !== 'rgb(15, 110, 86)' || blue !== 'rgb(29, 78, 216)') throw new Error('colours ' + green + ' ' + blue);
+    return true;`,
+  ],
+  [
+    'each business has its own roles; an account of one business stays in it',
+    `
+    const was = [umData, oTab, bizF]; oTab = 'DayBook'; bizF = 'pets_medic'; render();
+    const g = (id) => document.getElementById(id);
+    const perm = (v) => document.querySelector('#umRoleForm input[value="' + v + '"]');
+    const p = (name) => ({ name, label: name });
+    umData = { me: 1, users: [], groups: [{ key: 'counter', label: 'Counter', permissions: [p('counter.sale'), p('counter.opd')] }],
+      roles: [{ id: 1, name: 'Admin', locked: true, grantable: true, business: null, permissions: [] },
+        { id: 2, name: 'Cashier', grantable: true, business: 'pets_medic', permissions: ['counter.sale'], users: 0 },
+        { id: 3, name: 'Khosa Traders Cashier', grantable: true, business: 'khosa_traders', permissions: ['counter.sale'], users: 0 }] };
+    const cards = umRolesCard();
+    const names = (b) => [...cards.querySelectorAll('[data-b="' + b + '"] tbody td.b')].map((x) => x.textContent).join();
+    if (names('pets_medic') !== 'Cashier' || names('khosa_traders') !== 'Khosa Traders Cashier') throw new Error('lists');
+    umEditUser(0);
+    if (g('um_role').value !== '2' || !g('umBranchBox').offsetParent) throw new Error('clinic user');
+    g('um_role').value = '3'; umShowRole();
+    if (g('umBranchBox').offsetParent || !/Khosa Traders only/.test(g('umBranchAdmin').textContent)) throw new Error('KT user');
+    umEditRole(0, null, 'pets_medic'); perm('counter.opd').click();
+    if (!g('umBranches').offsetParent) throw new Error('clinic role');
+    g('um_rbiz').value = 'khosa_traders'; umRoleBiz();
+    if (g('umBranches').offsetParent || perm('counter.opd').offsetParent || perm('counter.opd').checked) throw new Error('KT role');
+    closeModal();
+    if (!document.querySelector('#side .bizseg')) throw new Error('the Admin switches');
+    const meta = { ...appData.meta };
+    appData.meta.onlyBusiness = 'khosa_traders'; bizF = 'khosa_traders'; render();
+    if (document.querySelector('#side .bizseg')) throw new Error('no switch');
+    setMode('pets_medic'); OMOVED.Branches();
+    if (bizF !== 'khosa_traders') throw new Error('left its business');
+    appData.meta = meta; [umData, oTab, bizF] = was; render();
+    return true;`,
   ],
   ['alerts load', `const r = await window.db.alerts(); return r.ok;`],
   [
@@ -944,6 +1017,37 @@ const STEPS = [
     if (!document.getElementById('pcbiz')) throw new Error('no counter business choice in Settings');
     setMode('pets_medic'); await sleep(200);
     return shownBusiness() === 'pets_medic' && counterBusiness() === pcBefore;`,
+  ],
+  [
+    'web admin: the POS follows the business switch; a cashier stays on the PC business',
+    `
+    const keepAuth = authInfo, keepCall = call, pc = counterBusiness();
+    const other = pc === 'khosa_traders' ? 'pets_medic' : 'khosa_traders';
+    const web = (canManage) => ({ ...keepAuth, required: true, signedIn: true, canManage });
+    try {
+      call = async (fn, ...args) => fn === 'setWorkspace' ? { ...web(true), workspace: args[0] } : keepCall(fn, ...args);
+      sessionStorage.removeItem('posBiz');
+      authInfo = web(true); await window.db.unlock('1234'); mode = 'office'; bizF = pc; await refresh(); render();
+      await openPos(); if (shownBusiness() !== pc) throw new Error('POS not on ' + pc);
+      const mine = appData.products.find((p) => p.business === pc && p.active !== false); addToBill(mine.id);
+      await openDashboard(); setMode(other); await openPos(); await sleep(200);
+      if (shownBusiness() !== other || bizF !== other) throw new Error('POS did not follow');
+      if (document.body.classList.contains('kt') !== (other === 'khosa_traders')) throw new Error('colours');
+      if (document.getElementById('bizName').textContent !== bizName(other)) throw new Error('name');
+      if (bill && bill.lines.length) throw new Error('bill of the other business carried over');
+      if (matchP(mine.code).some((p) => p.business !== other)) throw new Error('products of the other business');
+      if (counterBusiness() !== pc) throw new Error('PC setting changed');
+      await refresh(); if (bizF !== other) throw new Error('lost on refresh');
+      await openDashboard(); if (bizF !== other) throw new Error('dashboard changed business');
+      setMode(pc); await openPos();
+      if (shownBusiness() !== pc || bill?.lines[0]?.productId !== mine.id) throw new Error('draft not kept');
+      await openDashboard(); setMode(other); await openPos();
+      authInfo = web(false); await refresh(); // a cashier in the same tab
+      return shownBusiness() === pc && bizF === pc;
+    } finally {
+      authInfo = keepAuth; call = keepCall; sessionStorage.removeItem('posBiz');
+      bill = null; visit = null; mode = 'counter'; await window.db.lock(); await refresh(); cSub = 'sale'; render();
+    }`,
   ],
   [
     'app dialog: Enter = OK, Esc = Cancel (no browser popup)',
@@ -1184,7 +1288,7 @@ const STEPS = [
     return !atCounter && lim === 100 && ok === false && /Credit limit: Rs 100/.test(asked);`,
   ],
   [
-    'owner: 7-day bars show amounts; owner report has a sticky contents bar',
+    'owner: 7-day bars show amounts; the contents bar scrolls with the page',
     `
     await window.db.unlock('1234'); mode = 'office'; await refresh();
     oTab = 'Dashboard'; render(); await sleep(1200);
@@ -1195,7 +1299,7 @@ const STEPS = [
     if (!toc) throw new Error('no contents bar');
     const pos = getComputedStyle(toc).position;
     await toggleMode();
-    return pos === 'sticky';`,
+    return pos !== 'sticky';`,
   ],
   [
     'owner report: Show one business at a time',
@@ -1204,7 +1308,7 @@ const STEPS = [
     openOwnerPage('OwnerReport'); await sleep(2500);
     orSetBiz('khosa_traders'); await sleep(200);
     const kt = { pm: !!document.getElementById('or-pm'), kpi: document.getElementById('orKpis').textContent, h1: document.querySelector('.or-head h1').textContent };
-    if (kt.pm || !/Khosa Traders sales/.test(kt.kpi) || /Clinics/.test(kt.kpi) || !/Khosa Traders/.test(kt.h1)) throw new Error('KT view ' + JSON.stringify(kt));
+    if (kt.pm || !/Khosa Traders sales/.test(kt.kpi) || /Clinics/.test(kt.kpi) || document.getElementById("obiz").textContent !== "Khosa Traders" && orBiz !== "khosa_traders") throw new Error('KT view ' + JSON.stringify(kt));
     const ktSheets = orSheets().map((s) => s.name);
     if (ktSheets.some((n) => /^Clinics|Customers PM/.test(n))) throw new Error('KT export has clinic sheets ' + ktSheets);
     orSetBiz('pets_medic'); await sleep(200);
@@ -1284,6 +1388,13 @@ const STEPS = [
       if (!/PIN set/.test(document.getElementById('sttable').textContent)) throw new Error('PIN chip');
       advanceModal(me.id); document.getElementById('adv_amt').value = '5000'; await saveAdvance(me.id); await sleep(150);
       if (appData.staff.find((s) => s.id === me.id).advance !== 5000) throw new Error('advance');
+      // the list shows the salary after the advance; the details show when it was taken
+      const after = [...document.querySelectorAll('#sttable tr')].find((t) => /Imran Test/.test(t.textContent)).querySelector('[data-l="Salary after advance"]').textContent;
+      if (!/25,000/.test(after) || !/5,000 advance cut/.test(after)) throw new Error('salary after advance: ' + after);
+      await advanceDetailsModal(me.id);
+      const det = document.querySelector('#advtable tbody tr').textContent;
+      if (!/\\d{2}\\/\\d{2}\\/\\d{4}/.test(det) || !/\\d{1,2}:\\d{2} [AP]M/.test(det) || !/5,000/.test(det)) throw new Error('advance details: ' + det);
+      closeModal();
       // salary sheet: the advance is cut, the rest is paid
       stView = 'sheet'; stMonth = today().slice(0, 7); render();
       for (let i = 0; i < 40 && !document.getElementById('shtable'); i++) await sleep(100);

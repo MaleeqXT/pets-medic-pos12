@@ -97,13 +97,35 @@ ownerPages.Staff = (v) => {
   peopleView(box, owner);
 };
 
+// This month's salary once the advance is cut: what is still to be handed over.
+function salaryAfter(s) {
+  const d = s.due;
+  if (!d || !s.active) return "—";
+  if (d.left <= 0)
+    return `<span class="chip ok">${escapeHtml(monthName(d.month))} paid</span>${d.advance > 0 ? `<div class="muted u-fs11">${formatNumber(d.advance)} cut next month</div>` : ""}`;
+  const later = d.advance - d.suggestedCut;
+  const parts = [
+    d.paidSoFar ? `${formatNumber(d.paidSoFar)} already paid` : "",
+    d.suggestedCut ? `${formatNumber(d.suggestedCut)} advance cut` : "",
+    later > 0 ? `${formatNumber(later)} cut later` : "",
+  ].filter(Boolean);
+  return `<b>${formatNumber(d.toPay)}</b>${parts.length ? `<div class="muted u-fs11">${parts.join(" · ")}</div>` : ""}`;
+}
+const monthName = (m) =>
+  new Date(`${m}-01T00:00:00`).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+const clockTime = (datetime) =>
+  new Date(datetime.replace(" ", "T")).toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
 function peopleView(box, owner) {
   const list = appData.staff || [];
   const logins = !!appData.meta.logins;
   box.innerHTML = `${
     owner
       ? `<div class="card" id="logincard"><div class="sb"><div><h3 class="u-m0">Staff logins: <span class="chip ${logins ? "ok" : ""}">${logins ? "ON" : "OFF"}</span></h3>
-          <div class="hint u-mt4">${
+          <div class="hint u-mt4 help">${
             logins
               ? "The counter asks who is working (name and PIN), and every entry is saved under that person. Managers can open admin with their own PIN."
               : "Off: the counter works without names or PINs (entries are saved as “Counter”) and only the owner’s PIN opens admin. The staff list, salaries and advances work either way."
@@ -112,14 +134,14 @@ function peopleView(box, owner) {
       : ""
   }
     <div class="card"><div class="sb"><h3>Staff</h3>${owner ? `<button class="btn sm" onclick="editStaff()">+ Add person</button>` : ""}</div>
-      <div class="hint">Roles: <b>Owner</b> everything · <b>Manager</b> counter, admin pages and staff advances (not salaries or staff setup) · <b>Cashier</b> the counter · <b>Staff</b> no login (e.g. delivery). Salary is booked as an expense when it is paid; an advance is cut from the next salary.</div>
+      <div class="hint help">Roles: <b>Owner</b> everything · <b>Manager</b> counter, admin pages and staff advances (not salaries or staff setup) · <b>Cashier</b> the counter · <b>Staff</b> no login (e.g. delivery). Salary is booked as an expense when it is paid; an advance is cut from the next salary.</div>
       ${
         list.length
-          ? `<div class="tablewrap u-mt6"><table id="sttable" class="umtable"><thead><tr><th>Name</th><th>Role</th><th>Job</th><th>Business</th>${owner ? "<th class='n'>Salary / month</th>" : ""}<th class="n">Advance owed</th><th>Login</th><th></th></tr></thead><tbody>${list
+          ? `<div class="tablewrap u-mt6"><table id="sttable" class="umtable sttable"><thead><tr><th>Name</th><th>Role</th><th>Job</th><th>Business</th>${owner ? "<th class='n'>Salary / month</th>" : ""}<th class="n">Advance owed</th>${owner ? "<th class='n'>Salary after advance</th>" : ""}<th>Login</th><th></th></tr></thead><tbody>${list
               .map(
                 (s) =>
-                  `<tr${s.active ? "" : ' class="muted"'}><td class="b">${escapeHtml(s.name)}${s.active ? "" : ` <span class="chip">left ${escapeHtml(formatDate(s.left_on))}</span>`}${s.phone ? `<div class="muted" style="font-size:11px;font-weight:400">${escapeHtml(s.phone)}</div>` : ""}</td><td data-l="Role">${escapeHtml(ROLE_TXT[s.role])}</td><td data-l="Job">${escapeHtml(s.job)}</td><td data-l="Business">${s.business ? escapeHtml(bizName(s.business)) : '<span class="muted">—</span>'}</td>${owner ? `<td data-l="Salary / month" class="n">${s.salary ? formatNumber(s.salary) : "—"}</td>` : ""}<td data-l="Advance owed" class="n">${s.advance ? `<b>${formatNumber(s.advance)}</b>` : "—"}</td><td data-l="Login">${s.login ? (s.hasPin ? '<span class="chip ok">PIN set</span>' : '<span class="chip warn">no PIN yet</span>') : '<span class="muted">—</span>'}</td>
-                  <td><div class="umacts">${owner ? `<button type="button" class="btn sm sec" onclick="staffLedgerModal(${s.id})">${icon("card-list")} Statement</button>` : ""}${s.active && s.business ? `<button type="button" class="btn sm sec" onclick="advanceModal(${s.id})">${icon("cash")} Advance</button>` : ""}${owner ? `<button type="button" class="btn sm sec umedit" onclick="editStaff(${s.id})">${icon("pencil")} Edit</button>` : ""}</div></td></tr>`,
+                  `<tr${s.active ? "" : ' class="muted"'}><td class="b">${escapeHtml(s.name)}${s.active ? "" : ` <span class="chip">left ${escapeHtml(formatDate(s.left_on))}</span>`}${s.phone ? `<div class="muted" style="font-size:11px;font-weight:400">${escapeHtml(s.phone)}</div>` : ""}</td><td data-l="Role">${escapeHtml(ROLE_TXT[s.role])}</td><td data-l="Job">${escapeHtml(s.job)}</td><td data-l="Business">${s.business ? escapeHtml(bizName(s.business)) : '<span class="muted">—</span>'}</td>${owner ? `<td data-l="Salary / month" class="n">${s.salary ? formatNumber(s.salary) : "—"}</td>` : ""}<td data-l="Advance owed" class="n">${s.advance ? `<b>${formatNumber(s.advance)}</b>` : "—"}</td>${owner ? `<td data-l="Salary after advance" class="n">${salaryAfter(s)}</td>` : ""}<td data-l="Login">${s.login ? (s.hasPin ? '<span class="chip ok">PIN set</span>' : '<span class="chip warn">no PIN yet</span>') : '<span class="muted">—</span>'}</td>
+                  <td><div class="umacts">${owner ? `<button type="button" class="btn sm sec" onclick="staffLedgerModal(${s.id})">${icon("card-list")} Statement</button>${s.business || s.advance ? `<button type="button" class="btn sm sec" onclick="advanceDetailsModal(${s.id})">${icon("clock-history")} Advance details</button>` : ""}` : ""}${s.active && s.business ? `<button type="button" class="btn sm sec" onclick="advanceModal(${s.id})">${icon("cash")} Advance</button>` : ""}${owner ? `<button type="button" class="btn sm sec umedit" onclick="editStaff(${s.id})">${icon("pencil")} Edit</button>` : ""}</div></td></tr>`,
               )
               .join("")}</tbody></table></div>`
           : '<div class="empty">Nobody yet.</div>'
@@ -177,7 +199,7 @@ function editStaff(id) {
       <div class="fld sm" id="sf_pinf"><label>${s.hasPin ? "New PIN (blank = keep)" : "PIN (4–8 digits)"}</label><input id="sf_pin" type="password" inputmode="numeric" autocomplete="new-password"></div>
       <div class="fld"><label>Notes</label><input id="sf_notes" value="${escapeHtml(s.notes || "")}"></div>
     </div>
-    <p class="muted u-fs11">Changes to the role, salary and PIN are kept in the activity record. Nobody is deleted: set “Left on” when someone leaves.</p>
+    <p class="muted u-fs11 help">Changes to the role, salary and PIN are kept in the activity record. Nobody is deleted: set “Left on” when someone leaves.</p>
     <div class="sb u-mt10"><span></span><div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveStaffForm(${id || 0})">Save</button></div></div>`);
   sfRole();
   setTimeout(() => document.getElementById("sf_name")?.focus(), 50);
@@ -238,6 +260,32 @@ async function saveAdvance(id) {
   render();
 }
 
+// When each advance was taken (date and time), how it was paid, who entered it, and what was cut.
+async function advanceDetailsModal(id) {
+  const s = (appData.staff || []).find((x) => x.id === id);
+  const L = await call("staffLedger", id);
+  if (!L || !s) return;
+  const rows = L.rows.filter((r) => r.kind === "advance" || r.cut);
+  const what = (r) =>
+    (r.reversed_of ? "REVERSAL · " : "") +
+    (r.kind === "advance" ? "Advance taken" : `Cut from salary ${monthName(r.month)}`);
+  const box = (label, value) =>
+    `<div class="fld sm"><label>${label}</label><div class="b">${value}</div></div>`;
+  openModal(`<h3>${icon("clock-history")} Advance details — ${escapeHtml(s.name)}</h3>
+    <div class="row" id="advsum">${box("Salary / month", s.salary ? formatNumber(s.salary) : "—")}${box("Advance owed", formatNumber(L.advance))}${box(`Salary after advance${s.due ? ` (${escapeHtml(monthName(s.due.month))})` : ""}`, salaryAfter(s))}</div>
+    ${
+      rows.length
+        ? `<div class="tablewrap u-mt6" style="max-height:50vh"><table id="advtable"><thead><tr><th>Date</th><th>Time</th><th>What</th><th class="n">Amount</th><th>Paid from</th><th>Entered by</th><th class="n">Advance owed after</th></tr></thead><tbody>${rows
+            .map(
+              (r) =>
+                `<tr${r.reversed_of || r.reversed ? ' class="muted"' : ""}><td class="u-nowrap">${escapeHtml(formatDate(r.datetime.slice(0, 10)))}</td><td class="u-nowrap">${escapeHtml(clockTime(r.datetime))}</td><td>${escapeHtml(what(r))}${r.reversed ? ' <span class="chip">reversed</span>' : ""}${r.note ? ` <span class="muted">· ${escapeHtml(r.note)}</span>` : ""}</td><td class="n">${formatNumber(r.kind === "advance" ? r.amount : -r.cut)}</td><td>${r.kind === "advance" ? escapeHtml(r.payment_method) : "—"}</td><td>${escapeHtml(r.by_name || "—")}</td><td class="n b">${formatNumber(r.advanceAfter)}</td></tr>`,
+            )
+            .join("")}</tbody></table></div>`
+        : '<div class="empty">No advance taken yet.</div>'
+    }
+    <div class="sb u-mt10"><span class="muted u-fs11">A wrong advance is reversed from Statement.</span><button class="btn sec" onclick="closeModal()">Close</button></div>`);
+}
+
 async function staffLedgerModal(id) {
   const L = await call("staffLedger", id);
   if (!L) return;
@@ -266,7 +314,7 @@ async function salarySheetView(box) {
   box.innerHTML = `<div class="card">
       <div class="sb"><h3 class="u-m0">Salary sheet — ${escapeHtml(bizName(bizF))}</h3>
         <label class="flex" style="gap:6px">Month <input id="stm" type="month" value="${escapeHtml(stMonth)}" onchange="stMonth=this.value||stMonth;render()" class="u-w-auto"></label></div>
-      <div class="hint">For each person: the salary, minus any deduction, plus any bonus, is what they earn this month. An advance they owe is cut first (you can change the cut), and the rest is paid. The amount is booked as the month’s salary expense on the day it is paid. You can pay in parts.</div>
+      <div class="hint help">For each person: the salary, minus any deduction, plus any bonus, is what they earn this month. An advance they owe is cut first (you can change the cut), and the rest is paid. The amount is booked as the month’s salary expense on the day it is paid. You can pay in parts.</div>
       ${
         sh.rows.length
           ? `<div class="tablewrap u-mt6"><table id="shtable"><thead><tr><th>Name</th><th class="n">Salary</th><th class="n">Paid so far</th><th class="n">Advance owed</th><th class="n">Deduction</th><th>Reason</th><th class="n">Bonus</th><th class="n">Cut from advance</th><th class="n">Pay now</th><th>From</th><th></th></tr></thead><tbody>${sh.rows
@@ -351,7 +399,7 @@ async function activityView(box) {
           )
           .join("")}</select>
         <button class="btn sm" onclick="actFrom=document.getElementById('acf').value;actTo=document.getElementById('act').value;actUser=document.getElementById('acu').value;render()">Show</button></div></div>
-      <div class="hint">Logins and wrong PINs, every entry (sales, payments, expenses, reversals, salaries), price and staff changes and collection notes. Kept as a record; nothing here can be changed.</div>
+      <div class="hint help">Logins and wrong PINs, every entry (sales, payments, expenses, reversals, salaries), price and staff changes and collection notes. Kept as a record; nothing here can be changed.</div>
       <div id="actlist"><div class="empty">Loading…</div></div></div>`;
   const seq = renderSeq;
   const list = await call("activity", { from: actFrom, to: actTo, user_id: actUser || undefined });

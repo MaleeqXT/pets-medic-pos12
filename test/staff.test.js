@@ -158,6 +158,14 @@ test('advance, then salary with the advance cut: books balance, expense = full s
     [sh.rows[0].earned, sh.rows[0].advance, sh.rows[0].suggestedCut, sh.rows[0].toPay],
     [30000, 5000, 5000, 25000],
   );
+  // the staff list shows the same: salary 30,000 − advance 5,000 = 25,000
+  const due = (month) => staff.listStaff(db, { month }).find((s) => s.id === id).due;
+  assert.deepEqual([due('2026-12').suggestedCut, due('2026-12').toPay], [5000, 25000]);
+  assert.equal(
+    staff.listStaff(db, { salaries: false }).find((s) => s.id === id).due,
+    null,
+    'a manager does not see salaries',
+  );
   const pay = (p) =>
     staff.paySalary(db, at('2026-12-31 18:00:00'), {
       staff_id: id,
@@ -175,6 +183,18 @@ test('advance, then salary with the advance cut: books balance, expense = full s
     deduction_reason: '1 day absent',
   }).ref_id;
   assert.equal(bal(db, 'staff:' + id), 0);
+  assert.deepEqual([due('2026-12').left, due('2026-12').toPay], [0, 0]);
+  assert.equal(due('2027-01').toPay, 30000, 'next month starts with the full salary');
+  // advance details: the exact time, who entered it, and the salary that cut it
+  const L = staff.staffLedger(db, id);
+  assert.deepEqual(
+    L.rows.map((r) => [r.kind, r.datetime, r.amount, r.cut, r.advanceAfter, r.reversed]),
+    [
+      ['advance', '2026-12-05 10:00:00', 5000, 0, 5000, 0],
+      ['salary', '2026-12-31 18:00:00', 24000, 5000, 0, 0],
+    ],
+  );
+  assert.ok(L.rows[0].by_name, 'who entered it');
   pl = reports.profitAndLoss(db, {
     business: 'khosa_traders',
     from: '2026-12-01',

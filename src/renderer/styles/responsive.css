@@ -250,6 +250,14 @@
     flex: 1 1 100%;
   }
 
+  /* report buttons go on their own line under the sub-tabs */
+  .rtop {
+    flex-wrap: wrap;
+  }
+  .rtop .pills {
+    flex: 1 1 100%;
+  }
+
   /* Excel / PDF and similar button groups wrap instead of running off the card */
   #view .exp {
     flex-wrap: wrap;
@@ -343,23 +351,6 @@
     display: none;
   }
 
-  /* "Often sold": one line that slides sideways instead of six lines of buttons */
-  .often {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: 2px;
-  }
-
-  .often > * {
-    flex: none;
-  }
-
-  .often button {
-    padding: 5px 11px;
-    font-size: 12px;
-    max-width: 200px;
-  }
-
   #view {
     padding: 8px;
   }
@@ -419,8 +410,11 @@
   }
 
   .ohead .oacts .btn,
-  .ohead .oacts .obtn {
-    padding: 6px 10px;
+  .ohead .oacts .obtn,
+  .chead .obtn {
+    height: 38px;
+    padding: 0 10px;
+    font-size: 13px;
   }
 
   #gsearch,

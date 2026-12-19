@@ -123,6 +123,7 @@ function docCss(accent) {
   .it { display: flex; justify-content: space-between; gap: 10px; }
   .it + .it { border-top: 1px dotted #e3e6e4; }
   .it .q { color: #4b4f56; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .bc { color: #6b6f76; font-size: 11px; white-space: nowrap; }
   .tm { color: #6b6f76; font-size: 11.5px; }
   .it-note { color: #6b6f76; font-size: 12px; }
   tr.muted td { color: #6b6f76; }
