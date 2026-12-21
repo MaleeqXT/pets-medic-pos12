@@ -57,7 +57,11 @@ function evaluate(db, partyId, opts = {}) {
     ACTIVE_DAYS + 1,
     Number(opts.rules?.deadDays) > 0 ? Number(opts.rules.deadDays) : SLOW_DAYS_DEFAULT,
   );
-  const L = fullLedger(db, partyId, { historyPath: opts.historyPath, suppliers: opts.suppliers });
+  const L = fullLedger(db, partyId, {
+    historyPath: opts.historyPath,
+    suppliers: opts.suppliers,
+    slabs: false,
+  });
   const supplier = L.party.type === 'supplier';
   // an old ledger whose balance was not brought in is another set of books: leave it out
   const separate = L.history && !L.history.chained;

@@ -31,7 +31,7 @@ test('the KT ledger and a letterhead page are drawn as print pages', () => {
   assert.ok(isPrintPage(kt));
   const ktPic = picturePage(kt);
   assert.match(ktPic, /padding:9mm 9mm 14mm/); // the PDF's @page margins
-  assert.ok(ktPic.includes('Customer Ledger'));
+  assert.ok(ktPic.includes('Opening Balance'));
 
   const pad = letterhead.a4Page('pets_medic', { title: 'x', body: '<p>Hello</p>' });
   assert.ok(isPrintPage(pad));

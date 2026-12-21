@@ -39,6 +39,8 @@ const branches = require('../db/branches');
 const workbook = require('../db/workbook');
 const ownerReport = require('../db/ownerreport');
 const drill = require('../db/drill');
+const shifts = require('../db/shifts');
+const { round2, nowLocal } = require('../db/ledger');
 const APP_VERSION = require('../../package.json').version;
 const updater = require('./updater');
 const { savePicture } = require('./picture');
@@ -1111,6 +1113,24 @@ function registerIpc(
     requireOffice();
     const rep = ownerReport.ownerReport(books(), visibleDir(), opts || {});
     // Periods before these books began: the Retail Plus totals, shown beside the report, never posted.
+    // the Returns tile: the report's period, the one it is compared with, and today
+    const sums = (range) => {
+      const sum = {};
+      for (const b of ['pets_medic', 'khosa_traders']) {
+        const rows = drill
+          .returnsList(books(), visibleDir(), {
+            from: range.from,
+            to: range.to,
+            business: b,
+            branch: opts && opts.branch,
+          })
+          .filter((x) => !x.reversed);
+        sum[b] = { count: rows.length, total: round2(rows.reduce((a, x) => a + x.total, 0)) };
+      }
+      return sum;
+    };
+    const now = nowLocal().slice(0, 10);
+    rep.returns = { cur: sums(rep.cur), prev: sums(rep.prev), today: sums({ from: now, to: now }) };
     rep.old = historyModule.forPeriods(oldBooks(), master.getCutoff(db), rep.cur, rep.prev);
     return rep;
   });
@@ -1147,6 +1167,22 @@ function registerIpc(
   handle('db:dayEnd', (spec) => {
     requireOffice();
     return drill.dayEnd(books(), visibleDir(), spec || {});
+  });
+  // What each cashier did on one day, and one person's shift in full (src/db/shifts.js).
+  handle('db:cashierShifts', (spec) => {
+    requireOffice();
+    return shifts.list(books(), visibleDir(), spec || {});
+  });
+  handle('db:cashierShift', (spec) => {
+    requireOffice();
+    return shifts.detail(books(), visibleDir(), spec || {});
+  });
+  handle('db:returnsList', (spec) => {
+    requireOffice();
+    const s = spec || {};
+    for (const d of [s.from, s.to])
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) throw new Error('Pick both dates');
+    return drill.returnsList(books(), visibleDir(), s);
   });
   handle('db:combined', (opts) => {
     requireOffice();

@@ -82,25 +82,75 @@ module.exports = [
     a.el('[onclick="askReturn()"]').click();
     // no receipt: the sale is found by the item, the customer or the day
     const rows=()=>[...document.querySelectorAll('#rlist tbody tr')];
-    const open=()=>a.el('#rlist button[onclick^="returnModal('+sale.id+',"]');
+    const open=()=>{const i=returnList.findIndex(x=>x.s.id===sale.id); if(i<0) throw Error('sale not found'); return rows()[i].querySelector('button');};
+    a.el('#rgo').click(); await sleep(50); if(!document.getElementById('rgo')) throw Error('nothing chosen must not save');
     if(!rows().length) throw Error('recent sales not listed');
     a.input('#rfind','no such thing'); if(rows().length) throw Error('found nothing?');
     a.input('#rfind','POS-UI'); open();
     a.input('#rday',addDays(today(),-400)); if(rows().length) throw Error('day');
     a.input('#rday',''); a.input('#rfind',prod(sale.lines[0].productId).name.toUpperCase()); open().click();
-    if(a.el('#modal .rq').value!=='1' || !/105/.test(a.el('#rtot').textContent)) throw Error('the item found starts at 1');
-    a.el('#modal [onclick="askReturn(true)"]').click();
-    if(!a.el('#rfind').value) throw Error('search lost'); open().click();
-    a.input('#modal .rq','2');
+    if(a.el('#rqty').value!=='' || a.el('#rqty').placeholder!=='1' || a.el('#ramt').value!=='105.25') throw Error('the item chosen starts at 1 and the price paid');
+    a.input('#rqty','2'); if(a.el('#ramt').value!=='210.5') throw Error('amount follows the quantity');
     a.input('#rwhy','POS test return');
     const stock = prod(sale.lines[0].productId).qty;
-    a.el('[onclick="saveReturn()"]').click();
+    a.el('#rgo').click();
     await sleep(100);
     if (appData.sales.some(s=>s.isReturn && s.returnOf===sale.id)) throw Error('Excess return accepted');
-    a.input('#modal .rq','1');
-    a.el('[onclick="saveReturn()"]').click();
+    a.input('#rqty',''); a.input('#ramt','500'); // blank = 1 a.el('#rgo').click(); await sleep(100);
+    if (appData.sales.some(s=>s.isReturn && s.returnOf===sale.id)) throw Error('more than was paid accepted');
+    a.input('#ramt','105.25'); a.el('#rgo').click();
     const returned=await a.wait(()=>appData.sales.find(s=>s.isReturn && s.returnOf===sale.id));
     return returned.total===-105.25 && prod(sale.lines[0].productId).qty===stock+1;`,
+  ],
+  [
+    'Up / down arrows move the page and an open pop-up; a table on a phone gets its column names',
+    `
+    const a=posCheck, up=document.getElementById('goup'), down=document.getElementById('godown');
+    const tall=document.createElement('div'); tall.style.height='4000px'; document.getElementById('view').append(tall);
+    window.scrollTo(0,0);
+    await a.wait(()=>!down.hidden && up.hidden);
+    down.click(); await a.wait(()=>window.scrollY>50 && !up.hidden);
+    window.scrollTo(0,99999); await a.wait(()=>down.hidden);
+    openModal('<h3>Long</h3><div style="height:4000px"></div>');
+    await a.wait(()=>!down.hidden && up.hidden);
+    closeModal(); tall.remove(); window.scrollTo(0,0);
+    const t=document.createElement('table');
+    t.innerHTML='<thead><tr><th>Item</th><th>Price</th></tr></thead><tbody><tr><td>Cat food</td><td>850</td></tr></tbody>';
+    if(!labelCells(t) || [...t.tBodies[0].rows[0].cells].map(c=>c.dataset.l).join()!=='Item,Price') throw Error('column names');
+    return true;`,
+  ],
+  [
+    'Returns: Today shows the money given back and an older sale; the dashboard tile opens the Returns page',
+    `
+    const a=posCheck;
+    const ret=appData.sales.find(s=>s.isReturn && s.note==='POS test return'), sale=appData.sales.find(s=>!s.isReturn && s.id===ret.returnOf);
+    const old=sale.date;
+    try {
+      sale.date=addDays(today(),-3); // the same return, of a sale made three days ago
+      cSub='summary'; sumDay=today(); render();
+      if(!a.el('#kpiret').textContent.includes(money(returnsOf(appData.sales.filter(s=>s.date===today() && s.business===shownBusiness())).total))) throw Error('tile '+a.el('#kpiret').textContent);
+      if(!/earlier day/.test(a.el('#retnote').textContent)) throw Error('note '+a.el('#retnote').textContent);
+      if(!document.getElementById('view').innerText.includes('sold '+formatDate(sale.date))) throw Error('row lacks the day sold');
+      sumDay=sale.date; render(); // the sheet of the day it was sold says what came back
+      if(!/returned today/.test(a.el('#view .retmark').textContent)) throw Error('the sale day is not marked');
+      sumDay=today(); render();
+      await window.db.post('sale',{business:sale.business,payment_method:'Cash',paid:105.25,lines:[{product_id:sale.lines[0].productId,qty:1,unit_price:105.25}]});
+      await refresh();
+      const open=appData.sales.filter(s=>!s.isReturn && !s.isReversal).sort((x,y)=>y.id-x.id)[0];
+      const was=open.date; open.date=addDays(today(),-2);
+      try { returnModal(open.id); if(!/today/.test(a.el('#rolder').textContent)) throw Error('hint'); } finally { open.date=was; closeModal(); }
+    } finally { sale.date=old; }
+    try {
+    await window.db.unlock('1234'); mode='office'; bizF=sale.business; orPage='period'; orCur=null; orBr=null; await refresh(); openOwnerPage('OwnerReport');
+    const tile=await a.wait(()=>document.querySelector('#orKpis [data-k="Returns"]'));
+    if(!/Today: Rs \\d/.test(tile.textContent)) throw Error('dashboard tile '+tile.textContent);
+    tile.querySelector('a').click();
+    await a.wait(()=>document.querySelector('#rto .tablewrap'));
+    const t=document.getElementById('rto').innerText;
+    for(const w of ['POS test return','same day',prod(sale.lines[0].productId).name]) if(!t.includes(w)) throw Error(w+' missing: '+t);
+    if(_reportData.Returns.rows.length!==document.querySelectorAll('#rto tbody tr').length) throw Error('excel rows');
+    } finally { orPage='period'; mode='counter'; await refresh(); cSub='sale'; render(); }
+    return true;`,
   ],
   [
     'POS Sale: each configured payment method records the right paid amount',

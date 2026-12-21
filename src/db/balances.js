@@ -57,7 +57,12 @@ function balancesAsOf(db, { side = 'ar', business, asOf, historyPath } = {}) {
           .map((a) => [a.party_id, a]),
       );
   const rows = partiesOf(db, side, business).map((p) => {
-    const L = fullLedger.fullLedger(db, p.id, { to: day, historyPath, suppliers: true });
+    const L = fullLedger.fullLedger(db, p.id, {
+      to: day,
+      historyPath,
+      suppliers: true,
+      slabs: false,
+    });
     const old = L.rows.filter((r) => r.old && !r.marker);
     const balance = before
       ? round2(old.reduce((a, r) => a + r.increase - r.decrease, 0))
@@ -120,7 +125,13 @@ function allStatements(db, { side = 'ar', business, from, to, historyPath } = {}
     t = isDay(to) ? to : undefined;
   const out = [];
   for (const p of partiesOf(db, side, business)) {
-    const L = fullLedger.fullLedger(db, p.id, { from: f, to: t, historyPath, suppliers: true });
+    const L = fullLedger.fullLedger(db, p.id, {
+      from: f,
+      to: t,
+      historyPath,
+      suppliers: true,
+      slabs: false,
+    });
     const rows = L.rows.map((r) => ({
       date: r.datetime.slice(0, 10),
       ref: r.ref,

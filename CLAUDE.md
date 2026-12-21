@@ -976,9 +976,41 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
 - **POS follows the admin's business switch, web only** (owner, 2026-12-19; changes the 0.2.24 rule for web accounts): `openPos` →
   `setPosBiz(bizF)`, kept per browser tab in sessionStorage (`posBiz()`), only for accounts with admin pages. Cashiers, the desktop
   app and the PC's `counter_business` are not affected; each business keeps its own half-typed bill (`posDrafts`).
-- **Returns without a receipt** (owner, 2026-12-19: the shop gives none): Return items (`askReturn`, `returnMatches` in counter.js) lists the
-  latest sales and finds one by item, barcode, customer, phone or day (a bill number still works). The return is still made from that sale, so the
-  price paid, the stock and the books stay right; a bill with nothing left to return is not listed.
+- **Returns without a receipt** (owner, 2026-12-19: the shop gives none; one screen since 2026-12-20): Return items (`askReturn`, `returnRows` in
+  counter.js) lists sold items, newest first, found by item, barcode, customer, phone or day. Choose one, quantity (optional, blank = 1), **amount to give back**, reason,
+  Return (`saveReturnItem`). The amount may be less than was paid, never more (`lines[].amount` in `recordSaleReturn`; the note then says
+  "given back Rs x of Rs y"; the shop keeps the rest as sales). The day it was sold shows "… returned on …" (`returnedMark`, `drill.returnedLater`),
+  its figures stay. Several items of one bill at once: the "return" link beside a saved sale (`returnModal`).
+- **Whole-day check** (2026-12-20; `test/fullday.test.js`): Day-end for a business includes every branch PC that holds entries of it (one PC
+  may work for both); "by payment method" counts only what was paid, the rest is Credit; product, daily and branch figures and the day
+  Excel take returns out; "Paid out" is money that really left (no discount given, salaries net of advances, advances in). A recovery or
+  supplier discount cannot be more than what is still owed.
+- **Ledgers** (owner, 2026-12-20; replaces the Khosa Traders "Customer Ledger" layout of 0.2.28): the Khosa Traders ledger (print, PDF, picture:
+  `ledgerHtml` in rpformat.js) follows the owner's sample: Sr#, voucher date and number, narration with the items below, Dr, Cr, closing
+  balance, total; logo and QR kept; its invoices are unchanged. The Pets Medic statement keeps its look. **Every ledger ends with the unpaid
+  balance by days** (15, 30, 45, 60, 75, 90, 90+, Slab Total): `src/db/slabs.js`, given as `slabs` by `fullLedger`. Oldest bill is paid first,
+  days count to the ledger's last day, the columns add up to the closing balance. An opening balance counts from the cut-off date unless
+  the Retail Plus rows behind it are known. Test `test/slabs.test.js`.
+- **Cashier shifts** (owner, 2026-12-20): Branches & group → Cashier shifts (`owner-shifts.js`, `src/db/shifts.js`, ipc `db:cashierShifts` /
+  `db:cashierShift`, permission `admin.group`). A card per account for a day, branch by branch; a click opens that person's shift: sales, returns, credit,
+  money by method, items, every entry, other days. Nothing extra is recorded: every entry already carries its `user_id`. A shift = first sign-in or entry to the
+  last entry. Cards show name, login ID and account type (the web role): on the web
+  version `shiftAccounts` adds them from `userAccess("list")` (matched by `posKey` / `posUserId`), also for people who have not signed in yet; other branches'
+  accounts show after their first sign-in there, with the type kept in the 'Web login' log. The panel lists as many
+  products as fit the window (`fitShift`); full screen (`shiftProducts`) has every product with search, category, order, bills, returns, share, stock left, Excel,
+  PDF. The list of every entry is only in the panel's Excel (owner, 2026-12-20). Cash to hand over = cash received − returns − paid out. Opening balances are nobody's shift. Test `test/shifts.test.js`.
+- **Business report tiles** (owner, 2026-12-20: only these five, `orBizKpis`): **Total sale** (before returns) · **Expenses** · **Returns** · **Online received**
+  (bank and wallets, by method) · **Total profit** (net profit: returns, cost of goods and expenses out).
+  Each tile is label, amount and one line, no explanations.
+  The cash that should be in the drawer (`drawer` in ownerreport.js, `orvDrawer`) opens from the Online received panel. Admin only: the counter counts blind.
+- **Phones and tablets** (owner, 2026-12-20): no scroll bar anywhere; one arrow up and one down in the corner instead (`#updown`, `scrollArrows` /
+  `scrollStep` in core.js: the open pop-up, else the page). Below 900px no table slides sideways: `fitPhoneTables` first tightens the cells
+  (`table.tight`), then draws each row as a card with the column names (`table.ascards`, responsive.css). A new table needs a `<thead>` with one
+  row of headings for that.
+- **Returns of older sales** (owner, 2026-12-20): the money leaves the drawer on the day of the RETURN, the day of the sale keeps its figures
+  (that is how `recordSaleReturn` posts; nothing back-dated). The counter says so: tile "Returns", a line under "Money collected" (`returnsText`),
+  the day summary and the return form. Dashboard: tile "Sale returns" in the Business report (`rep.returns`: period, before, today) and
+  Reports → **Returns** (`reportPages.returns`, `drill.returnsList`, ipc `db:returnsList`: every branch, sold on, days later, reason).
 - **Signing in opens the POS for everyone** (owner, 2026-12-19; web accounts): `bindLaravelUser` starts on the counter, on the Sale screen; the
   Dashboard button shows only for accounts with admin pages. A page reload stays where the person was. Exceptions: an account with no counter
   screens, and the online head office (no counter), open the dashboard.

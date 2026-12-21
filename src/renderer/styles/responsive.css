@@ -152,6 +152,12 @@
     max-width: 100%;
   }
 
+  /* a small field that only holds a button (+ New account): as wide as its button */
+  .fld.xs:has(> .btn) {
+    max-width: none;
+    flex: 0 0 auto;
+  }
+
   /* pop-up windows fit the screen */
   .modal {
     width: calc(100vw - 16px) !important;
@@ -303,12 +309,6 @@
     margin-top: 2px;
   }
 
-  /* a small field that only holds a button (+ New account): as wide as its button */
-  .fld.xs:has(> .btn) {
-    max-width: none;
-    flex: 0 0 auto;
-  }
-
   /* tables: fitPhoneTables() (core.js) marks each column by its longest text. Long text keeps
      a readable width, short columns and numbers stay on one line; a table still too wide
      scrolls sideways inside its card */
@@ -445,4 +445,213 @@
   inset: 0;
   z-index: 55;
   background: rgba(0, 0, 0, 0.35);
+}
+
+/* tables on phones and tablets: fitPhoneTables() (core.js) adds these two classes */
+@media (max-width: 899px) {
+  #view table.tight,
+  #modal table.tight {
+    min-width: 0 !important;
+    width: 100%;
+    font-size: 11.5px;
+  }
+
+  table.tight th,
+  table.tight td {
+    padding-left: 4px !important;
+    padding-right: 4px !important;
+  }
+
+  #view table.tight td.fitw,
+  #modal table.tight td.fitw {
+    min-width: 96px;
+  }
+
+  /* one card per row: grey column name, value under it */
+  #view table.ascards,
+  #modal table.ascards {
+    display: block;
+    width: 100%;
+    min-width: 0 !important;
+    overflow: visible;
+  }
+
+  table.ascards > thead {
+    display: none;
+  }
+
+  table.ascards > tbody,
+  table.ascards > tfoot {
+    display: block;
+  }
+
+  table.ascards > tbody > tr,
+  table.ascards > tfoot > tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(118px, 42%), 1fr));
+    gap: 6px 12px;
+    align-items: start;
+    padding: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  #view table.ascards td,
+  #modal table.ascards td {
+    display: block;
+    min-width: 0;
+    width: auto !important;
+    max-width: none;
+    padding: 0 !important;
+    border: 0;
+    text-align: left !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    position: static;
+  }
+
+  table.ascards td[data-l]:not([data-l=''])::before {
+    content: attr(data-l);
+    display: block;
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 400;
+    line-height: 1.5;
+  }
+
+  #view table.ascards td.fitw,
+  #modal table.ascards td.fitw,
+  table.ascards td[colspan] {
+    grid-column: 1 / -1;
+  }
+
+  #view table.ascards td.nothing,
+  #modal table.ascards td.nothing {
+    display: none;
+  }
+}
+
+@media (max-width: 899px) {
+  /* cards: the chosen row is coloured as one piece, its buttons get a line of their own */
+  table.ascards > tbody > tr.on {
+    background: var(--sel);
+  }
+
+  #view table.ascards tr td,
+  #modal table.ascards tr td {
+    background: none;
+  }
+
+  #view table.ascards td:last-child:has(button),
+  #modal table.ascards td:last-child:has(button) {
+    grid-column: 1 / -1;
+  }
+
+  table.ascards td:last-child .link:first-child {
+    padding-left: 0;
+    margin-left: 0;
+  }
+
+  /* room under the last line, so the up / down arrows never hide it */
+  #view {
+    padding-bottom: 92px !important;
+  }
+
+  .rtop {
+    margin-bottom: 8px;
+  }
+
+  /* counter tabs: one line, without the F-keys */
+  .ctabs .fk {
+    display: none;
+  }
+
+  .chead > .ctabs {
+    flex-wrap: nowrap;
+  }
+
+  .chead > .ctabs button {
+    padding: 6px 4px;
+  }
+}
+
+/* narrow phones: two full lines, 4 + 3 tabs (or 3 + 3 when there are five or six) */
+@media (max-width: 479px) {
+  .chead > .ctabs {
+    flex-wrap: wrap;
+  }
+
+  .chead > .ctabs button {
+    flex: 1 1 22%;
+    min-width: 0;
+  }
+
+  .chead > .ctabs:has(> :nth-child(5)):not(:has(> :nth-child(7))) button {
+    flex-basis: 30%;
+  }
+}
+
+/* phones: everything lines up to the same two edges */
+@media (max-width: 599px) {
+  /* header buttons share one line in equal widths */
+  .chead .cbrand {
+    flex: 1 1 100%;
+  }
+
+  .chead > .obtn,
+  .chead > .btn,
+  .ohead .oacts > * {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .ohead > .oacts {
+    flex: 1 1 100%;
+  }
+
+  /* no keyboard on a phone */
+  .savebig .key,
+  .hk {
+    display: none !important;
+  }
+
+  .row > .fld,
+  .row > .fld.sm,
+  .row > .fld.xs:not(:has(> .btn)) {
+    max-width: 100%;
+    flex: 1 1 130px;
+  }
+
+  /* an odd tile at the end fills its line instead of leaving a gap */
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .kpi-row > :last-child:nth-child(odd),
+  .mboxes > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .receipt .billrows {
+    max-height: none;
+    min-height: 60px;
+  }
+
+  #view .tablewrap:has(> table.ascards) {
+    max-height: none !important;
+  }
+
+  .row > .btn {
+    flex: 1 1 100%;
+  }
+
+  #plquick {
+    flex-wrap: wrap;
+  }
+
+  .fld:has(> #rfind),
+  .fld:has(> #rday),
+  .fld:has(> #rwhy) {
+    flex-basis: 100% !important;
+  }
 }

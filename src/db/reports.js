@@ -239,6 +239,8 @@ function partyLedger(db, partyId, { from, to } = {}) {
     const amt = sign * (r.debit - r.credit);
     run = round2(run + amt);
     return {
+      ledgerId: r.id,
+      reverses: r.reversed_of,
       datetime: r.datetime,
       ref: `${REF_LABEL[r.ref_table] || r.ref_table} #${r.ref_id}`,
       refTable: r.ref_table,

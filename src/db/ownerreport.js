@@ -101,6 +101,18 @@ function yearBefore(r) {
   return rangeOf(fix(y(r.from)), fix(y(r.to)));
 }
 
+// The same method of several branches, added up.
+function onlineOf(parts) {
+  const all = new Map();
+  for (const o of parts.flatMap((p) => p.online)) {
+    const key = o.method + o.recovery;
+    const x = all.get(key) || { ...o, v: 0 };
+    x.v = r2(x.v + o.v);
+    all.set(key, x);
+  }
+  return [...all.values()].sort((a, b) => b.v - a.v);
+}
+
 // ---------- one branch's books, one business, one month ----------
 function partOf(src, business, r) {
   const P = { from: r.from, to: `${r.to} 23:59:59.999`, business };
@@ -110,9 +122,39 @@ function partOf(src, business, r) {
 
   const summary = reports.periodSummary(src, { from: r.from, to: r.to, business });
   const bs = reports.balanceSheet(src, { business, to: r.to });
-  const cashBought = one(
-    `SELECT round(coalesce(sum(paid), 0), 2) AS v FROM purchases x WHERE ${when()}`,
-  ).v;
+  // Money that really went out: a discount given or an advance cut from a salary is an expense
+  // but no money leaves for it.
+  const moneyOut = (tables) =>
+    one(`SELECT round(coalesce(sum(x.credit - x.debit), 0), 2) AS v FROM ledger x
+      WHERE x.account LIKE 'money:%' AND x.ref_table IN (${tables}) AND ${when()}`).v;
+  const cashBought = moneyOut("'purchases', 'purchase_returns'");
+  // The cash drawer over the period. What was in it when the books began counts as the start.
+  const cash = (cond) =>
+    one(`SELECT round(coalesce(sum(x.debit - x.credit), 0), 2) AS v FROM ledger x
+      WHERE x.account = 'money:Cash' AND x.business = @business AND x.datetime <= @to AND ${cond}`)
+      .v;
+  const inPeriod = 'x.datetime >= @from';
+  const drawer = {
+    start: cash("(x.datetime < @from OR x.ref_table = 'opening_entries')"),
+    sales: cash(`${inPeriod} AND x.ref_table IN ('sales', 'opd')`),
+    recovered: cash(`${inPeriod} AND x.ref_table = 'payments'
+      AND EXISTS (SELECT 1 FROM payments y WHERE y.id = x.ref_id AND y.direction = 'in')`),
+    returns: r2(-cash(`${inPeriod} AND x.ref_table = 'sale_returns'`)),
+    end: cash('1 = 1'),
+  };
+  drawer.out = r2(drawer.start + drawer.sales + drawer.recovered - drawer.returns - drawer.end);
+  // Goods brought back, as they were taken off the sales.
+  const returned = one(`SELECT round(coalesce(sum(x.debit - x.credit), 0), 2) AS v FROM ledger x
+    WHERE x.account LIKE 'revenue:%' AND x.ref_table = 'sale_returns' AND ${when()}`).v;
+  // Taken from customers by bank or wallet: on bills and visits, and old credit paid back.
+  const online = all(`SELECT substr(x.account, 7) AS method, x.ref_table = 'payments' AS recovery,
+      round(sum(x.debit - x.credit), 2) AS v
+    FROM ledger x WHERE x.account LIKE 'money:%' AND x.account <> 'money:Cash' AND ${when()}
+      AND (x.ref_table IN ('sales', 'opd') OR (x.ref_table = 'payments'
+        AND EXISTS (SELECT 1 FROM payments y WHERE y.id = x.ref_id AND y.direction = 'in')))
+    GROUP BY 1, 2`).filter((o) => o.v);
+  const staffPaid = moneyOut("'salary_payments', 'staff_advances'");
+  const expensePaid = r2(moneyOut("'expenses'") + staffPaid);
 
   // What sold: product, its company (the supplier range at Khosa Traders), quantity, value, cost.
   const products = all(`SELECT p.name, coalesce(nullif(trim(p.company), ''), 'Other') AS company,
@@ -124,12 +166,16 @@ function partOf(src, business, r) {
       UNION ALL
       SELECT l.product_id, l.qty, l.line_total, l.cost_at_sale
         FROM opd_lines l JOIN opd x ON x.id = l.opd_id WHERE ${when()}
+      UNION ALL
+      SELECT l.product_id, -l.qty, -l.line_total, l.cost_at_sale
+        FROM sale_return_lines l JOIN sale_returns x ON x.id = l.return_id WHERE ${when()}
     ) t JOIN products p ON p.id = t.product_id
     GROUP BY p.id HAVING abs(sum(t.amount)) >= 0.5 ORDER BY value DESC`);
 
   const daily = {};
-  for (const d of all(`SELECT substr(x.datetime, 1, 10) AS d, round(sum(x.total), 2) AS v
-      FROM sales x WHERE ${when()} GROUP BY d`))
+  for (const d of all(`SELECT substr(x.datetime, 1, 10) AS d, round(sum(x.v), 2) AS v
+      FROM (SELECT datetime, business, total AS v FROM sales
+        UNION ALL SELECT datetime, business, -total FROM sale_returns) x WHERE ${when()} GROUP BY d`))
     (daily[d.d] = daily[d.d] || { shop: 0, opd: 0 }).shop = d.v;
   for (const d of all(`SELECT substr(x.datetime, 1, 10) AS d, round(sum(x.amount), 2) AS v
       FROM opd x WHERE ${when()} GROUP BY d`))
@@ -189,7 +235,12 @@ function partOf(src, business, r) {
       difference: bs.difference,
     },
     collected: r2(summary.revenue - summary.creditGiven + summary.recovered),
-    paidOut: r2(summary.supplierPaid + summary.expenses + cashBought),
+    paidOut: r2(summary.supplierPaid + expensePaid + cashBought),
+    expensePaid,
+    staffPaid,
+    drawer,
+    returned,
+    online,
     products,
     daily,
     payees,
@@ -264,6 +315,15 @@ function businessTotal(parts) {
     ),
     collected: sum(parts, (p) => p.collected),
     paidOut: sum(parts, (p) => p.paidOut),
+    expensePaid: sum(parts, (p) => p.expensePaid),
+    returned: sum(parts, (p) => p.returned),
+    online: onlineOf(parts),
+    drawer: Object.fromEntries(
+      ['start', 'sales', 'recovered', 'returns', 'out', 'end'].map((k) => [
+        k,
+        sum(parts, (p) => p.drawer[k]),
+      ]),
+    ),
     products,
     byCompany,
     payees: [
@@ -282,6 +342,14 @@ function businessTotal(parts) {
         kind: 'expense',
         hasPurchases: true,
       })),
+      ...[sum(parts, (p) => p.staffPaid)]
+        .filter((v) => Math.abs(v) >= 0.5)
+        .map((amount) => ({
+          name: 'Salaries and staff advances',
+          amount,
+          kind: 'staff',
+          hasPurchases: true,
+        })),
     ].sort((a, b) => b.amount - a.amount),
     suppliers: mergeBy(
       parts.flatMap((p) => p.suppliers),

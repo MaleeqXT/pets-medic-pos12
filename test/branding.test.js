@@ -208,7 +208,7 @@ test('Pets Medic A4 copy stays on the clinic pad letterhead', () => {
   assert.doesNotMatch(html, /rp-qr/);
 });
 
-test('Khosa Traders statement is the Customer Ledger page; Pets Medic keeps its letterhead', () => {
+test('Khosa Traders statement is its own ledger page; Pets Medic keeps its letterhead', () => {
   const { db, ids } = seed();
   transactions.recordSale(db, day, {
     business: KT,
@@ -224,27 +224,22 @@ test('Khosa Traders statement is the Customer Ledger page; Pets Medic keeps its 
   });
   const html = statementHtml(db, reports.partyLedger(db, ids.farm, {}), {});
   for (const s of [
-    'Customer Ledger',
-    'From Date :',
-    'To Date :',
-    'Account Name :',
-    'Previous Balance :',
-    'Document Ref.',
-    'Document Details',
+    'Showing from',
+    '<b>Account:</b> Green Farm',
+    'Opening Balance :',
+    'Voucher No.',
+    'Narration',
     'Closing Balance',
-    'Green Farm',
-    'ND vaccine [V1] ( 1@1,000 )', // the item's barcode / code in front of quantity and price
-    'Customer Receipt Voucher',
+    'V1 - ND vaccine : 1,000.00 x 1.00 = 1,000.00', // the item's barcode / code first
+    'Payment received by Cash',
+    'Slab Total',
   ])
     assert.ok(html.includes(s), s);
-  assert.match(html, /Sale Invoice # INV-B1-0+\d/); // the same number as on the invoice
-  assert.match(html, /Rs&nbsp; 600/); // closing balance
+  assert.match(html, /INV-B1-0+\d/); // the same number as on the invoice
+  assert.match(html, /600\.00 Dr/); // closing balance
   assert.ok(html.includes(BRAND['kt-logo']));
   const qr = readQr(html);
-  assert.ok(
-    qr.includes('Customer Ledger: Green Farm') && qr.includes('Closing balance: Rs 600'),
-    qr,
-  );
+  assert.ok(qr.includes('Ledger: Green Farm') && qr.includes('Closing balance: Rs 600.00 Dr'), qr);
   transactions.recordOpd(db, day, {
     business: PM,
     customer_id: ids.owner,
@@ -252,7 +247,7 @@ test('Khosa Traders statement is the Customer Ledger page; Pets Medic keeps its 
     services: [{ name: 'Visit', fee: 800 }],
   });
   const pm = statementHtml(db, reports.partyLedger(db, ids.owner, {}), {});
-  assert.ok(pm.includes(BRAND['pm-head']) && !pm.includes('Customer Ledger'));
+  assert.ok(pm.includes(BRAND['pm-head']) && !pm.includes('Voucher No.'));
 });
 
 test('a long invoice keeps its QR short enough to scan, ending with "+ N more"', () => {

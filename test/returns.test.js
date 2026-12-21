@@ -7,6 +7,7 @@ const { openDatabase } = require('../src/db/connection');
 const transactions = require('../src/db/transactions');
 const reports = require('../src/db/reports');
 const { loadState } = require('../src/db/state');
+const drill = require('../src/db/drill');
 
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 0.01, `${msg}: expected ${b}, got ${a}`);
 const cut = { branch_id: 1, user_id: 1, datetime: '2026-11-30 23:59:59' };
@@ -45,6 +46,100 @@ function seed() {
   });
   return { db, ids };
 }
+
+// Owner, 2026-12-20: an item sold days ago comes back today.
+test('returning an older sale: the cash leaves today, the day of the sale keeps its figures', () => {
+  const { db, ids } = seed();
+  const at = (d, t = '11:00:00') => ({ branch_id: 1, user_id: 1, datetime: `${d} ${t}` });
+  const sale = transactions.recordSale(db, at('2026-12-01'), {
+    business: 'pets_medic',
+    payment_method: 'Cash',
+    paid: 3250,
+    lines: [
+      { product_id: ids.food, qty: 2, unit_price: 1500 },
+      { product_id: ids.collar, qty: 1, unit_price: 250 },
+    ],
+  });
+  const line = db
+    .prepare('SELECT id FROM sale_lines WHERE sale_id = ? AND product_id = ?')
+    .pluck()
+    .get(sale.ref_id, ids.food);
+  const back = transactions.recordSaleReturn(db, at('2026-12-04'), {
+    sale_id: sale.ref_id,
+    refund_method: 'Cash',
+    note: 'wrong size',
+    lines: [{ sale_line_id: line, qty: 1 }],
+  });
+  assertBooks(db);
+  const cash = (d) =>
+    db
+      .prepare(
+        "SELECT coalesce(sum(debit - credit), 0) FROM ledger WHERE account = 'money:Cash' AND substr(datetime, 1, 10) = ?",
+      )
+      .pluck()
+      .get(d);
+  near(cash('2026-12-01'), 3250, 'the day of the sale is untouched');
+  near(cash('2026-12-04'), -1500, 'the money leaves the day of the return');
+
+  const list = (from, to, business) =>
+    drill.returnsList(db, 'no-such-folder', { from, to, business });
+  assert.equal(list('2026-12-01', '2026-12-03').length, 0);
+  assert.equal(list('2026-12-04', '2026-12-04', 'khosa_traders').length, 0);
+  const [r] = list('2026-12-01', '2026-12-04', 'pets_medic');
+  assert.deepEqual(
+    [r.id, r.sale_id, r.date, r.soldOn, r.days, r.total, r.refund, r.method, r.note, r.reversed],
+    [
+      back.ref_id,
+      sale.ref_id,
+      '2026-12-04',
+      '2026-12-01',
+      3,
+      1500,
+      1500,
+      'Cash',
+      'wrong size',
+      false,
+    ],
+  );
+  assert.deepEqual(
+    r.items.map((l) => [l.name, l.qty, l.amount]),
+    [['Cat food 1kg', 1, 1500]],
+  );
+  // the sheet of the day it was sold is marked; its amount stays
+  const sheet = (d) => drill.dayBook(db, 'no-such-folder', { day: d })[0].records;
+  const sold = sheet('2026-12-01').find((x) => x.table === 'sales');
+  assert.equal(sold.amount, 3250);
+  assert.equal(sold.returned, 'Cat food 1kg × 1 returned on 04/12/2026 (Rs 1,500)');
+  // less than was paid may be given back (a worn item), never more
+  const giving = (amount, hour) =>
+    transactions.recordSaleReturn(db, at('2026-12-05', `${hour}:00:00`), {
+      sale_id: sale.ref_id,
+      refund_method: 'Cash',
+      note: 'opened bag',
+      lines: [{ sale_line_id: line, qty: 1, amount }],
+    });
+  assert.throws(() => giving(1501, 10), /no more than that/);
+  assert.throws(() => giving(0, 10), /Amount to give back/);
+  giving(1200, 11);
+  near(cash('2026-12-05'), -1200, 'only what was given back leaves the drawer');
+  assert.match(
+    list('2026-12-05', '2026-12-05')[0].note,
+    /opened bag \(given back Rs 1200 of Rs 1500\)/,
+  );
+  assertBooks(db);
+  transactions.reverse(
+    db,
+    at('2026-12-04', '12:00:00'),
+    'sale_returns',
+    back.ref_id,
+    'typed twice',
+  );
+  assert.deepEqual(
+    list('2026-12-04', '2026-12-04').map((x) => x.reversed),
+    [true], // listed once, marked; its reversal is not a second return
+  );
+  db.close();
+});
 
 function assertBooks(db) {
   for (const business of ['pets_medic', undefined]) {

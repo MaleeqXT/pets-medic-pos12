@@ -187,6 +187,8 @@ function questions(wanted, id) {
     ['dayBook', { ...spec, day: DAY }],
     ['dayBook', { ...spec, view: 'cash' }],
     ['dayEnd', { day: DAY, business: wanted }],
+    ['cashierShifts', { day: DAY, business: wanted }],
+    ['returnsList', spec],
     ['trace', { ...spec, accounts: money }],
     ['traceLines', spec],
     ['traceParties', { business: wanted, side: 'ar' }],

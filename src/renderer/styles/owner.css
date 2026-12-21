@@ -1013,3 +1013,80 @@ body.office:not(.showhelp) .sb > .help:first-child + * {
     border-bottom: 1px solid var(--line);
   }
 }
+
+/* Branches & group → Cashier shifts */
+.shgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: 12px;
+}
+.shcard {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: var(--card, #fff);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--acc);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.shcard:hover,
+.shcard:focus-visible {
+  border-color: var(--acc);
+}
+.shcard.off {
+  border-left-color: var(--line);
+}
+.shname {
+  font-size: 14px;
+}
+.shfig {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  font-size: 11.5px;
+}
+.shfig b {
+  display: block;
+  font-size: 13.5px;
+}
+.kpi-row.shfigs {
+  grid-template-columns: repeat(4, 1fr);
+}
+.tablewrap.shfull {
+  flex: none;
+  max-height: none;
+  overflow: visible;
+}
+@media (max-width: 600px) {
+  .kpi-row.shfigs {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+.shdate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.shdate input {
+  width: auto;
+}
+.shdate .shxls {
+  margin-left: auto;
+}
+.spbills td > div {
+  display: grid;
+  grid-template-columns: 48px 90px minmax(0, 260px) 130px 100px 90px;
+  gap: 10px;
+  padding: 3px 0;
+}
+@media (max-width: 900px) {
+  .spbills td > div {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 2px 8px;
+  }
+}

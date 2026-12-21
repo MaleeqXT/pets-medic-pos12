@@ -65,6 +65,13 @@ body:not(.office) {
   .chead > .ctabs {
     order: 5;
     flex: 1 1 100%;
+    box-sizing: border-box;
+  }
+
+  /* on a line of their own the tabs share the whole width, first to last edge */
+  .chead > .ctabs button {
+    flex: 1 1 auto;
+    justify-content: center;
   }
 
   .chead .cbrand {
@@ -111,7 +118,7 @@ img.lg {
 
 .ctabs {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 2px;
   flex-wrap: wrap;
   background: #efeee9;
@@ -135,6 +142,10 @@ img.lg {
   transition:
     background 0.12s,
     box-shadow 0.12s;
+}
+
+.ctabs .belln[hidden] {
+  display: none;
 }
 
 .ctabs button:hover {
@@ -627,5 +638,40 @@ body.office main {
   white-space: nowrap;
 }
 .navsub[hidden] {
+  display: none;
+}
+
+/* one arrow up, one arrow down instead of a scroll bar (core.js scrollArrows) */
+#updown {
+  position: fixed;
+  right: 8px;
+  bottom: 14px;
+  z-index: 85;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#updown button {
+  width: 34px;
+  height: 34px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--acc);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+
+#updown button:hover {
+  background: var(--acc);
+  color: #fff;
+}
+
+#updown button[hidden] {
   display: none;
 }

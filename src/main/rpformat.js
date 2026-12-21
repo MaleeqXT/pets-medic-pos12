@@ -1,5 +1,5 @@
-// Customer invoices and the customer ledger in the owner's chosen layout (the Retail Plus
-// "Customer Ledger" page he uses, 2026-12-06): logo on the left, business name, address and phones
+// Khosa Traders' pages. The ledger follows the sample the owner chose on 2026-12-20 (ledgerHtml,
+// below). Invoices keep the layout of the Retail Plus "Customer Ledger" page (2026-12-06): logo on the left, business name, address and phones
 // in the middle, a QR code on the right, a heavy rule; then the title, the fields, a dark-headed
 // table with shaded rows and a dark closing bar; the printed time at the foot. A4, all vector
 // (text, rules and the QR), so it is sharp printed or saved as PDF.
@@ -11,6 +11,7 @@ const QRCode = require('qrcode');
 const letterhead = require('../letterhead');
 const { getSetting } = require('../db/state');
 const reports = require('../db/reports');
+const { fullLedger } = require('../db/fullledger');
 
 const esc = (s) =>
   String(s ?? '').replace(
@@ -234,114 +235,226 @@ function invoiceHtml(db, d, table, id, { duplicate = false, footer } = {}) {
   return page(d.business, { title: `${kind} ${d.title}`, qr: qrText(qrLines), body });
 }
 
-// ---- the customer ledger --------------------------------------------------------------------
+// ---- the account ledger --------------------------------------------------------------------
+// Laid out like the sample ledger the owner chose (2026-12-20): one boxed entry per voucher with
+// its items underneath, Dr in green, Cr in red, the total row, then the unpaid balance by days.
 
-/** What each ledger line was: the products on a bill, or how a payment came in. */
-function details(db, r) {
-  const prod = db.prepare('SELECT name, code FROM products WHERE id = ?');
-  const it = (p, qty, price) =>
-    `${p?.name || '?'}${p?.code ? ` [${p.code}]` : ''} ( ${q(qty)}@${n(price)} )`; // [barcode]
-  try {
-    if (r.refTable === 'sales')
-      return db
-        .prepare('SELECT product_id, qty, unit_price FROM sale_lines WHERE sale_id = ?')
-        .all(r.refId)
-        .map((l) => it(prod.get(l.product_id), Math.abs(l.qty), l.unit_price));
-    if (r.refTable === 'sale_returns')
-      return db
-        .prepare('SELECT product_id, qty, unit_price FROM sale_return_lines WHERE return_id = ?')
-        .all(r.refId)
-        .map((l) => 'Return: ' + it(prod.get(l.product_id), Math.abs(l.qty), l.unit_price));
-    if (r.refTable === 'opd') {
-      const o = db.prepare('SELECT services FROM opd WHERE id = ?').get(r.refId);
-      const svc = JSON.parse(o?.services || '[]').map((x) => x.name);
-      const meds = db
-        .prepare('SELECT product_id, qty, unit_price FROM opd_lines WHERE opd_id = ?')
-        .all(r.refId)
-        .map((l) => it(prod.get(l.product_id), Math.abs(l.qty), l.unit_price));
-      return [...svc, ...meds];
-    }
-    if (r.refTable === 'payments') {
-      const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(r.refId);
-      if (p)
-        return [
-          `Customer Receipt Voucher # ${p.id}` + (p.payment_method ? ` — ${p.payment_method}` : ''),
-        ];
-    }
-  } catch {
-    /* an older entry without detail: the note below is enough */
+const LEDGER_CSS = `
+  @page { size: A4; margin: 9mm 9mm 8mm; }
+  html, body { margin: 0; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font: 10.5px/1.4 Verdana, "DejaVu Sans", Arial, sans-serif; color: #000; }
+  .rp-head { display: flex; align-items: flex-end; justify-content: space-between; padding-bottom: 1.5mm;
+    border-bottom: 1mm solid #1f4f9e; font-size: 20px; line-height: 1; }
+  .lg-who { display: flex; justify-content: space-between; align-items: flex-start; gap: 6mm; margin: 5mm 2mm 2mm; }
+  .lg-who h1 { font-size: 20px; line-height: 1.25; margin: 0 0 1mm; }
+  .lg-who .lg-period { font-weight: 700; }
+  .lg-who .lg-acc { font-size: 14.5px; margin-top: 1mm; }
+  .lg-marks { display: flex; gap: 3mm; flex: none; }
+  .lg-marks img { width: 22mm; height: 22mm; object-fit: contain; }
+  .lg-open { text-align: right; margin: 0 2mm 1.5mm; }
+  table.lg { width: calc(100% - 1mm); margin: 0 auto; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
+  .lg th, .lg td { border: .5mm solid #ddd; padding: 1.1mm 1.3mm; }
+  .lg th { font-weight: 700; text-align: center; }
+  .lg td { font-weight: 700; vertical-align: middle; overflow-wrap: anywhere; }
+  .lg tbody { break-inside: avoid; }
+  .lg .mid { text-align: center; }
+  .lg .num { text-align: right; white-space: nowrap; overflow-wrap: normal; }
+  .lg .items { font-weight: 400; font-style: italic; }
+  .dr { color: #17803d; } .cr { color: #a01c1c; }
+  .lg .undo td { color: #a01c1c; }
+  table.lg-slabs { width: 97%; margin: 8mm auto 0; border-collapse: collapse; break-inside: avoid;
+    font-variant-numeric: tabular-nums; }
+  .lg-slabs th, .lg-slabs td { border: .5mm solid #ddd; padding: 1.5mm 1mm; text-align: center; white-space: nowrap; }
+  table.rp-page { width: 100%; border-collapse: collapse; }
+  table.rp-page > tfoot > tr > td { height: 12mm; padding: 0; } /* room for the foot on every page */
+  table.rp-page > tbody > tr > td { padding: 0; }
+  .rp-foot { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; gap: 6mm;
+    border-top: .3mm solid #bbb; padding-top: 1.5mm; font-size: 9px; }
+`;
+const amt = (v) =>
+  (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const qtyText = (v) =>
+  Math.abs(Number(v) || 0).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 3,
+  });
+/** "2026-11-05 10:20:00" → "05-Nov-2026" */
+const dDash = (dt) => dMon(dt).replace(/\//g, '-');
+
+/** One ledger row in words: its voucher number, what it was, and the items on it. */
+function voucher(db, r, who, invNo) {
+  if (r.old) {
+    const no = /\bRP-\S+$/.exec(r.ref);
+    const name = no ? r.ref.slice(0, no.index).trim() : r.ref;
+    return {
+      no: no ? no[0] : '',
+      text: r.lines && r.lines.length ? name : [name, r.note].filter(Boolean).join('. '),
+      items: r.lines || [],
+    };
   }
-  return [];
+  const row = (table) => db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(r.refId) || {};
+  const item = (l) => {
+    const name = [l.code, l.name].filter(Boolean).join(' - ');
+    const off = l.discount ? ` less ${amt(Math.abs(l.discount))}` : '';
+    return `${name} : ${amt(l.unit_price)} x ${qtyText(l.qty)}${off} = ${amt(Math.abs(l.line_total))}`;
+  };
+  const lines = (table, key, discount) =>
+    db
+      .prepare(
+        `SELECT p.code, p.name, l.qty, l.unit_price, ${discount} AS discount, l.line_total
+          FROM ${table} l JOIN products p ON p.id = l.product_id WHERE l.${key} = ? ORDER BY l.id`,
+      )
+      .all(r.refId)
+      .map(item);
+  // a bill paid in part: only the rest is on this account
+  const part = (total, paid, method) =>
+    Math.abs(paid) > 0.004
+      ? [
+          `Bill ${amt(Math.abs(total))}, paid ${amt(Math.abs(paid))} by ${method}, on credit ${amt(Math.abs(total - paid))}`,
+        ]
+      : [];
+  const made = {
+    sales() {
+      const x = row('sales');
+      return {
+        no: invNo(r.refId),
+        text: `Sale Invoice to ${who}`,
+        items: [
+          ...lines('sale_lines', 'sale_id', 'l.discount'),
+          ...(x.discount ? [`Bill discount ${amt(Math.abs(x.discount))}`] : []),
+          ...part(x.total, x.paid, x.payment_method),
+        ],
+      };
+    },
+    sale_returns: () => ({
+      no: `SR-${r.refId}`,
+      text: `Goods returned by ${who}`,
+      items: lines('sale_return_lines', 'return_id', '0'),
+    }),
+    opd() {
+      const x = row('opd');
+      return {
+        no: `OPD-${r.refId}`,
+        text: 'OPD visit',
+        items: [
+          ...JSON.parse(x.services || '[]').map((v) => `${v.name} = ${amt(Math.abs(v.fee))}`),
+          ...lines('opd_lines', 'opd_id', '0'),
+          ...part(x.amount, x.paid, x.payment_method),
+        ],
+      };
+    },
+    payments() {
+      const x = row('payments');
+      const came = x.direction === 'in';
+      const how = Math.abs(x.amount) > 0.004 ? ` by ${x.payment_method}` : '';
+      return {
+        no: `${came ? 'CRV' : 'CPV'}-${r.refId}`,
+        text: how ? (came ? `Payment received${how}` : `Payment made${how}`) : 'Discount',
+        items: [
+          ...(x.bank_ref ? [`Bank reference ${x.bank_ref}`] : []),
+          ...(x.bank_account ? [`Into ${x.bank_account}`] : []),
+          ...(x.discount && how
+            ? [`Paid ${amt(Math.abs(x.amount))}, discount ${amt(Math.abs(x.discount))}`]
+            : []),
+        ],
+      };
+    },
+    opening_entries: () => ({ no: `OB-${r.refId}`, text: 'Opening Balance', items: [] }),
+    purchases: () => ({ no: `PUR-${r.refId}`, text: `Purchase from ${who}`, items: [] }),
+    purchase_returns: () => ({ no: `PR-${r.refId}`, text: `Returned to ${who}`, items: [] }),
+    vouchers: () => ({ no: `JV-${r.refId}`, text: r.note ? '' : 'Journal voucher', items: [] }),
+  }[r.refTable];
+  const v = made ? made() : { no: String(r.refId ?? ''), text: r.ref, items: [] };
+  const text = [r.reversal ? `Reversal. ${v.text}` : v.text, r.note].filter(Boolean).join('. ');
+  return { ...v, text };
 }
 
-const REF_NAME = {
-  sales: 'Sale Invoice #',
-  sale_returns: 'Sale Return #',
-  opd: 'OPD #',
-  payments: 'Customer Receipt #',
-  opening_entries: 'Opening Balance',
-  purchases: 'Purchase Invoice #',
-  purchase_returns: 'Purchase Return #',
-  vouchers: 'Voucher #',
-};
+/** The unpaid balance by days, at the foot of the ledger. side(amount) adds the Dr / Cr mark. */
+function slabTable(slabs, side) {
+  const cols = [...slabs.columns, { label: 'Slab Total', amount: slabs.total }];
+  return `<table class="lg-slabs"><thead><tr>${cols.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr></thead>
+    <tbody><tr>${cols.map((c) => `<td>${side(c.amount)}</td>`).join('')}</tr></tbody></table>`;
+}
 
 function ledgerHtml(db, partyId, { from, to } = {}, given) {
   const branchId = Number(getSetting(db, 'current_branch_id', '1'));
   const saleBranch = (sid) =>
     db.prepare('SELECT branch_id FROM sales WHERE id = ?').get(sid)?.branch_id ?? branchId;
-  const invNo = (id) => `INV-B${saleBranch(id)}-${String(id).padStart(6, '0')}`;
-  const L = given || reports.partyLedger(db, partyId, { from, to }); // given = with the Retail Plus rows
-  const p = db.prepare('SELECT * FROM parties WHERE id = ?').get(partyId) || {};
+  const invNo = (id) => `INV-B${saleBranch(id)}-${String(id).padStart(6, '0')}`; // as printed on the invoice
+  // given = the statement already read (with the Retail Plus rows, where there are any)
+  const L = given && given.slabs ? given : fullLedger(db, partyId, { from, to });
   const sup = L.party.type === 'supplier';
-  const debit = L.rows.reduce((a, r) => a + (sup ? r.decrease : r.increase), 0);
-  const credit = L.rows.reduce((a, r) => a + (sup ? r.increase : r.decrease), 0);
-  const first = L.rows[0]?.datetime;
-  const fromD = from ? from + ' 00:00' : first || getSetting(db, 'cutoff_date', '') || '';
-  const toD = to ? to + ' 00:00' : new Date().toISOString().slice(0, 10) + ' 00:00';
-  const biz = L.party.business;
+  const h = HEAD[L.party.business] || HEAD.khosa_traders;
+  const drOf = (r) => (sup ? r.decrease : r.increase);
+  const crOf = (r) => (sup ? r.increase : r.decrease);
+  // An old ledger that was never brought into these books does not count in the totals.
+  const counted = L.history && !L.history.chained ? L.rows.filter((r) => !r.old) : L.rows;
+  const debit = counted.reduce((a, r) => a + drOf(r), 0);
+  const credit = counted.reduce((a, r) => a + crOf(r), 0);
+  // A customer who owes is Dr; a supplier we owe is Cr.
+  const mark = (v) => (Math.abs(v) < 0.005 ? '' : v > 0 === !sup ? 'Dr' : 'Cr');
+  const bal = (v) => `${amt(Math.abs(v))} ${mark(v)}`.trim();
+  const tone = (v) => (mark(v) === 'Cr' ? 'cr' : 'dr');
+  const side = (v) => amt(Math.abs(v)) + (mark(v) ? ` <b class="${tone(v)}">${mark(v)}</b>` : '');
+
+  const fromD = from || (L.rows[0] ? L.rows[0].datetime : getSetting(db, 'cutoff_date', ''));
+  const toD = to || L.slabs.asOf;
+  const period = `Showing from ${fromD ? dDash(fromD) : 'Start'} To ${dDash(toD)}`;
+  const vouchers = L.rows.map((r) => voucher(db, r, L.party.name, invNo));
   const qrLines = [
-    (HEAD[biz] || HEAD.khosa_traders).name,
-    `${sup ? 'Supplier' : 'Customer'} Ledger: ${L.party.name}`,
-    `${fromD ? dMon(fromD) : 'Start'} to ${dMon(toD)}`,
-    `Previous balance: Rs ${n(L.broughtForward)}`,
-    `Debit: Rs ${n(debit)}  Credit: Rs ${n(credit)}`,
-    `Closing balance: Rs ${n(L.balance)}`,
+    h.name,
+    `Ledger: ${L.party.name}`,
+    `${dDash(fromD || toD)} to ${dDash(toD)}`,
+    `Opening balance: Rs ${bal(L.broughtForward)}`,
+    `Dr: Rs ${amt(debit)}  Cr: Rs ${amt(credit)}`,
+    `Closing balance: Rs ${bal(L.balance)}`,
     ...L.rows
-      .slice(-12)
       .map(
-        (r) =>
-          `${dMon(r.datetime)} ${r.ref} ${r.increase ? '+' + n(r.increase) : '-' + n(r.decrease)} = ${n(r.balance)}`,
-      ),
+        (r, i) =>
+          `${dDash(r.datetime)} ${vouchers[i].no} ${r.increase ? '+' + amt(r.increase) : '-' + amt(r.decrease)} = ${bal(r.balance)}`,
+      )
+      .slice(-12),
   ];
   const rows = L.rows
-    .map((r) => {
-      const det = r.old ? r.lines || [] : details(db, r);
-      const lines = [...det, ...(r.note && !det.length ? [r.note] : [])];
-      const dr = sup ? r.decrease : r.increase;
-      const cr = sup ? r.increase : r.decrease;
-      const no = r.refTable === 'sales' ? invNo(r.refId) : r.refId; // the number printed on the invoice
-      const ref = REF_NAME[r.refTable]
-        ? REF_NAME[r.refTable] + (r.refTable === 'opening_entries' ? '' : ' ' + no)
-        : r.ref;
-      return `<tr${r.reversal ? ' style="color:#a00"' : ''}><td>${dMon(r.datetime)}${r.old || r.refTable === 'opening_entries' ? '' : '<br>' + tm(r.datetime)}</td><td>${esc(ref)}${r.reversal ? '<br>(reversal)' : ''}</td><td>${lines.map(esc).join('<br>') || '&nbsp;'}</td><td class="num">${rs(dr)}</td><td class="num">${rs(cr)}</td><td class="num">${rs(r.balance)}</td></tr>`;
+    .map((r, i) => {
+      const v = vouchers[i];
+      const span = v.items.length ? ' rowspan="2"' : '';
+      return `<tbody${r.reversal ? ' class="undo"' : ''}><tr><td${span}>${i + 1}</td><td class="mid">${dDash(r.datetime)}</td><td class="mid">${esc(v.no)}</td><td>${esc(v.text)}</td><td class="num"${span}><span class="dr">${amt(drOf(r))}</span></td><td class="num"${span}><span class="cr">${amt(crOf(r))}</span></td><td class="num"${span}><span class="${tone(r.balance)}">${bal(r.balance)}</span></td></tr>${span ? `<tr><td colspan="3" class="items">${v.items.map(esc).join('<br>')}</td></tr>` : ''}</tbody>`;
     })
     .join('');
-  const body = `
-  <div class="rp-title">${sup ? 'Supplier' : 'Customer'} Ledger</div>
-  <div class="rp-fields">
-    <div>From Date :</div><div class="v">${fromD ? dMon(fromD) : 'Start'}</div><div>To Date :</div><div class="v">${dMon(toD)}</div>
-    <div>Account Name :</div><div class="v">${esc(L.party.name)}${p.phone ? ' <span style="font-weight:400">· ' + esc(p.phone) + '</span>' : ''}</div><div>Previous Balance :</div><div class="v r">${rs(L.broughtForward)}</div>
+  const stamp = new Date()
+    .toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    })
+    .toUpperCase();
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(`Ledger ${L.party.name}`)}</title><style>${LEDGER_CSS}</style></head><body>
+  <table class="rp-page"><tfoot><tr><td></td></tr></tfoot><tbody><tr><td>
+  <div class="rp-head">Ledger</div>
+  <div class="lg-who">
+    <div>
+      <h1>${esc(h.name)}</h1>
+      <div class="lg-period">${esc(period)}</div>
+      <div class="lg-acc"><b>Account:</b> ${esc(L.party.name)}</div>
+      ${L.party.phone ? `<div>${esc(L.party.phone)}</div>` : ''}
+    </div>
+    <div class="lg-marks"><img src="${letterhead.brand(L.party.business).logo}" alt="">${qrSvg(qrText(qrLines), 22)}</div>
   </div>
-  <table class="rp">
-    <thead><tr><th style="width:21mm">Date</th><th style="width:37mm">Document Ref.</th><th>Document Details</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="6">No entries in this period</td></tr>'}</tbody>
-    <tfoot><tr><td>${L.rows.length}</td><td colspan="2" class="num">Closing Balance</td><td class="num">${rs(debit)}</td><td class="num">${rs(credit)}</td><td class="num">${rs(L.balance)}</td></tr></tfoot>
-  </table>`;
-  return page(biz, {
-    title: `${sup ? 'Supplier' : 'Customer'} Ledger ${L.party.name}`,
-    qr: qrText(qrLines),
-    body,
-  });
+  <div class="lg-open">Opening Balance : <b>${bal(L.broughtForward)}</b></div>
+  <table class="lg">
+    <colgroup><col style="width:5%"><col style="width:13%"><col style="width:15%"><col style="width:26%"><col style="width:12.5%"><col style="width:12.5%"><col style="width:16%"></colgroup>
+    <thead><tr><th>Sr#</th><th>Voucher Date</th><th>Voucher No.</th><th>Narration</th><th>Dr</th><th>Cr</th><th>Closing Balance</th></tr></thead>
+    ${rows || '<tbody><tr><td colspan="7" class="mid">No entries in this period</td></tr></tbody>'}
+    <tbody><tr><td colspan="4" class="mid">Total</td><td class="num">${amt(debit)}</td><td class="num">${amt(credit)}</td><td class="num">${bal(L.balance)}</td></tr></tbody>
+  </table>
+  ${slabTable(L.slabs, side)}
+  </td></tr></tbody></table>
+  <div class="rp-foot"><div><b>${esc(h.name)}</b> · ${h.lines.map(esc).join(' · ')}</div><div><b>Last Updated: ${esc(stamp)}</b></div></div>
+</body></html>`;
 }
 
 module.exports = { invoiceHtml, ledgerHtml, qrSvg, qrText, dMon, HEAD };

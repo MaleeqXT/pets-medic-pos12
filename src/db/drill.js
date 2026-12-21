@@ -474,6 +474,24 @@ function cashBook(db, { from, to, business }) {
   return { opening, rows };
 }
 
+// What came back later from a sale, in words: the sheet of the day it was sold shows it.
+function returnedLater(src, saleId) {
+  if (!hasTable(src, 'sale_returns')) return '';
+  return src
+    .prepare(
+      `SELECT p.name, l.qty, l.line_total AS amount, substr(r.datetime, 1, 10) AS day
+        FROM sale_returns r JOIN sale_return_lines l ON l.return_id = r.id JOIN products p ON p.id = l.product_id
+        WHERE r.sale_id = ? AND r.reversed_of IS NULL
+          AND NOT EXISTS (SELECT 1 FROM sale_returns z WHERE z.reversed_of = r.id) ORDER BY r.id, l.id`,
+    )
+    .all(saleId)
+    .map(
+      (x) =>
+        `${x.name} × ${r2(x.qty)} returned on ${x.day.split('-').reverse().join('/')} (Rs ${r2(x.amount).toLocaleString('en-PK')})`,
+    )
+    .join('; ');
+}
+
 function dayBook(db, dir, spec) {
   if (spec.view === 'cash') return cashBook(db, spec);
   const { day, business } = spec;
@@ -516,6 +534,7 @@ function dayBook(db, dir, spec) {
             amount: r2(g.amount),
             who: userName(s.db, g.user_id),
             ...describe(s.db, t, g.id),
+            returned: t === 'sales' ? returnedLater(s.db, g.id) : '',
           });
       }
       recs.sort((a, b) => a.datetime.localeCompare(b.datetime));
@@ -605,8 +624,10 @@ function dayEnd(db, dir, { day, business, branch }) {
     )
     .all({ b: business || null })
     .filter((b) => branches.maySee(dir, db, b.code));
+  // a business with a single site whose entries are kept on another branch's PC has its books here
+  const kept = all.length === 1 && found.length > 0;
   for (const b of all)
-    if (!found.some((x) => x.src === b.code) && (!branch || branch === b.code))
+    if (!kept && !found.some((x) => x.src === b.code) && (!branch || branch === b.code))
       found.push({
         src: b.code,
         srcName: b.name,
@@ -639,11 +660,13 @@ function dayEndOf(db, dir, { day, business, branch }) {
     branch || null,
   )((srcs) =>
     srcs
-      // a branch of the other business is not shown (Khosa Traders in the clinics' day-end)
+      // A branch of the other business is shown only when this business has entries in its books:
+      // one PC may work for both (the owner's PC is Satellite Town and also sells for Khosa Traders).
       .filter((s) => {
         if (!business) return true;
         const b = s.db.prepare('SELECT business FROM branches WHERE code = ?').get(s.code);
-        return !b || !b.business || b.business === business;
+        if (!b || !b.business || b.business === business) return true;
+        return !!s.db.prepare('SELECT 1 FROM ledger WHERE business = ? LIMIT 1').get(business);
       })
       .map((s) => {
         const P = { from: day, to: `${day} 23:59:59.999`, business: business || null };
@@ -665,6 +688,7 @@ function dayEndOf(db, dir, { day, business, branch }) {
             note: x.note || '',
             isReversal: x.reversed_of != null,
             isReturn: false,
+            returned: returnedLater(s.db, x.id),
           }));
         if (hasTable(s.db, 'sale_returns'))
           for (const x of s.db
@@ -719,8 +743,11 @@ function dayEndOf(db, dir, { day, business, branch }) {
         const payBy = {};
         let cash = 0;
         for (const x of [...sales, ...opd]) {
-          payBy[x.mop] = r2((payBy[x.mop] || 0) + x.total);
-          if (x.mop !== 'Credit') cash += x.paid;
+          // only what was paid counts under its method; the rest of the bill is credit
+          const paid = x.mop === 'Credit' ? 0 : x.paid;
+          if (paid) payBy[x.mop] = r2((payBy[x.mop] || 0) + paid);
+          if (r2(x.total - paid)) payBy.Credit = r2((payBy.Credit || 0) + x.total - paid);
+          cash += paid;
         }
         const pl = reports.profitAndLoss(s.db, {
           business: business || undefined,
@@ -772,7 +799,59 @@ function latestDay(db, dir) {
   });
 }
 
+// Sale returns of a period, every branch: what came back, when it was sold, the money given back.
+// A return belongs to the day it is made: its money leaves that day's drawer and the day of the
+// sale keeps its figures (owner, 2026-12-20). Returns that were reversed are listed but not counted.
+function returnsList(db, dir, { from, to, business, branch }) {
+  return sourceList(
+    db,
+    dir,
+    branch || null,
+  )((srcs) =>
+    srcs
+      .flatMap((s) => {
+        if (!hasTable(s.db, 'sale_returns')) return [];
+        const items = s.db.prepare(
+          `SELECT p.code, p.name, p.unit, l.qty, l.line_total AS amount
+            FROM sale_return_lines l JOIN products p ON p.id = l.product_id WHERE l.return_id = ? ORDER BY l.id`,
+        );
+        return s.db
+          .prepare(
+            `SELECT r.id, r.datetime, r.business, r.sale_id, r.refund_method AS method, r.total, r.refund,
+                r.note, c.name AS customer, u.name AS person, x.datetime AS sold,
+                EXISTS (SELECT 1 FROM sale_returns z WHERE z.reversed_of = r.id) AS reversed
+              FROM sale_returns r
+              LEFT JOIN sales x ON x.id = r.sale_id
+              LEFT JOIN parties c ON c.id = r.customer_id
+              LEFT JOIN users u ON u.id = r.user_id
+              WHERE r.reversed_of IS NULL AND r.datetime BETWEEN @from AND @to
+                AND (@business IS NULL OR r.business = @business)`,
+          )
+          .all({ from, to: `${to} 23:59:59.999`, business: business || null })
+          .map((r) => {
+            const soldOn = (r.sold || '').slice(0, 10);
+            const days = soldOn
+              ? Math.round((Date.parse(r.datetime.slice(0, 10)) - Date.parse(soldOn)) / 86400000)
+              : 0;
+            return {
+              ...r,
+              reversed: !!r.reversed,
+              src: s.code,
+              srcName: s.name,
+              date: r.datetime.slice(0, 10),
+              time: r.datetime.slice(11, 16),
+              soldOn,
+              days,
+              items: items.all(r.id),
+            };
+          });
+      })
+      .sort((a, b) => b.datetime.localeCompare(a.datetime) || b.id - a.id),
+  );
+}
+
 module.exports = {
+  returnsList,
   trace,
   lines,
   parties,

@@ -588,7 +588,7 @@ function dayEntryRow(s, x) {
   const late = x.entered && x.entered.slice(0, 10) !== x.datetime.slice(0, 10);
   const by = [x.party, x.who ? "by " + x.who : ""].filter(Boolean).join(" · ");
   return `<tr class="${x.reversal ? "xp-red" : ""}"><td class="dic"><span>${icon(DAY_ICONS[x.table] || "journal-text")}</span></td>
-    <td>${explainLink(xpEntryView({ ...x, src: s.src }), escapeHtml(x.what))}${by ? `<div class="xp-mut">${escapeHtml(by)}</div>` : ""}</td>
+    <td>${explainLink(xpEntryView({ ...x, src: s.src }), escapeHtml(x.what))}${by ? `<div class="xp-mut">${escapeHtml(by)}</div>` : ""}${x.returned ? `<div class="retmark">${icon("arrow-return-left")} ${escapeHtml(x.returned)}</div>` : ""}</td>
     <td class="n nw dwhen">${escapeHtml(xpWhen(x.datetime))}${late ? `<div class="xp-neg" title="Entered on another day">entered ${escapeHtml(formatDate(x.entered.slice(0, 10)))}</div>` : ""}</td>
     <td class="n damt">${explainNumber(x.amount)}</td></tr>`;
 }
@@ -815,7 +815,7 @@ table.xp-t tfoot td{font-weight:600;border-top:1px solid #c9ced6}
 table.xp-t tr.xp-red td{color:#b3261e}table.xp-t tr.xp-amber td{background:#fff6e6}table.xp-t tr.xp-mutrow td{color:#8a8f98}
 .xp-facts td:first-child{color:#5b6270;width:120px}
 .xp h4,.xp-page h4{font-size:12px;margin:10px 0 4px;color:#16325c}
-.xp-f{border-collapse:collapse;font-size:12.5px;min-width:380px;font-variant-numeric:tabular-nums}
+.xp-f{border-collapse:collapse;font-size:12.5px;min-width:min(380px,100%);font-variant-numeric:tabular-nums}
 .xp-f td{padding:4px 8px;border-bottom:1px solid #eef0f3;font-weight:400}
 .xp-f .op{width:18px;color:#8a8f98;font-weight:700;text-align:center}
 .xp-f .n{text-align:right;white-space:nowrap}

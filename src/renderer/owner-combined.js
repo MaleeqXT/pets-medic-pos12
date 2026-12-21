@@ -116,13 +116,15 @@ ownerPages.Alerts = (v) => {
   showCollections(document.getElementById("colbox"));
 };
 
-/* Branches follows the Admin business selector. The second tab compares both businesses. */
+/* Branches follows the Admin business selector. "Cashier shifts" shows each person's day
+   (owner-shifts.js); the last tab compares both businesses. */
 let grpTab = "branches";
 ownerPages.Group = async (v) => {
   v.appendChild(
     makeElement(
       `<div class="seg groups u-mb10" id="grpseg">${[
         ["branches", "Branches"],
+        ["shifts", "Cashier shifts"],
         ["all", "Compare businesses"],
       ]
         .map(
@@ -132,6 +134,7 @@ ownerPages.Group = async (v) => {
         .join("")}</div>`,
     ),
   );
+  if (grpTab === "shifts") return shiftsPage(v);
   if (grpTab === "all" && !onlyBusiness()) return ownerPages.Combined(v);
   const seq = renderSeq;
   const business = bizF;

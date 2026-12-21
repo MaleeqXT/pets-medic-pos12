@@ -6,6 +6,7 @@ const { getSetting, getUi } = require('../db/state');
 const { loadHtml, printPrefs } = require('./htmlfile');
 const letterhead = require('../letterhead');
 const rpFormat = require('./rpformat');
+const { fullLedger } = require('../db/fullledger');
 
 const BUSINESS_NAMES = { pets_medic: 'The Pets Medic', khosa_traders: 'Khosa Traders' };
 const esc = (s) =>
@@ -330,6 +331,7 @@ function statementHtml(db, st, { from, to } = {}) {
     return rpFormat.ledgerHtml(db, st.party.id, { from, to }, st);
   const ui = getUi(db);
   const isSup = st.party.type === 'supplier';
+  const slabs = st.slabs || fullLedger(db, st.party.id, { to }).slabs;
   const css = `body { font: 12px Arial, sans-serif; color: #000; }
     .stmt table { width: 100%; border-collapse: collapse; margin-top: 10px; }
     .stmt th, .stmt td { border-bottom: 1px solid #ccc; padding: 4px; text-align: left; }
@@ -360,7 +362,11 @@ function statementHtml(db, st, { from, to } = {}) {
       .join('')}
       </tbody>
     </table>
-    <h3 class="r">Closing balance: ${n(st.balance)}</h3></div>`,
+    <h3 class="r">Closing balance: ${n(st.balance)}</h3>
+    <table>
+      <thead><tr>${slabs.columns.map((c) => `<th class="r">${esc(c.label)}</th>`).join('')}<th class="r">Slab Total</th></tr></thead>
+      <tbody><tr>${[...slabs.columns.map((c) => c.amount), slabs.total].map((v) => `<td class="r">${n(v)}</td>`).join('')}</tr></tbody>
+    </table></div>`,
   });
 }
 

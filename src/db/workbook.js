@@ -58,6 +58,8 @@ function branchSheets(db, { from, to, business, branch }) {
       (SELECT round(coalesce(sum(total), 0), 2) FROM sales x WHERE ${when()}) AS sales,
       (SELECT count(*) FROM sales x WHERE x.reversed_of IS NULL AND ${when()}) AS bills,
       (SELECT round(coalesce(sum(total - paid), 0), 2) FROM sales x WHERE ${when()}) AS salesCredit,
+      (SELECT round(coalesce(sum(total), 0), 2) FROM sale_returns x WHERE ${when()}) AS returned,
+      (SELECT round(coalesce(sum(total - refund), 0), 2) FROM sale_returns x WHERE ${when()}) AS returnedCredit,
       (SELECT round(coalesce(sum(amount), 0), 2) FROM opd x WHERE ${when()}) AS opd,
       (SELECT count(*) FROM opd x WHERE x.reversed_of IS NULL AND ${when()}) AS visits,
       (SELECT round(coalesce(sum(amount - paid), 0), 2) FROM opd x WHERE ${when()}) AS opdCredit,
@@ -73,6 +75,8 @@ function branchSheets(db, { from, to, business, branch }) {
     [],
     ['Measure', 'Amount'],
     ['Sales', t.sales],
+    ['Returned by customers', r2(-t.returned)],
+    ['Sales after returns', r2(t.sales - t.returned)],
     ['Sale bills', t.bills],
     ...(isPM
       ? [
@@ -80,7 +84,7 @@ function branchSheets(db, { from, to, business, branch }) {
           ['OPD visits', t.visits],
         ]
       : []),
-    ['Sold on credit', r2(t.salesCredit + (isPM ? t.opdCredit : 0))],
+    ['Sold on credit', r2(t.salesCredit - t.returnedCredit + (isPM ? t.opdCredit : 0))],
     ['Recovered from customers', t.recovered],
     ['Expenses', t.expenses],
     [],

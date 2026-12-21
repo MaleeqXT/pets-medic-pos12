@@ -743,6 +743,24 @@ const STEPS = [
     if (document.querySelectorAll('#grptiles .grptile').length !== 6 || !/of 3/.test(document.querySelector('#grptiles .grptile .v').textContent)) throw new Error('group tiles');
     if (!document.querySelector('.brfiles') || !/has not sent a report yet/.test(document.querySelector('.brinsights').textContent)) throw new Error('missing branch reports are named');
     if (!document.querySelector('.brcards .brcard') && !document.getElementById('grpempty')) throw new Error('branch cards or the empty note');
+    // cashier shifts: a card per person, a click opens the shift
+    document.querySelector('#grpseg button[data-k="shifts"]').click();
+    const shiftCard = async () => { for (let i = 0; i < 60 && !document.querySelector('#shout .shcard, #shout .empty'); i++) await sleep(100); return document.querySelector('.shcard:not(.off)'); };
+    if (await shiftCard()) {
+      document.querySelector('.shcard:not(.off)').click();
+      for (let i = 0; i < 60 && !document.getElementById('shfigs'); i++) await sleep(100);
+      const total = [...document.querySelectorAll('#shfigs .kpi')].map((k) => k.textContent).join('|');
+      if (!document.getElementById('shfigs') || !/Returns/.test(total) || !/Online received/.test(total) || !/Cash to hand over/.test(total)) throw new Error('shift panel ' + total);
+      if (document.getElementById('shfull')) {
+        document.getElementById('shfull').click();
+        if (!document.querySelector('#modal.full #spt tbody tr')) throw new Error('full-screen products');
+        document.querySelector('#spt button').click();
+        if (!document.querySelector('.spbills td > div')) throw new Error('bills of a product');
+        document.getElementById('spq').value = 'zzzz'; document.getElementById('spq').oninput();
+        if (!document.querySelector('#splist .empty')) throw new Error('product search');
+      }
+      closeModal();
+    } else if (!document.getElementById('shout').textContent.trim()) throw new Error('cashier shifts are blank');
     // with Khosa Traders: side by side, read only
     document.querySelector('#grpseg button[data-k="all"]').click();
     for (let i = 0; i < 60 && !document.getElementById('cmbtable'); i++) await sleep(100);
@@ -944,7 +962,7 @@ const STEPS = [
     'owner report page and its downloads',
     `
     openOwnerPage('OwnerReport'); await sleep(1500);
-    if (document.querySelectorAll('.or-kpi').length !== 6) throw new Error('kpis');
+    if (document.querySelectorAll('.or-kpi').length !== 5) throw new Error('kpis');
     if (!document.getElementById('orVerdict').textContent.trim()) throw new Error('verdict');
     for (const v of ['prev', 'cmp', 'cur']) {
       document.querySelector('.or-seg button[onclick*="'+v+'"]').click();
@@ -1308,15 +1326,17 @@ const STEPS = [
     openOwnerPage('OwnerReport'); await sleep(2500);
     orSetBiz('khosa_traders'); await sleep(200);
     const kt = { pm: !!document.getElementById('or-pm'), kpi: document.getElementById('orKpis').textContent, h1: document.querySelector('.or-head h1').textContent };
-    if (kt.pm || !/Khosa Traders sales/.test(kt.kpi) || /Clinics/.test(kt.kpi) || document.getElementById("obiz").textContent !== "Khosa Traders" && orBiz !== "khosa_traders") throw new Error('KT view ' + JSON.stringify(kt));
+    if (kt.pm || !/Total sale/.test(kt.kpi) || /Pets Medic/.test(kt.kpi) || document.getElementById("obiz").textContent !== "Khosa Traders" && orBiz !== "khosa_traders") throw new Error('KT view ' + JSON.stringify(kt));
     const ktSheets = orSheets().map((s) => s.name);
     if (ktSheets.some((n) => /^Clinics|Customers PM/.test(n))) throw new Error('KT export has clinic sheets ' + ktSheets);
     orSetBiz('pets_medic'); await sleep(200);
     const pmK = document.getElementById('orKpis').textContent;
-    if (document.getElementById('or-kt') || !/Pets Medic sales/.test(pmK) || /Khosa Traders sales/.test(pmK)) throw new Error('PM view ' + pmK);
+    const five = [...document.querySelectorAll('#orKpis .or-kpi')].map((k) => k.dataset.k).join('|');
+    if (five !== 'Total sale|Expenses|Returns|Online received|Total profit') throw new Error('dashboard tiles ' + five);
+    if (document.getElementById('or-kt') || /Khosa Traders/.test(pmK)) throw new Error('PM view ' + pmK);
     if (orSheets().some((s) => /^KT /.test(s.name))) throw new Error('PM export has KT sheets');
     orSetBiz('both'); await sleep(200);
-    const both = !!document.getElementById('orKpis').textContent.match(/Clinics sales/);
+    const both = !!document.getElementById('orKpis').textContent.match(/Khosa Traders · Total sale[^]*The Pets Medic · Total sale/);
     await toggleMode();
     return both;`,
   ],

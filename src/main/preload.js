@@ -107,6 +107,9 @@ contextBridge.exposeInMainWorld('db', {
   statementOf: call('db:statementOf'), // ({ source, party_id, from?, to? }) → one party's account
   entry: call('db:entry'), // ({ source, table, id }) → one record in full, with its postings
   ownerLatestDay: call('db:latestDay'), // () → the latest day with an entry (any branch)
+  returnsList: call('db:returnsList'), // ({ from, to, business, branch }) → sale returns, every branch
+  cashierShifts: call('db:cashierShifts'), // ({ day, business, branch }) → every cashier's day
+  cashierShift: call('db:cashierShift'), // ({ src, user_id, day, business }) → one person's shift
   dayEnd: call('db:dayEnd'), // ({ day, business, branch }) → day-end per branch (branch = code, or all)
   dayBook: call('db:dayBook'), // ({ day, business }) → everything on that day, branch by branch
   combined: call('db:combined'), // ({ from, to, business }) → per-branch + total + checks

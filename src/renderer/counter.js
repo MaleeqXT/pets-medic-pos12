@@ -43,6 +43,7 @@ function summaryScreen(v) {
   const recT = rec.reduce((a, p) => a + p.amount, 0),
     supT = sup.reduce((a, p) => a + p.amount, 0);
   const split = moneySplit(sales, opd, rec);
+  const back = returnsOf(sales);
 
   v.appendChild(
     makeElement(`<div class="scr u-mb10">
@@ -63,9 +64,17 @@ function summaryScreen(v) {
   v.appendChild(
     makeElement(`<div class="kpi-row">
         <div class="kpi">
-          <div class="l">Sales</div>
+          <div class="l">${back.count ? "Sales (returns taken out)" : "Sales"}</div>
           <div class="v">${money(sTot)}</div>
         </div>
+    ${
+      back.count
+        ? `<div class="kpi d" id="kpiret">
+        <div class="l">Returns (${back.count})</div>
+        <div class="v">${money(back.total)}</div>
+      </div>`
+        : ""
+    }
     ${
       isKT()
         ? ""
@@ -104,7 +113,7 @@ function summaryScreen(v) {
         </div>
       </div>`),
   );
-  v.appendChild(moneySplitCard(split));
+  v.appendChild(moneySplitCard(split, returnsText(back)));
   const hasCount = appData.cashCounts.some((c) => c.date === d);
   if (hasCount)
     v.appendChild(
@@ -160,7 +169,7 @@ function summaryScreen(v) {
         s,
         s.table || "sales",
         s.isReturn ? "Return" : "Sale",
-        party(s.customerId)?.name || "Walk-in",
+        (party(s.customerId)?.name || "Walk-in") + (s.isReturn ? soldText(s) : ""),
         saleRev(s),
         s.mop,
       ),
@@ -209,7 +218,7 @@ function summaryScreen(v) {
         (
           a,
         ) => `<tr${revStyle(a.x)}><td>${escapeHtml(a.x.time || "")}</td><td><span class="chip">${escapeHtml(a.type)}</span></td>
-      <td>${escapeHtml(a.who)}${a.x.isReversal ? " — " + escapeHtml(a.x.note) : ""}${showOrig ? ` <span class="muted">(entry of ${escapeHtml(origDate(a))})</span>` : ""}</td><td>${a.type === "Sale" || a.type === "OPD" ? payLabel(a.mop, a.x.total - a.x.paid) : escapeHtml(a.mop || "")}</td>
+      <td>${escapeHtml(a.who)}${a.type === "Sale" ? returnedMark(a.x) : ""}${a.x.isReversal ? " — " + escapeHtml(a.x.note) : ""}${showOrig ? ` <span class="muted">(entry of ${escapeHtml(origDate(a))})</span>` : ""}</td><td>${a.type === "Sale" || a.type === "OPD" ? payLabel(a.mop, a.x.total - a.x.paid) : escapeHtml(a.mop || "")}</td>
       <td class="n ${a.amt < 0 ? "neg" : ""}">${formatNumber(a.amt)}</td><td>${revCell(a.table, a.x, a.type.toLowerCase())}</td>
           </tr>`,
       )
@@ -294,7 +303,31 @@ function moneySplit(sales, opd, recoveries) {
   const total = Object.values(byMethod).reduce((a, x) => a + x, 0);
   return { byMethod, methods, credit, total };
 }
-function moneySplitCard(split) {
+// Returns made that day: their money left that day's drawer, whichever day the goods were sold
+// (owner, 2026-12-20). The day of the sale keeps its figures.
+const soldDay = (r) =>
+  appData.sales.find((s) => !s.isReturn && s.id === r.returnOf)?.date || r.date;
+const soldText = (r) => (soldDay(r) < r.date ? ` (sold ${formatDate(soldDay(r))})` : "");
+function returnsOf(sales) {
+  const list = sales.filter((s) => s.isReturn),
+    older = list.filter((s) => soldDay(s) < s.date),
+    sum = (rows, key) => -rows.reduce((a, s) => a + s[key], 0);
+  return {
+    count: list.filter((s) => !s.isReversal && !s.reversedBy).length,
+    total: sum(list, "total"),
+    cash: sum(
+      list.filter((s) => s.mop === "Cash"),
+      "paid",
+    ),
+    paid: sum(list, "paid"),
+    olderPaid: sum(older, "paid"),
+  };
+}
+const returnsText = (b) =>
+  b.paid > 0
+    ? `${money(b.paid)} given back for returns is already taken out${b.cash > 0 ? ` (${money(b.cash)} in cash)` : ""}.${b.olderPaid > 0 ? ` ${money(b.olderPaid)} of it was for goods sold on an earlier day.` : ""}`
+    : "";
+function moneySplitCard(split, note = "") {
   const box = (label, amount, cls = "") =>
     `<div class="mbox ${cls}"><span>${escapeHtml(label)}</span><b>${money(amount)}</b></div>`;
   return makeElement(`<div class="scr msplit u-mb10">
@@ -303,6 +336,7 @@ function moneySplitCard(split) {
       </div>
       <div class="mboxes">${split.methods.map((m) => box(m, split.byMethod[m] || 0)).join("")}${box("Credit (on account)", split.credit, "credit")}
       </div>
+      ${note ? `<p class="muted u-fs12 u-m0 u-mt8" id="retnote">${icon("arrow-return-left")} ${note}</p>` : ""}
     </div>`);
 }
 
@@ -427,7 +461,7 @@ function daySummaryDoc(day, sum) {
         ),
     returns.length
       ? line(
-          "Returns",
+          "Returns (goods brought back)",
           billCount(returns),
           total(returns, (s) => s.total),
         )
@@ -502,6 +536,7 @@ function daySummaryDoc(day, sum) {
       <thead><tr><th>What</th><th class="n">Entries</th><th class="n">Amount</th></tr></thead>
       <tbody>${incomeRows}</tbody>
     </table>
+    ${returnsText(returnsOf(returns)) ? `<ul class="notes"><li>${returnsText(returnsOf(returns))}</li></ul>` : ""}
     <h4>Money out</h4>
     <table>
       <thead><tr><th>What</th><th class="n">Entries</th><th class="n">Amount</th></tr></thead>
@@ -1323,11 +1358,12 @@ function saleActions(s) {
   const t = s.table || "sales";
   return `${revCell("sales", s, "sale")}${canReturn ? ` <button class="link" onclick="returnModal(${s.id})">${icon("arrow-return-left")} return</button>` : ""}${s.isReversal && !s.isReturn ? "" : ` <button class="rcpt" title="Show and print the receipt" onclick="previewReceipt('${t}',${s.id})">${RCPT}</button>`}`;
 }
-// The shop gives no receipts (owner, 2026-12-19), so nobody knows a bill number: the sale is found
-// by what came back, who bought it or the day. Bills from before stay the base of every return,
-// so the price given back is the price that was paid.
-const RETURN_ROWS = 50;
-function returnMatches(text, day) {
+// The shop gives no receipts (owner, 2026-12-19), so nobody knows a bill number: the sold item is
+// found by its name, who bought it or the day. The return stays tied to that sale (the price that
+// was paid, the stock, the day's sheet), and one screen does it all: pick the item, the amount to
+// give back, Return (owner, 2026-12-20).
+const RETURN_ROWS = 60;
+function returnRows(text, day) {
   const q = text.trim().toLowerCase();
   const digits = q.replace(/\D/g, "");
   const found = [];
@@ -1343,71 +1379,158 @@ function returnMatches(text, day) {
     .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time) || b.id - a.id);
   for (const s of bills) {
     const c = party(s.customerId);
-    const items = s.lines.filter((l) => {
-      const p = prod(l.productId);
-      return q && p && (p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q));
-    });
-    const who =
+    const whole =
+      !q ||
+      q.replace("#", "") === String(s.id) ||
       (c?.name || "walk-in").toLowerCase().includes(q) ||
       (digits.length >= 4 && (c?.phone || "").replace(/\D/g, "").includes(digits));
-    if (q && !items.length && !who && q.replace("#", "") !== String(s.id)) continue;
-    const left = returnableLines(s, appData.sales, "saleLineId", "qtyBase").filter(
-      (l) => l.left > 0,
-    );
-    if (!left.length) continue; // everything on it came back already
-    const hit = left.find((l) => items.some((x) => x.lineId === l.lineId));
-    if (items.length && !hit && !who) continue;
-    found.push({ s, left, hit });
+    const factor = s.subtotal > 0 ? s.total / s.subtotal : 1;
+    for (const l of returnableLines(s, appData.sales, "saleLineId", "qtyBase")) {
+      const p = prod(l.productId);
+      if (!(l.left > 0) || !p) continue;
+      const item = p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q);
+      if (!whole && !item) continue;
+      found.push({ s, l, p, c, unit: l.qtyBase ? (l.amount / l.qtyBase) * factor : 0 });
+    }
     if (found.length > RETURN_ROWS) break;
   }
   return found;
 }
-let returnSearch = { text: "", day: "" }; // kept while going back from a sale to the list
-function askReturn(keep) {
-  if (!keep) returnSearch = { text: "", day: "" };
+let returnPick = null; // the sold item chosen in the list
+let returnList = [];
+function askReturn() {
+  returnPick = null;
   openModal(`<h3>${icon("arrow-return-left")} Return items</h3>
     <div class="row">
-      <div class="fld"><label for="rfind">Which item came back, or who bought it?</label><input id="rfind" type="search" autocomplete="off" placeholder="Item name, barcode, customer or phone" value="${escapeHtml(returnSearch.text)}" oninput="drawReturns()" onkeydown="if(event.key==='Enter')document.querySelector('#rlist button')?.click()"></div>
-      <div class="fld sm"><label for="rday">Day sold (if known)</label><input id="rday" type="date" max="${today()}" value="${returnSearch.day}" oninput="drawReturns()"></div>
+      <div class="fld"><label for="rfind">1. Which item came back?</label><input id="rfind" type="search" autocomplete="off" placeholder="Item name, barcode, customer or phone" oninput="drawReturns()" onkeydown="if(event.key==='Enter'&&returnList.length)pickReturn(0)"></div>
+      <div class="fld sm"><label for="rday">Day sold (if known)</label><input id="rday" type="date" max="${today()}" oninput="drawReturns()"></div>
     </div>
-    <div class="tablewrap u-mt10" style="max-height:52vh" id="rlist"></div>`);
+    <div class="tablewrap u-mt10" style="max-height:38vh" id="rlist"></div>
+    <div class="retform u-mt10">
+      <div id="rpick"></div>
+      <div class="row u-mt8">
+        <div class="fld sm"><label for="rqty">Quantity (optional)</label><input id="rqty" type="number" min="0" step="any" placeholder="1" oninput="returnQty()"></div>
+        <div class="fld sm"><label for="ramt">2. Amount to give back</label><input id="ramt" type="number" min="0" step="any" placeholder="Rs"></div>
+        <div class="fld sm"><label for="rmeth">Give back by</label><select id="rmeth"></select></div>
+        <div class="fld"><label for="rwhy">3. Reason</label><input id="rwhy" placeholder="e.g. wrong size, damaged, expired" onkeydown="if(event.key==='Enter')saveReturnItem()"></div>
+        <button class="btn u-self-end" id="rgo" onclick="saveReturnItem()">${icon("arrow-return-left")} Return</button>
+      </div>
+    </div>`);
   document.getElementById("modal").classList.add("wide");
   drawReturns();
+  showReturnPick();
   setTimeout(() => document.getElementById("rfind")?.focus(), 50);
 }
 function drawReturns() {
   const text = document.getElementById("rfind").value,
     day = document.getElementById("rday").value;
-  returnSearch = { text, day };
-  const all = returnMatches(text, day),
-    list = all.slice(0, RETURN_ROWS);
-  const row = ({ s, left, hit }) => {
-    const c = party(s.customerId);
-    // the item searched for comes first
-    const items = [...left].sort((a, b) => (b === hit) - (a === hit));
-    const name = (l) =>
-      `${escapeHtml(prod(l.productId)?.name || "")} <span class="muted">× ${formatQty(l.left)}</span>`;
-    return `<tr>
-        <td class="u-nowrap">${s.date === today() ? "Today" : escapeHtml(formatDate(s.date))}<div class="muted u-fs11">${escapeHtml(s.time)}</div></td>
-        <td>${escapeHtml(c?.name || "Walk-in")}</td>
-        <td>${items
-          .slice(0, 4)
-          .map((l) => (l === hit ? `<b>${name(l)}</b>` : name(l)))
-          .join(", ")}${items.length > 4 ? ` and ${items.length - 4} more` : ""}</td>
-        <td class="n">${money(s.total)}</td>
-        <td class="n"><button class="btn sm" onclick="returnModal(${s.id}, ${hit ? hit.lineId : 0}, true)">Return</button></td>
-      </tr>`;
-  };
-  document.getElementById("rlist").innerHTML = list.length
+  const all = returnRows(text, day);
+  returnList = all.slice(0, RETURN_ROWS);
+  const still = returnPick && returnList.find((x) => x.l.lineId === returnPick.l.lineId);
+  if (returnPick && !still) {
+    returnPick = null;
+    showReturnPick();
+  }
+  document.getElementById("rlist").innerHTML = returnList.length
     ? `<table>
-        <thead><tr><th>Sold</th><th>Customer</th><th>Items</th><th class="n">Bill total</th><th></th></tr></thead>
-        <tbody>${list.map(row).join("")}</tbody>
-      </table>${all.length > list.length ? `<p class="muted u-fs12">The latest ${RETURN_ROWS} sales. Type the item or choose the day to find an older one.</p>` : ""}`
-    : `<div class="empty">${text || day ? "No sale found. Try another name, or clear the day." : "No sales yet."}</div>`;
+        <thead><tr><th>Sold</th><th>Item</th><th>Customer</th><th class="n">Quantity</th><th class="n">Price paid</th><th></th></tr></thead>
+        <tbody>${returnList
+          .map(
+            ({ s, l, p, c, unit }, i) =>
+              `<tr class="rpickrow${returnPick?.l.lineId === l.lineId ? " on" : ""}" onclick="pickReturn(${i})">
+        <td class="u-nowrap">${s.date === today() ? "Today" : escapeHtml(formatDate(s.date))} <span class="muted u-fs11">${escapeHtml(s.time)}</span></td>
+        <td><b>${escapeHtml(p.name)}</b></td>
+        <td>${escapeHtml(c?.name || "Walk-in")}</td>
+        <td class="n">${formatQty(l.left)} ${escapeHtml(p.unit || "PCS")}</td>
+        <td class="n">${money(unit * l.left)}</td>
+        <td class="n"><button class="btn sm sec">Choose</button></td></tr>`,
+          )
+          .join("")}</tbody>
+      </table>${all.length > returnList.length ? `<p class="muted u-fs12">These are the latest. Type the item or choose the day to find an older one.</p>` : ""}`
+    : `<div class="empty">${text || day ? "No sale found. Try another name, or clear the day." : "No sales yet. Items you sell show here."}</div>`;
 }
+function pickReturn(i) {
+  returnPick = returnList[i];
+  drawReturns();
+  showReturnPick();
+  document.getElementById("ramt").select();
+}
+// The form below the list follows the chosen item.
+function showReturnPick() {
+  const x = returnPick;
+  document.getElementById("rpick").innerHTML = x
+    ? `<b>${escapeHtml(x.p.name)}</b> · sold ${x.s.date === today() ? "today" : formatDate(x.s.date)} to ${escapeHtml(x.c?.name || "Walk-in")} · ${money(x.unit)} each
+      <div class="muted u-fs12">${x.s.date < today() ? `It is marked as returned on the sheet of ${formatDate(x.s.date)}, and the money goes out of <b>today's</b> cash.` : "The money goes out of today's cash."}</div>`
+    : '<span class="muted">Choose the item from the list above.</span>';
+  const qtyBox = document.getElementById("rqty");
+  qtyBox.value = "";
+  qtyBox.placeholder = x ? Math.min(1, x.l.left) : 1;
+  qtyBox.max = x ? x.l.left : "";
+  const sel = document.getElementById("rmeth"),
+    was = sel.value;
+  sel.innerHTML =
+    moneyModes()
+      .map((m) => `<option>${escapeHtml(m)}</option>`)
+      .join("") +
+    (x?.c ? `<option value="Account">Take off ${escapeHtml(x.c.name)}'s balance</option>` : "");
+  if ([...sel.options].some((o) => o.value === was)) sel.value = was;
+  returnQty();
+}
+// left blank = one piece (or what is left, when that is less)
+const returnCount = () => {
+  const typed = document.getElementById("rqty").value.trim();
+  return typed === "" ? Math.min(1, returnPick.l.left) : Number(typed) || 0;
+};
+const returnWorth = () => Math.round(returnCount() * returnPick.unit * 100) / 100;
+function returnQty() {
+  document.getElementById("ramt").value = returnPick ? returnWorth() || "" : "";
+}
+async function saveReturnItem() {
+  if (saving) return;
+  const at = (id) => document.getElementById(id);
+  const stop = (text, id) => {
+    toast(text, 3500);
+    at(id).focus();
+  };
+  if (!returnPick) return stop("Choose the item from the list first", "rfind");
+  const qty = returnCount(),
+    amount = Number(at("ramt").value),
+    note = at("rwhy").value.trim(),
+    method = at("rmeth").value,
+    { s, l, p } = returnPick;
+  if (!(qty > 0)) return stop("Enter the quantity coming back", "rqty");
+  if (qty > l.left + 1e-9)
+    return stop(`${p.name}: only ${formatQty(l.left)} can come back`, "rqty");
+  if (!(amount > 0)) return stop("Enter the amount to give back", "ramt");
+  if (amount > returnWorth() + 0.004)
+    return stop(`The customer paid ${money(returnWorth())} for this. It cannot be more.`, "ramt");
+  if (!note) return stop("Write the reason", "rwhy");
+  await postReturn({
+    sale_id: s.id,
+    refund_method: method,
+    note,
+    lines: [{ sale_line_id: l.lineId, qty, amount }],
+  });
+}
+// What came back from a sale later: shown on the day it was sold, while the money belongs to the
+// day of the return.
+function returnedText(s) {
+  if (s.isReturn || s.isReversal) return "";
+  return appData.sales
+    .filter((r) => r.isReturn && r.returnOf === s.id && !r.isReversal && !r.reversedBy)
+    .map(
+      (r) =>
+        `${r.lines.map((l) => `${prod(l.productId)?.name || "?"} × ${formatQty(-l.qtyBase)}`).join(", ")} returned ${r.date === today() ? "today" : "on " + formatDate(r.date)} (${money(-r.total)})`,
+    )
+    .join("; ");
+}
+const returnedMark = (s) =>
+  returnedText(s)
+    ? `<div class="retmark">${icon("arrow-return-left")} ${escapeHtml(returnedText(s))}</div>`
+    : "";
 let saleReturnDraft = null;
-// lineId = the item that was searched for: its quantity starts at 1. fromList = opened from the search.
-function returnModal(id, lineId = 0, fromList = false) {
+// Several items of one bill at once (the "return" link beside a saved sale).
+function returnModal(id) {
   const s = appData.sales.find((x) => x.business === billBiz() && !x.isReturn && x.id === id);
   if (!s) {
     toast(`Bill #${id || "?"} not found`);
@@ -1431,8 +1554,6 @@ function returnModal(id, lineId = 0, fromList = false) {
       back: 0,
     })),
   };
-  const came = saleReturnDraft.lines.find((l) => lineId && l.lineId === lineId);
-  if (came) came.back = Math.min(1, came.left);
   if (!saleReturnDraft.lines.some((l) => l.left > 0)) {
     toast(`Everything on bill #${id} has already been returned`);
     return;
@@ -1444,6 +1565,7 @@ function returnModal(id, lineId = 0, fromList = false) {
     (s.customerId
       ? `<option value="Account">Take off ${escapeHtml(party(s.customerId)?.name || "customer")}'s balance</option>`
       : "");
+  const olderSale = s.date < today();
   openModal(`<h3>${icon("arrow-return-left")} Return from bill #${s.id}</h3>
     <p class="muted u-fs12">${escapeHtml(formatDate(s.date))} ${escapeHtml(s.time)} · ${escapeHtml(party(s.customerId)?.name || "Walk-in")} · paid ${escapeHtml(s.mop)} · total ${money(s.total)}</p>
     <div class="tablewrap" style="max-height:40vh">
@@ -1470,12 +1592,12 @@ function returnModal(id, lineId = 0, fromList = false) {
       </div>
       <div class="fld"><label>Reason (required)</label><input id="rwhy" placeholder="e.g. wrong size, damaged, expired"></div>
     </div>
+    ${olderSale ? `<div class="hint u-mt8" id="rolder">Sold on ${formatDate(s.date)}. The money goes out of <b>today's</b> drawer and shows under Returns today, so today's count still matches. The figures of ${formatDate(s.date)} do not change.</div>` : ""}
     <div class="sb u-mt12"><span class="muted u-fs11">Stock comes back. The original bill stays as it was.</span>
-      <div class="flex">${fromList ? `<button class="btn sec" onclick="askReturn(true)">Back</button>` : `<button class="btn sec" onclick="closeModal()">Cancel</button>`}<button class="btn" onclick="saveReturn()">Save return</button>
+      <div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveReturn()">Save return</button>
       </div>
     </div>`);
-  rtnTot();
-  setTimeout(() => document.querySelector(came ? "#rwhy" : "#modal .rq")?.focus(), 50);
+  setTimeout(() => document.querySelector("#modal .rq")?.focus(), 50);
 }
 function rtnTot() {
   const t =
@@ -1506,20 +1628,27 @@ async function saveReturn() {
     document.getElementById("rwhy").focus();
     return;
   }
-  const method = document.getElementById("rmeth").value;
-  saving = true;
-  const id = await call("post", "saleReturn", {
+  await postReturn({
     sale_id: saleReturnDraft.sale.id,
-    refund_method: method,
+    refund_method: document.getElementById("rmeth").value,
     note,
     lines,
   });
-  saving = false;
+}
+async function postReturn(input) {
+  const method = input.refund_method;
+  saving = true;
+  let id;
+  try {
+    id = await call("post", "saleReturn", input);
+  } finally {
+    saving = false;
+  }
   if (!id) return;
   await refresh();
   const r = appData.sales.find((x) => x.isReturn && x.id === id);
   closeModal();
-  saleReturnDraft = null;
+  saleReturnDraft = returnPick = null;
   toast(
     method === "Account"
       ? `✓ Return saved — ${money(-r.total)} taken off the balance`
@@ -2705,6 +2834,7 @@ function statementDoc(L, age) {
     </table>
     <h4>Notes</h4>
     <ul class="notes">${notes.join("")}</ul>
+    ${L.slabs ? `<div class="keep"><h4>Unpaid balance by days</h4>${slabTable(L)}</div>` : ""}
     ${docFooter()}`;
 }
 

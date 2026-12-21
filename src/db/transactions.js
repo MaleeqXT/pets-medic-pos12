@@ -28,6 +28,7 @@ function priceCheck(controls, p, unit_price, reason) {
   return { list_price, price_reason: changed ? why : null };
 }
 
+const BIZ_WORDS = { pets_medic: 'The Pets Medic', khosa_traders: 'Khosa Traders' };
 function getProduct(db, id) {
   const p = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
   if (!p) throw new PostingError(`Product #${id} not found`);
@@ -47,7 +48,7 @@ function requireParty(db, id, business, allowedTypes, label) {
     throw new PostingError(`"${p.name}" is not a ${label.toLowerCase()}`);
   if (p.business !== business) {
     throw new PostingError(
-      `"${p.name}" belongs to ${p.business}, not ${business} — businesses must not be mixed`,
+      `"${p.name}" belongs to ${BIZ_WORDS[p.business]}, not ${BIZ_WORDS[business]} — businesses must not be mixed`,
     );
   }
   return p;
@@ -155,7 +156,9 @@ function recordSale(db, ctx, input) {
       const p = getProduct(db, l.product_id);
       if (!p.active) throw new PostingError(`"${p.name}" is inactive`);
       if (p.business !== business)
-        throw new PostingError(`"${p.name}" belongs to ${p.business}, not ${business}`);
+        throw new PostingError(
+          `"${p.name}" belongs to ${BIZ_WORDS[p.business]}, not ${BIZ_WORDS[business]}`,
+        );
       const qty = positive(l.qty, `Quantity for "${p.name}"`);
       const unit_price = nonNegative(l.unit_price ?? p.sale_price, `Price for "${p.name}"`);
       const discount = round2(nonNegative(l.discount, `Discount for "${p.name}"`));
@@ -298,7 +301,9 @@ function recordOpd(db, ctx, input) {
       const p = getProduct(db, l.product_id);
       if (p.is_service) throw new PostingError(`"${p.name}" is a service — add it as a service`);
       if (p.business !== business)
-        throw new PostingError(`"${p.name}" belongs to ${p.business}, not ${business}`);
+        throw new PostingError(
+          `"${p.name}" belongs to ${BIZ_WORDS[p.business]}, not ${BIZ_WORDS[business]}`,
+        );
       const qty = positive(l.qty, `Quantity for "${p.name}"`);
       const unit_price = nonNegative(l.unit_price ?? p.sale_price, `Price for "${p.name}"`);
       return {
@@ -450,6 +455,23 @@ function recordPayment(db, ctx, input) {
     if (amount > 0) assertMoneyMethod(method);
     if (discount > 0 && !String(input.note || '').trim())
       throw new PostingError('Say why the discount was given (note)');
+    // A discount only clears what is still owed after the money; more would invent an advance.
+    if (discount > 0) {
+      const balance = round2(
+        db
+          .prepare(
+            `SELECT coalesce(sum(${direction === 'in' ? 'debit - credit' : 'credit - debit'}), 0)
+              FROM ledger WHERE account = ? AND party_id = ?`,
+          )
+          .pluck()
+          .get(direction === 'in' ? ACC.ar : ACC.ap, party.id),
+      );
+      const left = Math.max(0, round2(balance - amount));
+      if (discount > left + 0.004)
+        throw new PostingError(
+          `The discount is more than what is still owed: only Rs ${left.toLocaleString('en-PK')} is left to settle`,
+        );
+    }
 
     // Bank: the reference / TID from the bank receipt is required and may be used only once.
     const bankRef =
@@ -702,7 +724,9 @@ function recordPurchase(db, ctx, input) {
       const p = getProduct(db, l.product_id);
       if (p.is_service) throw new PostingError(`"${p.name}" is a service and has no stock`);
       if (p.business !== business)
-        throw new PostingError(`"${p.name}" belongs to ${p.business}, not ${business}`);
+        throw new PostingError(
+          `"${p.name}" belongs to ${BIZ_WORDS[p.business]}, not ${BIZ_WORDS[business]}`,
+        );
       return {
         p,
         qty: positive(l.qty, `Quantity for "${p.name}"`),
@@ -994,7 +1018,8 @@ function returnedQty(db, linesTable, fk, id) {
 
 /**
  * Customer brings items back from sale #sale_id.
- * input: { sale_id, refund_method: <money method> | 'Account', note (reason), lines: [{ sale_line_id, qty }] }
+ * input: { sale_id, refund_method: <money method> | 'Account', note (reason), lines: [{ sale_line_id, qty, amount? }] }
+ * amount = what is given back for that line when it is less than was paid (never more); the note says so.
  * Money: the goods' value (at the net price charged) is paid back by the method, or taken off
  * the customer's balance ('Account', named customers only). Stock comes back at its cost on the bill.
  */
@@ -1005,7 +1030,7 @@ function recordSaleReturn(db, ctx, input) {
     if (sale.reversed_of != null) throw new PostingError('That entry is itself a reversal');
     if (db.prepare('SELECT 1 FROM sales WHERE reversed_of = ?').get(sale.id))
       throw new PostingError(`Bill #${sale.id} was reversed — nothing to return`);
-    const note = reasonOf(input.note);
+    const reason = reasonOf(input.note);
     const method = input.refund_method;
     if (method === RETURN_REFUND_ACCOUNT) {
       if (!sale.customer_id)
@@ -1036,12 +1061,23 @@ function recordSaleReturn(db, ctx, input) {
         const left = sl.qty - (done.get(sl.id) || 0);
         if (qty > left + 1e-9)
           throw new PostingError(`"${p.name}": only ${left} left to return on bill #${sale.id}`);
-        const unit_price = sl.qty ? (sl.line_total / sl.qty) * billFactor : 0;
-        return { sl, p, qty, unit_price, line_total: round2(qty * unit_price) };
+        const paid_each = sl.qty ? (sl.line_total / sl.qty) * billFactor : 0;
+        const worth = round2(qty * paid_each);
+        if (l.amount == null)
+          return { sl, p, qty, unit_price: paid_each, line_total: worth, worth };
+        const given = round2(positive(l.amount, `Amount to give back for "${p.name}"`));
+        if (given > worth + 0.004)
+          throw new PostingError(
+            `"${p.name}": the customer paid Rs ${worth}, so no more than that can be given back`,
+          );
+        return { sl, p, qty, unit_price: given / qty, line_total: given, worth };
       });
     if (!lines.length) throw new PostingError('Enter the quantity coming back');
 
     const total = round2(lines.reduce((a, l) => a + l.line_total, 0));
+    const worth = round2(lines.reduce((a, l) => a + l.worth, 0));
+    const note =
+      total < worth - 0.004 ? `${reason} (given back Rs ${total} of Rs ${worth})` : reason;
     const refund = method === RETURN_REFUND_ACCOUNT ? 0 : total;
     const id = insertRow(db, 'sale_returns', {
       ...txnCols(c, sale.business, note),

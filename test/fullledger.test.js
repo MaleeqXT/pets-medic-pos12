@@ -189,6 +189,12 @@ test('customer statement: Retail Plus entries first, then these books, one runni
   // debits − credits of the whole statement = the balance
   const net = L.rows.reduce((a, r) => a + r.increase - r.decrease, 0);
   assert.equal(L.broughtForward + net, L.balance);
+  // the days table counts from the old bills' own dates, not from the cut-off
+  const aged = fullLedger.fullLedger(db, ids.ali, { historyPath, to: '2026-12-20' }).slabs;
+  assert.deepEqual(
+    aged.columns.map((c) => c.amount),
+    [0, 0, 0, 0, 0, 1800, 0],
+  );
 
   // a period inside the old months
   const oct = fullLedger.fullLedger(db, ids.ali, {
@@ -236,6 +242,7 @@ test('where the Retail Plus balance was not brought in, the old ledger stands ap
     ],
   );
   assert.match(L.rows[1].note, /ended at 900.*not brought into these books/);
+  assert.equal(L.slabs.total, 200, 'the old ledger is not in the days table either');
   assert.equal(L.balance, 200, 'the closing balance is the books, never Retail Plus');
 
   // a supplier: purchases and payments of the old ledger, for the admin only
@@ -252,7 +259,7 @@ test('where the Retail Plus balance was not brought in, the old ledger stands ap
   );
   assert.equal(S.balance, 0);
   assert.deepEqual(
-    fullLedger.fullLedger(db, ids.hivet, { historyPath, suppliers: false }),
+    fullLedger.fullLedger(db, ids.hivet, { historyPath, suppliers: false, slabs: false }),
     reports.partyLedger(db, ids.hivet),
     "the counter does not get a supplier's old ledger",
   );
@@ -263,21 +270,22 @@ test('no Retail Plus account or no history file: the statement of these books, u
   const { db, ids } = books();
   pay(db, '2026-12-02 10:00:00', ids.ali, 700);
   assert.deepEqual(
-    fullLedger.fullLedger(db, ids.walk, { historyPath }),
+    fullLedger.fullLedger(db, ids.walk, { historyPath, slabs: false }),
     reports.partyLedger(db, ids.walk),
   );
   assert.deepEqual(
     fullLedger.fullLedger(db, ids.ali, {
       historyPath: path.join(os.tmpdir(), 'no-such-history.sqlite'),
+      slabs: false,
     }),
     reports.partyLedger(db, ids.ali),
   );
   assert.deepEqual(
-    fullLedger.fullLedger(db, ids.ali, { historyPath: null }),
+    fullLedger.fullLedger(db, ids.ali, { historyPath: null, slabs: false }),
     reports.partyLedger(db, ids.ali),
   );
   assert.deepEqual(
-    fullLedger.fullLedger(db, ids.ali, { historyPath, old: false }),
+    fullLedger.fullLedger(db, ids.ali, { historyPath, old: false, slabs: false }),
     reports.partyLedger(db, ids.ali),
   );
 });

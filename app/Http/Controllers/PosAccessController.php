@@ -340,6 +340,8 @@ class PosAccessController extends Controller
             'id' => $user->id,
             'name' => $user->name,
             'username' => $user->username,
+            'posKey' => $user->pos_key, // finds this account's row in the POS books (cashier shifts)
+            'posUserId' => $user->pos_user_id,
             'roleId' => $role?->id,
             'role' => $role?->name,
             'business' => $user->posBusiness(),

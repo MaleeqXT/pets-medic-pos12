@@ -165,9 +165,16 @@ function pbGo(elm) {
   const f = document.getElementById(b.dataset.f),
     t = document.getElementById(b.dataset.t);
   if (
-    ["salesRun", "compRun", "opdRun", "bankRun", "cashRun", "vouRun", "excRun"].includes(
-      b.dataset.fn,
-    )
+    [
+      "salesRun",
+      "compRun",
+      "opdRun",
+      "bankRun",
+      "cashRun",
+      "vouRun",
+      "excRun",
+      "returnsRun",
+    ].includes(b.dataset.fn)
   ) {
     for (const input of [f, t]) {
       input.required = true;
@@ -227,6 +234,119 @@ function dayRangeWatch(box, id) {
     };
   }
 }
+
+// Returns (owner, 2026-12-20): what customers brought back, from which day's sale, and the money
+// given back. Every branch, from drill.returnsList.
+let rtBranch = "";
+const soldAgo = (days) =>
+  days < 1 ? "same day" : days === 1 ? "1 day later" : `${days} days later`;
+reportPages.returns = (box) => {
+  box.innerHTML = `<div class="card">${range("rtf", "rtt", "returnsRun")}
+      <label class="fld sm u-mt8"${hasBranches() ? "" : " hidden"}>Branch<select id="rtBr" onchange="rtBranch=this.value;returnsRun()"><option value="">All branches</option>${appData.meta.branches
+        .filter((b) => b.business === bizF && seesBranch(b.code))
+        .map(
+          (b) =>
+            `<option value="${escapeHtml(b.code)}"${b.code === rtBranch ? " selected" : ""}>${escapeHtml(b.name)}</option>`,
+        )
+        .join("")}</select></label>
+      <div id="rto"></div>
+    </div>`;
+  returnsRun();
+};
+window.returnsRun = async () => {
+  const from = document.getElementById("rtf").value,
+    to = document.getElementById("rtt").value,
+    branch = hasBranches() ? rtBranch : "";
+  const all = await call("returnsList", {
+    from,
+    to,
+    business: bizF || undefined,
+    branch: branch || undefined,
+  });
+  const out = document.getElementById("rto");
+  if (
+    !out ||
+    !all ||
+    document.getElementById("rtf").value !== from ||
+    rtBranch !== (branch || rtBranch)
+  )
+    return; // left the page, or other dates were picked meanwhile
+  const live = all.filter((r) => !r.reversed),
+    sum = (list, f) => list.reduce((a, x) => a + x[f], 0),
+    older = live.filter((r) => r.days > 0),
+    many = new Set(all.map((r) => r.src)).size > 1;
+  const byMethod = {};
+  for (const r of live) if (r.refund) byMethod[r.method] = (byMethod[r.method] || 0) + r.refund;
+  const items = new Map();
+  for (const l of live.flatMap((r) => r.items)) {
+    const x = items.get(l.code) || { ...l, qty: 0, amount: 0 };
+    x.qty += l.qty;
+    x.amount += l.amount;
+    items.set(l.code, x);
+  }
+  const top = [...items.values()].sort((a, b) => b.amount - a.amount).slice(0, 10);
+  const text = (r) => r.items.map((l) => `${l.name} × ${formatQty(l.qty)}`).join(", ");
+  const pay = (m) => (m === "Account" ? "Off the balance" : m);
+  stReport(
+    "Returns",
+    [
+      "Date",
+      "Time",
+      "Branch",
+      "Customer",
+      "Items",
+      "Sold on",
+      "Days after",
+      "Amount",
+      "Pay",
+      "Note",
+      "Entry",
+    ],
+    all.map((r) => [
+      r.date,
+      r.time,
+      r.srcName,
+      r.customer || "Walk-in",
+      text(r),
+      r.soldOn,
+      r.days,
+      r.reversed ? 0 : stNumber(r.total),
+      pay(r.method),
+      r.note + (r.reversed ? " (this return was reversed)" : ""),
+      `Return #${r.id}`,
+    ]),
+    `${stSub()} · ${formatDate(from)} to ${formatDate(to)}`,
+  );
+  const tile = (l, v, d = "") =>
+    `<div class="kpi"><div class="l">${l}</div><div class="v s">${v}</div>${d ? `<div class="muted u-fs11">${d}</div>` : ""}</div>`;
+  out.innerHTML = `${expBar("Returns")}
+    <div class="kpi-row u-mt8" id="rtk">
+      ${tile("Goods returned", stMoney(sum(live, "total")), `${live.length} return${live.length === 1 ? "" : "s"}`)}
+      ${tile(
+        "Money given back",
+        stMoney(sum(live, "refund")),
+        Object.entries(byMethod)
+          .map(([m, x]) => `${escapeHtml(m)} ${stNumber(x)}`)
+          .join(" · "),
+      )}
+      ${tile("Taken off balances", stMoney(sum(live, "total") - sum(live, "refund")))}
+      ${tile("From an earlier day's sale", stMoney(sum(older, "total")), `${older.length} return${older.length === 1 ? "" : "s"}`)}
+    </div>
+    <p class="muted u-fs12 help">The money leaves the drawer on the day of the return, so it is in that day's cash count. The day of the sale keeps its figures.</p>
+    ${top.length ? `<div class="topsold u-mt8"><b>Most returned</b>${top.map((x) => `<span class="chip">${escapeHtml(x.name)} <b>${formatQty(x.qty)} ${escapeHtml(x.unit || "PCS")}</b></span>`).join("")}</div>` : ""}
+    ${
+      all.length
+        ? `<div class="tablewrap"><table>
+        <thead><tr><th>Returned</th>${many ? "<th>Branch</th>" : ""}<th>Customer</th><th>Items</th><th>Sold on</th><th class="n">Amount</th><th>Given back by</th><th>Reason</th></tr></thead>
+        <tbody>${all
+          .map(
+            (r) =>
+              `<tr${r.reversed ? ' class="muted"' : ""}><td class="u-nowrap">${explainLink(xpEntryView({ src: r.src, table: "sale_returns", id: r.id }), formatDate(r.date))}<div class="muted u-fs11">${escapeHtml(r.time)}${r.person ? " · " + escapeHtml(r.person) : ""}</div></td>${many ? `<td>${escapeHtml(r.srcName)}</td>` : ""}<td>${escapeHtml(r.customer || "Walk-in")}</td><td>${escapeHtml(text(r))}</td><td class="u-nowrap">${explainLink(xpEntryView({ src: r.src, table: "sales", id: r.sale_id }), formatDate(r.soldOn))}<div class="u-fs11"><span class="chip${r.days > 0 ? " warn" : ""}">${soldAgo(r.days)}</span></div></td><td class="n">${stNumber(r.total)}${r.reversed ? '<div><span class="chip warn">reversed</span></div>' : ""}</td><td>${escapeHtml(pay(r.method))}</td><td>${escapeHtml(r.note)}</td></tr>`,
+          )
+          .join("")}</tbody></table></div>`
+        : '<div class="empty">No returns in these dates.</div>'
+    }`;
+};
 
 // Day-end (owner 2026-12-16): one day for all branches together, or one branch. Each branch's
 // figures come from its own books (this PC + the branch copies, drill.dayEnd), like the Day book.
@@ -400,7 +520,7 @@ window.deRun = async () => {
         <tbody>${rs
           .map(
             (s) =>
-              `<tr${revStyle(s)}><td>${brTag(s)}<span class="muted">${explainLink(xpEntryView({ src: s._src, table: s.table, id: s.id }), escapeHtml((s.isReturn ? "Return #" : "Bill #") + s.id))}</span> ${escapeHtml(s.customer || "Walk-in")} <span class="muted">${escapeHtml(s.mop || "")}</span>${s.isReversal || s.isReturn ? " — " + escapeHtml(s.note) : ""}</td><td class="n">${stNumber(s.total)}</td>
+              `<tr${revStyle(s)}><td>${brTag(s)}<span class="muted">${explainLink(xpEntryView({ src: s._src, table: s.table, id: s.id }), escapeHtml((s.isReturn ? "Return #" : "Bill #") + s.id))}</span> ${escapeHtml(s.customer || "Walk-in")} <span class="muted">${escapeHtml(s.mop || "")}</span>${s.isReversal || s.isReturn ? " — " + escapeHtml(s.note) : ""}${s.returned ? `<div class="retmark">${icon("arrow-return-left")} ${escapeHtml(s.returned)}</div>` : ""}</td><td class="n">${stNumber(s.total)}</td>
       </tr>`,
           )
           .join("")}</tbody>
@@ -1269,7 +1389,7 @@ window.salesRun = () => {
               .reverse()
               .map(
                 (s) =>
-                  `<tr${revStyle(s)}><td>${xpDay(s.date, formatDate(s.date))} ${escapeHtml(s.time)}</td><td>${xpRec(s.table || "sales", s.id, escapeHtml(entryTag(s)))}</td><td>${escapeHtml(custName(s.customerId))}${s.isReversal || s.isReturn ? " — " + escapeHtml(s.note) : ""}</td><td class="n">${stNumber(saleRev(s))}</td><td class="n">${stNumber(saleRev(s) - saleCOGS(s))}</td><td>${s.isReversal ? '<span class="chip danger">reversal</span>' : escapeHtml(s.mop)}</td>
+                  `<tr${revStyle(s)}><td>${xpDay(s.date, formatDate(s.date))} ${escapeHtml(s.time)}</td><td>${xpRec(s.table || "sales", s.id, escapeHtml(entryTag(s)))}</td><td>${escapeHtml(custName(s.customerId))}${s.isReversal || s.isReturn ? " — " + escapeHtml(s.note) : ""}${returnedMark(s)}</td><td class="n">${stNumber(saleRev(s))}</td><td class="n">${stNumber(saleRev(s) - saleCOGS(s))}</td><td>${s.isReversal ? '<span class="chip danger">reversal</span>' : escapeHtml(s.mop)}</td>
               </tr>`,
               )
               .join("") || '<tr><td colspan=6 class="empty">No sales</td></tr>'

@@ -133,6 +133,8 @@ function docCss(accent) {
   .alert.bad { background: #fdecea; color: #8a1c12; border: 1px solid #f3c2bc; }
   .alert.good { background: #e8f5ee; color: #105c37; border: 1px solid #bfe2cd; }
   .alert.warn { background: #fff6e0; color: #7a5200; border: 1px solid #f1dc9f; }
+  .slabs th, .slabs td { text-align: center; white-space: nowrap; padding: 6px 4px; text-transform: none; letter-spacing: 0; }
+  .slabs .dr { color: #157347; } .slabs .cr { color: #b42318; }
   ul.notes { margin: 6px 0 0; padding-left: 18px; }
   ul.notes li { margin: 3px 0; }
   .doc-sign { display: flex; justify-content: space-between; gap: 30px; margin-top: 28px; }
@@ -187,7 +189,7 @@ function showDoc(host, bodyHtml) {
 // On screen the document keeps its original plain look (owner, 2026-12-06): no letterhead bands,
 // no A4 length, business name first. Printing, PDF and saved pictures get the letterhead page.
 const SCREEN_CSS =
-  ".doc{padding:22px 26px 18px;aspect-ratio:auto;display:block}.doc .lh-img,.doc .lh-bar{display:none}" +
+  "*{scrollbar-width:none}*::-webkit-scrollbar{display:none}.doc{padding:22px 26px 18px;aspect-ratio:auto;display:block}.doc .lh-img,.doc .lh-bar{display:none}" +
   ".doc>*{margin-left:0!important;margin-right:0!important}.doc>table{width:100%}.doc-foot{margin-top:14px!important}" +
   ".on-page{display:none}.on-screen{display:inline}";
 

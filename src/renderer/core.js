@@ -31,6 +31,7 @@
      owner-pricesheet.js     price sheet (edit prices like Excel)
      owner-settings.js       settings
      owner-combined.js       both businesses side by side, account alerts page
+     owner-shifts.js         what each cashier did on one day
      owner-search.js         the search box in the admin header
      owner-users.js          user management: accounts, roles and permissions (web version)
    Styles are in styles/ (small one-job classes in styles/utilities.css). Icons are Bootstrap Icons:
@@ -741,7 +742,7 @@ async function previewReceipt(table, id) {
   // A shadow root keeps the receipt's own fonts and sizes away from the app's styles.
   const host = document.getElementById("rpaper"),
     root = host.attachShadow({ mode: "open" });
-  root.innerHTML = `<style>${p.css}</style>${p.body}`;
+  root.innerHTML = `<style>${p.css}*{scrollbar-width:none}</style>${p.body}`;
   setTimeout(() => document.getElementById("rpprint")?.focus(), 50);
 }
 function reverseModal(table, id, label) {
@@ -791,6 +792,18 @@ function stmtHistoryNote(L) {
     ? `Includes ${h.entries} old entries from Retail Plus (account ${h.account}), up to ${formatDate(h.upTo)}. Its closing balance ${formatNumber(h.closing)} is the opening balance of these books, so the balance runs straight through.`
     : `The first ${h.entries} entries are the old Retail Plus ledger (account ${h.account}), shown for reference. Its balance ${formatNumber(h.closing)} was not brought into these books.`;
 }
+// The unpaid balance by days (15, 30 … 90+), at the foot of every ledger (src/db/slabs.js).
+// Dr = the customer owes us, Cr = we owe them.
+function slabTable(L) {
+  if (!L.slabs) return "";
+  const sup = L.party.type === "supplier";
+  const side = (v) =>
+    Math.abs(v) < 0.005
+      ? "0"
+      : `${stNumber(Math.abs(v))} <b class="${v > 0 === !sup ? "dr" : "cr"}">${v > 0 === !sup ? "Dr" : "Cr"}</b>`;
+  const cols = [...L.slabs.columns, { label: "Slab Total", amount: L.slabs.total }];
+  return `<table class="slabs"><thead><tr>${cols.map((c) => `<th>${escapeHtml(c.label)}</th>`).join("")}</tr></thead><tbody><tr>${cols.map((c) => `<td>${side(c.amount)}</td>`).join("")}</tr></tbody></table>`;
+}
 const safeName = (s) => String(s || "").replace(/[^\w .-]/g, "");
 async function partyLedgerModal(id, from = "", to = "") {
   if (from && to && from > to) [from, to] = [to, from];
@@ -822,7 +835,7 @@ async function partyLedgerModal(id, from = "", to = "") {
     "Statement " + safeName(L.party.name),
     ["Date", "Time", "Entry", "Item", "Barcode", "Qty", "Price", "Amount", inc, dec, "Balance"],
     [["", "", "Brought forward", "", "", "", "", "", "", "", L.broughtForward], ...rows],
-    `${bizName(L.party.business)}   ${from || "start"} to ${to || today()}   ${sup ? "Total purchases on credit" : "Total credit"} ${stNumber(T.credit)}   Paid ${stNumber(T.paid)}   Balance ${stNumber(L.balance)}${sup ? " (we owe)" : " (owes us)"}`,
+    `${bizName(L.party.business)}   ${from || "start"} to ${to || today()}   ${sup ? "Total purchases on credit" : "Total credit"} ${stNumber(T.credit)}   Paid ${stNumber(T.paid)}   Balance ${stNumber(L.balance)}${sup ? " (we owe)" : " (owes us)"}   Unpaid by days: ${L.slabs.columns.map((c) => `${c.label} ${stNumber(c.amount)}`).join(", ")}`,
   );
   window.__plDoc = { id, from, to };
   openModal(`<h3>Statement — ${escapeHtml(L.party.name)}</h3>
@@ -860,6 +873,7 @@ async function partyLedgerModal(id, from = "", to = "") {
         </tbody>
       </table>
     </div>
+    <div class="tablewrap u-mt10" id="plslabs">${slabTable(L)}</div>
     <div class="sb u-mt10"><span class="b">Balance: ${money(L.balance)}</span>
       <div class="flex">${mode === "office" && !sup ? `<button class="btn sec" title="Everything this customer bought, by product and by month" onclick="purchaseHistoryFor(${id})">${icon("bag-check")} Purchase history</button>` : ""}${mode === "office" && appData.meta.history ? `<button class="btn sec" title="This account in the old Retail Plus books" onclick="rpAccountFor(${id})">${icon("clock-history")} Retail Plus</button>` : ""}<button class="btn sec" onclick="printStatement(${id},'${escapeHtml(from)}','${escapeHtml(to)}')">${icon("printer")} Print statement</button><button class="btn sec" onclick="closeModal()">Close</button>
       </div>
@@ -876,7 +890,7 @@ async function statementPage(id, from, to) {
     name: `Statement ${L.party.name} ${formatDate(today()).replace(/\//g, "-")}`,
   };
 }
-// Khosa Traders accounts print as its Customer Ledger page (logo, QR; built in the main process);
+// Khosa Traders accounts print as its own ledger page (logo, QR; built in the main process);
 // Pets Medic accounts print this statement on the clinic letterhead.
 const ktAccount = (id) => party(+id)?.business === "khosa_traders";
 async function printStatement(id, from, to) {
@@ -1251,39 +1265,113 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && document.body.classList.contains("side-open")) toggleSide(false);
 });
 // A tab row that scrolls sideways (phones, scrollbars hidden) keeps its selected tab in sight.
-// Phones: a table is too narrow for every column, so the browser squeezes long names to one
-// word per line while short columns (time, code) keep spare room. Mark each column by the
-// longest text in it: long ones (.fitw) keep a readable width, short ones (.fitn) stay on one
-// line; the table then scrolls sideways inside its card if it is still too wide.
+// Phones and tablets: no table is cut off or slides sideways (owner, 2026-12-20). A table first
+// gets tighter cells; when its columns still do not fit, every row becomes a small card: the
+// column's name in grey, its value under it (table.ascards in responsive.css).
 function fitPhoneTables() {
-  if (window.innerWidth >= 600) return;
-  document.querySelectorAll("#view table").forEach((t) => {
-    const key = t.rows.length + ":" + (t.rows[1]?.textContent.length || 0);
-    if (t.dataset.fit === key) return;
+  const small = window.innerWidth < 900;
+  document.querySelectorAll("#view table, #modal table").forEach((t) => {
+    const last = t.rows[t.rows.length - 1],
+      key = [window.innerWidth, t.parentElement.clientWidth, t.rows.length].join(":");
+    if (t.dataset.fit === key && (!last || last.dataset.fit)) return;
     t.dataset.fit = key;
-    const longest = [];
-    for (const r of t.rows)
-      [...r.cells].forEach((c, i) => {
-        if (c.colSpan > 1) return;
-        longest[i] = Math.max(longest[i] || 0, c.textContent.trim().length);
-      });
-    for (const r of t.rows)
-      [...r.cells].forEach((c, i) => {
-        if (c.colSpan > 1 || c.querySelector("input, select, textarea")) return;
-        c.classList.toggle("fitw", longest[i] > 22);
-        c.classList.toggle("fitn", longest[i] <= 16);
-      });
+    t.classList.remove("tight", "ascards");
+    if (!small || !t.clientWidth) return;
+    for (const r of t.rows) r.dataset.fit = "1";
+    markColumns(t);
+    if (fitsBox(t)) return;
+    t.classList.add("tight");
+    if (fitsBox(t) || !labelCells(t)) return;
+    t.classList.remove("tight");
+    t.classList.add("ascards");
   });
 }
+// the table, or the box around it that would have to slide sideways
+function fitsBox(t) {
+  if (t.scrollWidth > t.clientWidth + 2) return false;
+  const room = t.parentElement,
+    pad = getComputedStyle(room);
+  return (
+    t.offsetWidth <=
+    room.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight) + 2
+  );
+}
+// long text keeps a readable width (.fitw), short text stays on one line (.fitn)
+function markColumns(t) {
+  const longest = [];
+  for (const r of t.rows)
+    [...r.cells].forEach((c, i) => {
+      if (c.colSpan === 1) longest[i] = Math.max(longest[i] || 0, c.textContent.trim().length);
+    });
+  for (const r of t.rows)
+    [...r.cells].forEach((c, i) => {
+      if (c.colSpan > 1 || c.querySelector("input, select, textarea")) return;
+      c.classList.toggle("fitw", longest[i] > 22);
+      c.classList.toggle("fitn", longest[i] <= 16);
+    });
+}
+// gives each cell its column's name; false = a table that cannot be drawn as cards
+function labelCells(t) {
+  const head = t.tHead ? t.tHead.rows : [];
+  if (head.length > 1 || t.closest(".pswrap") || t.querySelector("table, [rowspan]")) return false;
+  const names = [];
+  for (const h of head[0]?.cells || [])
+    for (let n = 0; n < h.colSpan; n++) names.push(n ? "" : h.textContent.trim());
+  for (const r of t.rows) {
+    if (r.parentElement === t.tHead) continue;
+    let at = 0;
+    for (const c of r.cells) {
+      c.dataset.l = c.colSpan > 1 ? "" : names[at] || "";
+      c.classList.toggle("nothing", !c.children.length && !c.textContent.trim());
+      at += c.colSpan;
+    }
+  }
+  return true;
+}
+
+// No scroll bar at the side (owner, 2026-12-20): one arrow up and one arrow down in the corner
+// instead. They move the pop-up when one is open, otherwise the page, and each shows only while
+// there is something more in its direction.
+function scrollBox() {
+  const cover = document.getElementById("modalbg");
+  if (!cover.classList.contains("show")) return document.scrollingElement;
+  const win = document.getElementById("modal");
+  return win.scrollHeight - win.clientHeight > 4 && getComputedStyle(win).overflowY !== "visible"
+    ? win
+    : cover;
+}
+function scrollArrows() {
+  const box = scrollBox(),
+    left = box.scrollHeight - box.clientHeight;
+  document.getElementById("goup").hidden = left < 40 || box.scrollTop < 8;
+  document.getElementById("godown").hidden = left < 40 || box.scrollTop > left - 8;
+}
+function scrollStep(dir) {
+  const box = scrollBox();
+  box.scrollBy({ top: dir * box.clientHeight * 0.8, behavior: "smooth" });
+}
+document.addEventListener("scroll", scrollArrows, true);
+
 let fitTimer = 0;
-new MutationObserver(() => {
+function fitScreen() {
   clearTimeout(fitTimer);
   fitTimer = setTimeout(() => {
     fitPhoneTables();
     scrollHints();
+    scrollArrows();
   }, 60);
-}).observe(document.documentElement, { childList: true, subtree: true });
-window.addEventListener("resize", () => setTimeout(fitPhoneTables, 60));
+}
+new MutationObserver(fitScreen).observe(document.getElementById("shell"), {
+  childList: true,
+  subtree: true,
+});
+new MutationObserver(fitScreen).observe(document.getElementById("modalbg"), {
+  childList: true,
+  subtree: true,
+  attributes: true,
+  attributeFilter: ["class"],
+});
+window.addEventListener("resize", fitScreen);
 
 // Tab rows that slide sideways (phones): an arrow at an edge that has more tabs past it.
 const HINT_ROWS = ".seg.groups, .ctabs";

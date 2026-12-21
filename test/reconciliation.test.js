@@ -171,7 +171,7 @@ test('books reconcile after a full day of postings', () => {
         payment_method: 'Cash',
         lines: [{ product_id: ids.vaccine, qty: 1 }],
       }),
-    /belongs to khosa_traders/,
+    /belongs to Khosa Traders/,
   );
   assert.throws(
     () =>

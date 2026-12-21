@@ -541,6 +541,9 @@ function topProducts(src, { from, to, business }, limit = 8) {
         UNION ALL
         SELECT l.product_id, l.qty, l.line_total FROM opd_lines l JOIN opd x ON x.id = l.opd_id
           WHERE x.datetime BETWEEN @from AND @to AND ${biz}
+        UNION ALL
+        SELECT l.product_id, -l.qty, -l.line_total FROM sale_return_lines l JOIN sale_returns x ON x.id = l.return_id
+          WHERE x.datetime BETWEEN @from AND @to AND ${biz}
       ) t JOIN products p ON p.id = t.product_id
       GROUP BY p.id HAVING sum(amount) > 0 ORDER BY amount DESC LIMIT ${Number(limit)}`,
     )
@@ -559,6 +562,8 @@ function dailySales(src, { from, to, business }) {
         SELECT substr(datetime, 1, 10) AS day, total AS v FROM sales WHERE datetime BETWEEN @from AND @to AND ${biz}
         UNION ALL
         SELECT substr(datetime, 1, 10), amount FROM opd WHERE datetime BETWEEN @from AND @to AND ${biz}
+        UNION ALL
+        SELECT substr(datetime, 1, 10), -total FROM sale_returns WHERE datetime BETWEEN @from AND @to AND ${biz}
       ) GROUP BY day`,
     )
     .all(P);

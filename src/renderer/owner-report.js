@@ -68,6 +68,7 @@ const orPageTabs = () =>
   `<div class="seg groups u-mb10" id="orpg">${[
     ["period", `${icon("graph-up")} Business report`],
     ["dayend", `${icon("calendar-check")} Day-end report`],
+    ["returns", `${icon("arrow-return-left")} Returns`],
   ]
     .map(
       ([k, l]) =>
@@ -80,8 +81,13 @@ ownerPages.OwnerReport = async (v) => {
     // the same day-end report as Day book → Day-end: one day's sales, OPD, expenses and money
     v.innerHTML =
       orPageTabs() +
-      '<button class="btn sec sm" onclick="orRefreshDay(this)">Refresh</button><div id="orde"></div>';
+      '<button class="btn sec sm u-mb8" onclick="orRefreshDay(this)">Refresh</button><div id="orde"></div>';
     reportPages.dayend(document.getElementById("orde"));
+    return;
+  }
+  if (orPage === "returns") {
+    v.innerHTML = orPageTabs() + '<div id="orde"></div>';
+    reportPages.returns(document.getElementById("orde"));
     return;
   }
   // the report is about the business the admin menu shows; both together is on the group page
@@ -487,7 +493,8 @@ function orvCollected(s, biz, x) {
 }
 function orvPaidOut(s, biz, x) {
   const sp = orSp(s, biz);
-  const cashBought = x.paidOut - x.summary.supplierPaid - x.summary.expenses;
+  const cashBought = x.paidOut - x.summary.supplierPaid - x.expensePaid;
+  const staffTables = ["salary_payments", "staff_advances"];
   const rows = [
     {
       l: "Paid to suppliers and others",
@@ -495,10 +502,15 @@ function orvPaidOut(s, biz, x) {
       go: orTr("Payments out", { ...sp, accounts: ["money:*"], sign: "cr", direction: "out" }),
     },
     {
-      l: "Expenses",
-      v: x.summary.expenses,
+      l: "Expenses, salaries and staff advances paid",
+      v: x.expensePaid,
       op: "+",
-      go: orvExpenses(s, biz, undefined, x.summary.expenseByCat),
+      go: orTr("Expenses, salaries and staff advances paid", {
+        ...sp,
+        accounts: ["money:*"],
+        sign: "cr",
+        refTables: ["expenses", ...staffTables],
+      }),
     },
   ];
   if (Math.abs(cashBought) >= 1)
@@ -510,7 +522,7 @@ function orvPaidOut(s, biz, x) {
         ...sp,
         accounts: ["money:*"],
         sign: "cr",
-        refTables: ["purchases"],
+        refTables: ["purchases", "purchase_returns"],
       }),
     });
   return {
@@ -541,86 +553,80 @@ const orvDay = (day, biz) => ({
 const explainLinkIf = (view, text) => (view ? explainLink(view, text) : text);
 
 // ---------- headline figures and verdict ----------
-// Six tiles for one business (the report's "Show" switch): sales, collected, owed, days owed,
-// gross profit, net profit. Same rows as the combined tiles, so every figure still clicks through.
-function orBizKpis(r, b, daysOwed) {
+// The five tiles of a business (owner, 2026-12-20): total sale, expenses, returns, online received,
+// total profit. Total sale is before returns; the profit has returns, cost and expenses out.
+// [label, figure(side), up is good, colour, what a click opens(side), more beside the label(side)]
+function orBizKpis(r, b) {
   const x = r[b];
-  const fig = (s) => ({ ...x[s].summary, sales: x[s].summary.revenue, shop: x[s].summary.sales });
-  const daysView = (s) => ({
-    kind: "formula",
-    title: `Days of sales owed — ${bizName(b)} — ${periodLabel(s)}`,
-    unit: "days",
-    note: "How many days of selling the customers' balance equals. Lower is better: money is coming in.",
-    rows: [
-      { l: "Owed by customers at the end", v: x[s].bs.receivables, u: "Rs", go: orvOwed(s, b) },
-      {
-        l: "Sales in the period",
-        v: x[s].summary.revenue,
-        u: "Rs",
-        op: "÷",
-        go: orvSales(s, b, undefined, x[s].summary.sales, x[s].summary.opd),
-      },
-      { l: "Days in the period (so far)", raw: `${Math.max(1, r[s].daysSoFar)} days`, op: "×" },
-    ],
-    result: { l: "Days of sales owed", v: daysOwed(x[s], r[s]) },
-  });
-  const nm = b === "khosa_traders" ? "Khosa Traders" : "Pets Medic";
+  const online = (s) => orSum(x[s].online, (o) => o.v);
+  const sale = (s) => x[s].summary.revenue + x[s].returned;
   return [
+    ["Total sale", sale, true, OR_C.blue, (s) => orvTotalSale(s, b, x[s])],
     [
-      `${nm} sales`,
-      x.cur.summary.revenue,
-      x.prev.summary.revenue,
-      true,
-      OR_C.blue,
-      false,
-      (s) => orvSales(s, b, undefined, x[s].summary.sales, x[s].summary.opd),
-    ],
-    [
-      "Collected from customers",
-      x.cur.collected,
-      x.prev.collected,
-      true,
-      OR_C.aqua,
-      false,
-      (s) => orvCollected(s, b, x[s]),
-    ],
-    [
-      "Owed by customers",
-      x.cur.bs.receivables,
-      x.prev.bs.receivables,
+      "Expenses",
+      (s) => x[s].summary.expenses,
       false,
       OR_C.crit,
-      false,
-      (s) => orvOwed(s, b),
+      (s) => orvExpenses(s, b, undefined, x[s].summary.expenseByCat),
     ],
+    ["Returns", (s) => x[s].returned, false, "#fbb315", null, (s) => orReturnsToday(r, b, s)],
+    ["Online received", online, true, OR_C.aqua, (s) => orvOnline(s, b, x[s].online)],
     [
-      "Days of sales owed",
-      daysOwed(x.cur, r.cur),
-      daysOwed(x.prev, r.prev),
-      false,
-      OR_C.crit,
-      true,
-      daysView,
-    ],
-    [
-      "Gross profit",
-      x.cur.summary.grossProfit,
-      x.prev.summary.grossProfit,
-      true,
-      "#6a4ce2",
-      false,
-      (s) => orvProfit(s, b, undefined, fig(s), "", true),
-    ],
-    [
-      "Net profit",
-      x.cur.summary.netProfit,
-      x.prev.summary.netProfit,
+      "Total profit",
+      (s) => x[s].summary.netProfit,
       true,
       OR_C.good,
-      false,
-      (s) => orvProfit(s, b, undefined, fig(s)),
+      (s) =>
+        orvProfit(s, b, undefined, {
+          ...x[s].summary,
+          sales: x[s].summary.revenue,
+          shop: x[s].summary.sales,
+        }),
     ],
   ];
+}
+function orvTotalSale(s, biz, x) {
+  const view = orvSales(s, biz, undefined, x.summary.sales, x.summary.opd);
+  return {
+    ...view,
+    title: `Total sale — ${bizName(biz)} — ${periodLabel(s)}`,
+    note: "Every bill made in the period, cash, online or credit, before returns.",
+    rows: [
+      ...view.rows,
+      {
+        l: "Returns, already taken off above",
+        v: x.returned,
+        op: "+",
+        go: orTr("Sale returns", {
+          ...orSp(s, biz),
+          accounts: ["revenue:*"],
+          sign: "dr",
+          refTables: ["sale_returns"],
+        }),
+      },
+    ],
+    result: { l: "Total sale", v: x.summary.revenue + x.returned },
+  };
+}
+function orvOnline(s, biz, list) {
+  return {
+    kind: "formula",
+    title: `Online received — ${bizName(biz)} — ${periodLabel(s)}`,
+    note: "Money taken from customers by bank or wallet.",
+    rows: list.map((o, i) => ({
+      l: `${o.method}: ${o.recovery ? "old credit paid back" : "sales and OPD"}`,
+      v: o.v,
+      op: i ? "+" : "",
+      go: orTr(`${o.method} received`, {
+        ...orSp(s, biz),
+        accounts: [`money:${o.method}`],
+        sign: "dr",
+        ...(o.recovery ? { direction: "in" } : { refTables: ["sales", "opd"] }),
+      }),
+    })),
+    result: { l: "Online received", v: orSum(list, (o) => o.v) },
+    more: [{ l: "Cash that should be in the drawer", go: orvDrawer(s, biz) }],
+  };
 }
 /* Periods before these books began: the totals Retail Plus recorded, shown beside the report.
    Read-only history; nothing here is in the books, and Retail Plus was not split by business. */
@@ -668,105 +674,78 @@ function orOld(r) {
     </div>`;
 }
 
+// Returns made today, beside the name of the Returns tile.
+function orReturnsToday(r, b, s) {
+  const t = r.returns && r.returns.today[b];
+  if (!t || !t.count || s === "prev") return "";
+  return `Today: Rs ${orShort(t.total)}`;
+}
+// The cash that should be in the drawer at the end of the period: what came in, less the money
+// given back for returns, less everything else paid out in cash (owner, 2026-12-20).
+function orvDrawer(s, biz) {
+  const d = orData[biz][s].drawer;
+  const part = (l, v, op, refTables, sign, extra = {}) => ({
+    l,
+    v,
+    op,
+    go: orTr(l, { ...orSp(s, biz), accounts: ["money:Cash"], sign, refTables, ...extra }),
+  });
+  return {
+    kind: "formula",
+    title: `Cash in drawer — ${bizName(biz)} — ${periodLabel(s)}`,
+    note: "Cash of this business only. Where one drawer holds both businesses, add the other one's figure before counting.",
+    rows: [
+      { l: "Cash at the start", v: d.start },
+      part("Cash from sales and OPD", d.sales, "+", ["sales", "opd"], "dr"),
+      part("Cash recovered from customers", d.recovered, "+", ["payments"], "dr", {
+        direction: "in",
+      }),
+      part("Given back for returns", d.returns, "−", ["sale_returns"], "cr"),
+      {
+        l: "Expenses, suppliers, advances and other cash paid out",
+        v: d.out,
+        op: "−",
+      },
+    ],
+    result: { l: "Cash that should be in the drawer", v: d.end },
+    more: [
+      {
+        l: "Every cash entry of the period",
+        go: orTr("All cash in and out", { ...orSp(s, biz), accounts: ["money:Cash"], sign: "dr" }),
+      },
+    ],
+  };
+}
+function orOpenReturns(side) {
+  PBAR = { from: orData[side].from, to: orData[side].to > today() ? today() : orData[side].to };
+  rtBranch = orBr || "";
+  orPage = "returns";
+  render();
+}
 function orKpis(r) {
   const kt = r.khosa_traders,
     pm = r.pets_medic;
-  const daysOwed = (x, range) =>
-    x.summary.revenue ? (x.bs.receivables / x.summary.revenue) * Math.max(1, range.daysSoFar) : 0;
-  const KT = "khosa_traders",
-    PM = "pets_medic";
-  const pmFig = (s) => ({
-    ...pm[s].summary,
-    sales: pm[s].summary.revenue,
-    shop: pm[s].summary.sales,
-  });
-  const daysView = (s) => ({
-    kind: "formula",
-    title: `Days of sales owed — ${periodLabel(s)}`,
-    unit: "days",
-    note: "How many days of selling the customers' balance equals. Lower is better: money is coming in.",
-    rows: [
-      { l: "Owed by customers at the end", v: kt[s].bs.receivables, u: "Rs", go: orvOwed(s, KT) },
-      {
-        l: "Sales in the period",
-        v: kt[s].summary.revenue,
-        u: "Rs",
-        op: "÷",
-        go: orvSales(s, KT, undefined, kt[s].summary.sales, kt[s].summary.opd),
-      },
-      { l: "Days in the period (so far)", raw: `${Math.max(1, r[s].daysSoFar)} days`, op: "×" },
-    ],
-    result: { l: "Days of sales owed", v: daysOwed(kt[s], r[s]) },
-  });
-  const k =
-    orBiz !== "both"
-      ? orBizKpis(r, orBiz, daysOwed)
-      : [
-          [
-            "Khosa Traders sales",
-            kt.cur.summary.revenue,
-            kt.prev.summary.revenue,
-            true,
-            OR_C.blue,
-            false,
-            (s) => orvSales(s, KT, undefined, kt[s].summary.sales, kt[s].summary.opd),
-          ],
-          [
-            "Collected from customers",
-            kt.cur.collected,
-            kt.prev.collected,
-            true,
-            OR_C.aqua,
-            false,
-            (s) => orvCollected(s, KT, kt[s]),
-          ],
-          [
-            "Owed by customers",
-            kt.cur.bs.receivables,
-            kt.prev.bs.receivables,
-            false,
-            OR_C.crit,
-            false,
-            (s) => orvOwed(s, KT),
-          ],
-          [
-            "Days of sales owed",
-            daysOwed(kt.cur, r.cur),
-            daysOwed(kt.prev, r.prev),
-            false,
-            OR_C.crit,
-            true,
-            daysView,
-          ],
-          [
-            "Clinics sales",
-            pm.cur.summary.revenue,
-            pm.prev.summary.revenue,
-            true,
-            "#6a4ce2",
-            false,
-            (s) => orvSales(s, PM, undefined, pm[s].summary.sales, pm[s].summary.opd),
-          ],
-          [
-            "Clinics net profit",
-            pm.cur.summary.netProfit,
-            pm.prev.summary.netProfit,
-            true,
-            OR_C.good,
-            false,
-            (s) => orvProfit(s, PM, undefined, pmFig(s)),
-          ],
-        ];
-  document.getElementById("orKpis").innerHTML = k
-    .map(([l, cur, prev, goodUp, c, days, view]) => {
-      const s = orSide();
-      const v = s === "prev" ? prev : cur;
-      const show = (x) => (days ? Math.round(x) + " days" : "Rs " + orShort(x));
-      const sub =
+  const s = orSide();
+  const both = orBiz === "both";
+  const tiles = (both ? ["khosa_traders", "pets_medic"] : [orBiz]).flatMap((b) =>
+    orBizKpis(r, b).map((t) => ({ b, t })),
+  );
+  document.getElementById("orKpis").innerHTML = tiles
+    .map(({ b, t: [label, figure, goodUp, colour, view, small] }) => {
+      const cur = figure("cur"),
+        prev = figure("prev");
+      const show = (side) => {
+        const text = "Rs " + orShort(figure(side));
+        return view
+          ? explainLinkIf(view(side), text)
+          : `<a href="#" class="xp-a" onclick="orOpenReturns('${side}');return false">${text}</a>`;
+      };
+      const before =
         orView === "prev"
           ? escapeHtml(periodLabel("prev"))
-          : `${orDelta(cur, prev, goodUp)} vs ${escapeHtml(periodShortLabel("prev"))}${orView === "cmp" ? ` (${explainLinkIf(view("prev"), show(prev))})` : ""}`;
-      return `<div class="or-kpi" style="border-left-color:${c}"><div class="l">${l}</div><div class="v">${explainLinkIf(view(s), show(v))}</div><div class="d">${sub}</div></div>`;
+          : `Before: ${orView === "cmp" ? show("prev") : "Rs " + orShort(prev)} ${orDelta(cur, prev, goodUp)}`;
+      const line = small && small(s);
+      return `<div class="or-kpi" data-k="${label}" style="border-left-color:${colour}"><div class="l">${both ? escapeHtml(bizName(b)) + " · " : ""}${label}${line ? ` · ${line}` : ""}</div><div class="v">${show(s)}</div><div class="d" title="Before = ${escapeHtml(periodLabel("prev"))}">${before}</div></div>`;
     })
     .join("");
   const x = orView === "prev" ? "prev" : "cur";
@@ -979,27 +958,36 @@ function orKT(r) {
             sign: "dr",
           }),
         )
-      : p.owedUnpaid
-        ? {
-            kind: "trace",
-            title: `${p.name} — what we owe`,
-            spec: {
-              to: orData.cur.to,
-              business: "khosa_traders",
-              accounts: ["ap"],
-              sign: "cr",
-              party: p.name,
-            },
-          }
-        : orTr(
-            `Paid to ${p.name} — ${periodLabel(s)}`,
+      : p.kind === "staff"
+        ? orTr(
+            `${p.name} — ${periodLabel(s)}`,
             orSp(s, "khosa_traders", undefined, {
               accounts: ["money:*"],
               sign: "cr",
-              direction: "out",
-              party: p.name,
+              refTables: ["salary_payments", "staff_advances"],
             }),
-          );
+          )
+        : p.owedUnpaid
+          ? {
+              kind: "trace",
+              title: `${p.name} — what we owe`,
+              spec: {
+                to: orData.cur.to,
+                business: "khosa_traders",
+                accounts: ["ap"],
+                sign: "cr",
+                party: p.name,
+              },
+            }
+          : orTr(
+              `Paid to ${p.name} — ${periodLabel(s)}`,
+              orSp(s, "khosa_traders", undefined, {
+                accounts: ["money:*"],
+                sign: "cr",
+                direction: "out",
+                party: p.name,
+              }),
+            );
   const label = (p) =>
     `${explainLinkIf(payView(orSide(), p), escapeHtml(p.name))}${p.owedUnpaid ? ` <span class="or-mut">owed ${reportNumber(p.owedUnpaid)}, paid 0</span>` : ""}`;
   if (cmp)
@@ -2331,6 +2319,7 @@ const OR_CSS = `
 .or-kpi .v{font-size:17px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
 .or-kpi .d{font-size:12px;margin-top:2px;color:var(--sec)}
 .or-up{color:#006c10;font-weight:600}.or-down{color:#b3261e;font-weight:600}
+#orKpis{display:flex;flex-wrap:wrap}#orKpis .or-kpi{flex:1 1 140px;min-width:0}
 .or-old{margin-top:14px;border:1px dashed #9fb7cf;background:#f4f8fc;border-radius:12px;padding:12px 14px}
 .or-oldh{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;font-size:14px}.or-oldh span{color:var(--sec);font-size:12.5px}
 .or-old .or-kpis{margin-top:10px}.or-kpi.old{border-left-color:#9fb7cf}
@@ -2376,6 +2365,7 @@ const OR_CSS = `
 @media (max-width:980px){.or-g2{grid-template-columns:1fr}.or-head{grid-template-columns:1fr}}
 @media (max-width:980px){
 .or-head{gap:12px}
+.or-tools>.or-btn:last-child{grid-column:1/-1}
 .or-tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 8px;justify-content:stretch;align-items:stretch}
 .or-tools>.or-lab,.or-tools>select,.or-tools>.or-dates,.or-tools>.or-seg{grid-column:1/-1}
 .or-tools>.or-lab{font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;margin-top:2px}

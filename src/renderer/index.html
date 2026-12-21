@@ -28,6 +28,15 @@
     </div>
     <!-- covers the page while the admin menu drawer is open (phones and tablets); a tap closes it -->
     <div id="sidebg" onclick="toggleSide(false)"></div>
+    <!-- up / down arrows instead of a scroll bar (scrollArrows) -->
+    <div id="updown">
+      <button type="button" id="goup" aria-label="Scroll up" onclick="scrollStep(-1)" hidden>
+        <i class="bi bi-chevron-up"></i>
+      </button>
+      <button type="button" id="godown" aria-label="Scroll down" onclick="scrollStep(1)" hidden>
+        <i class="bi bi-chevron-down"></i>
+      </button>
+    </div>
     <div class="toast" id="toast"></div>
     <div class="modalbg" id="modalbg"><div class="modal" id="modal"></div></div>
 
@@ -64,6 +73,7 @@
     <script src="owner-pricesheet.js"></script>
     <script src="owner-settings.js"></script>
     <script src="owner-combined.js"></script>
+    <script src="owner-shifts.js"></script>
     <script src="owner-sync.js"></script>
     <script src="owner-search.js"></script>
     <script src="owner-users.js"></script>

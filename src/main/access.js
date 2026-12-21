@@ -130,6 +130,9 @@ const RULES = {
   // admin reports
   dayBook: trail,
   dayEnd: trail,
+  returnsList: trail,
+  cashierShifts: a('group'),
+  cashierShift: a('group'),
   trace: trail,
   traceLines: trail,
   traceParties: trail,

@@ -13,6 +13,8 @@ const reports = require('./reports');
 const master = require('./master');
 const historyDb = require('./history');
 const { rpAccount } = require('./custhistory');
+const { slabsOf } = require('./slabs');
+const { localNow } = require('./branches');
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -97,10 +99,26 @@ function oldRow(r) {
 }
 
 /**
- * fullLedger(db, partyId, { from, to, historyPath?, old? })
- * Same shape as reports.partyLedger, with the Retail Plus rows in front and `history` describing them.
+ * fullLedger(db, partyId, { from, to, historyPath?, old?, slabs? })
+ * Same shape as reports.partyLedger, with the Retail Plus rows in front and `history` describing
+ * them, and `slabs` (how old the closing balance is; slabs: false leaves it out).
  */
 function fullLedger(db, partyId, opts = {}) {
+  const L = withHistory(db, partyId, opts);
+  if (opts.slabs === false) return L;
+  // the age of a balance needs every entry, also those before the period shown
+  const all = opts.from ? withHistory(db, partyId, { ...opts, from: undefined }) : L;
+  const separate = all.history && !all.history.chained; // an old ledger not brought into these books
+  return {
+    ...L,
+    slabs: slabsOf(
+      separate ? all.rows.filter((r) => !r.old) : all.rows,
+      opts.to || localNow().slice(0, 10),
+    ),
+  };
+}
+
+function withHistory(db, partyId, opts = {}) {
   const L = reports.partyLedger(db, partyId, { from: opts.from, to: opts.to });
   const hp = opts.historyPath === undefined ? historyPathOf(db) : opts.historyPath;
   if (opts.old === false || !hp || !fs.existsSync(hp)) return L;
