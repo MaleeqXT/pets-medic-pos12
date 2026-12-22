@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class PosWebLoginController extends Controller
@@ -48,8 +50,24 @@ class PosWebLoginController extends Controller
         ])->header('Cache-Control', 'no-store');
     }
 
-    public function open(Request $request): RedirectResponse
+    public function open(Request $request): RedirectResponse|Response
     {
+        // Claude's connector sent the person here to sign in: back to "allow Claude?" (routes/ai.php)
+        $intended = (string) $request->session()->get('url.intended', '');
+        if (str_starts_with($intended, url('/oauth/authorize'))) {
+            $request->session()->forget('url.intended');
+
+            return redirect()->to($intended);
+        }
+
+        // Shared hosting (no Node): this site only receives the branches' books and serves Claude.
+        if (config('pos.hosted')) {
+            return response()->view('hosted', [
+                'branches' => DB::table('sync_branches')->orderBy('code')->get(),
+                'user' => $request->user(),
+            ])->header('Cache-Control', 'no-store');
+        }
+
         // Online (owner, 2026-12-16): the dashboard is on this same https address, behind Caddy.
         $public = config('pos.public_url');
         if ($public && strcasecmp((string) parse_url($public, PHP_URL_HOST), $request->getHost()) === 0) {

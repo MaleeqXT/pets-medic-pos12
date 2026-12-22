@@ -1032,6 +1032,20 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   `backups\mysql_before_clean_start_2026-12-19.sql`. The read-only Retail Plus history was kept.
   The owner's later test entries (customer hamza, product Nourvet, one bill) were removed the same day; backup
   `backups\before_clean_start_2026-12-19-14-32-52`.
+- **Shared hosting + Claude connector** (owner, 2026-12-22: "shared hosting la li hn … claude mara assistant ki tarha …
+  ladger mango da har chiz bataye"). Hostinger shared hosting has no Node, so the POS screens stay on the shop PCs and the
+  site (Laravel, `POS_HOSTED=true`) does two things. (1) It IS the sync server: `SyncController` speaks `/v1/push` exactly
+  like server/sync-server.js (routes/sync.php, branch key in `sync_branches`, sha256 only; `php artisan pos:sync-key ST`),
+  so a shop PC needs only the site address + its key; rows land in `storage/app/pos-branches/<CODE>.sqlite` with the PC's
+  own tables (`App\Support\BranchStore`, same rules as sync.js applyRows). No /v1/pull here. (2) The Claude connector:
+  `laravel/mcp` at `/mcp` (routes/ai.php) behind Passport OAuth (`auth:api`; only claude.ai / claude.com may receive a
+  code, config/mcp.php; consent page resources/views/mcp/authorize.blade.php; tokens 8 h, refresh 30 days). `/pos/open`
+  sends a person back to the consent page after login, and on the hosted site shows `hosted.blade.php` (branches, last sent).
+  Tools (app/Mcp/Tools, all read-only, `PosTool`): branches-status, find-accounts, account-ledger, balances, sales-summary,
+  day-entries, stock-levels. `App\Mcp\PosReader` limits them to the login's branches (`posBranches`), business
+  (`posBusiness`) and an admin permission; figures come from the ledger like the app (ar/ap balances, revenue − returns −
+  cogs + other − expenses). A new tool must extend PosTool and call `$pos->need(...)`. Retail Plus history is not on the site.
+  Setup steps: server/HOSTINGER.md. Tests: tests/Feature/HostedSyncTest.php.
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test
   without Electron: `npm run ui-test` (headless Edge over CDP against `test/ui-serve.js`).
 
