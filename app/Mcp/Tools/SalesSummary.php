@@ -16,35 +16,46 @@ class SalesSummary extends PosTool
         $pos->need('admin.ownerreport');
         $from = PosReader::date($request->get('from'), 'from') ?? date('Y-m-01');
         $to = PosReader::date($request->get('to'), 'to') ?? date('Y-m-d');
-        $business = $pos->business($request->get('business'));
-        $per = [];
-        foreach ($pos->codes($request->get('branch')) as $code) {
-            $per[$code] = self::figures($pos, $pos->db($code), $from, $to, $business) + ['branch' => $pos->branchInfo($code)['name']];
-        }
-        $total = [];
-        foreach ($per as $f) {
-            foreach ($f as $k => $v) {
-                if (is_numeric($v)) {
-                    $total[$k] = PosReader::money(($total[$k] ?? 0) + $v);
+        $codes = $pos->codes($request->get('branch'));
+        $out = [];
+        foreach ($pos->businesses($request->get('business')) as $business) {
+            $per = [];
+            foreach ($codes as $code) {
+                $f = self::figures($pos, $pos->db($code), $from, $to, $business);
+                if ($f['total_sale'] == 0 && $f['expenses'] == 0 && $f['returns'] == 0 && $f['received_by_method'] === []) {
+                    continue; // nothing of this business at that branch
                 }
-                if ($k === 'received_by_method') {
-                    foreach ($v as $m => $a) {
-                        $total['received_by_method'][$m] = PosReader::money(($total['received_by_method'][$m] ?? 0) + $a);
+                $per[$code] = ['branch' => $pos->branchInfo($code)['name']] + $f;
+            }
+            $total = [];
+            foreach ($per as $f) {
+                foreach ($f as $k => $v) {
+                    if (is_numeric($v)) {
+                        $total[$k] = PosReader::money(($total[$k] ?? 0) + $v);
+                    }
+                    if ($k === 'received_by_method') {
+                        foreach ($v as $m => $a) {
+                            $total['received_by_method'][$m] = PosReader::money(($total['received_by_method'][$m] ?? 0) + $a);
+                        }
                     }
                 }
             }
+            $out[] = [
+                'business' => PosReader::businessName($business),
+                'total' => $total ?: 'No entries of this business in this period at these branches.',
+                'per_branch' => $per,
+                'best_sellers' => self::best($pos, array_keys($per), $from, $to, $business),
+            ];
         }
 
         return [
             'period' => compact('from', 'to'),
-            'business' => PosReader::businessName($business),
-            'total' => $total,
-            'per_branch' => $per,
-            'best_sellers' => self::best($pos, $per ? array_keys($per) : [], $from, $to, $business),
+            'businesses' => $out,
+            'note' => 'Each business and branch is kept apart; the total of a business adds up its own branches only.',
         ];
     }
 
-    private static function figures(PosReader $pos, PDO $db, string $from, string $to, ?string $business): array
+    public static function figures(PosReader $pos, PDO $db, string $from, string $to, ?string $business): array
     {
         $range = [$from.' 00:00:00', $to.' 23:59:59'];
         $biz = $business ? ' AND business = ?' : '';

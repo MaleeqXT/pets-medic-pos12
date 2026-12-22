@@ -545,7 +545,14 @@ async function partyAccount(id) {
       ${figure("Last bill", day(last("bill")))}
       ${figure("Last payment", day(last("paid")))}
     </div>
-    <div class="tablewrap patable"><table id="patable"><thead><tr><th>Date &amp; time</th><th>Details</th><th class="n">Bill</th><th class="n">Paid</th><th class="n">Balance</th></tr></thead>
+    ${stmtCards(L, accountItems, supplier ? "Purchase" : "Bill", "Paid", {
+      rows,
+      up: (r) => r.bill,
+      down: (r) => r.paid,
+      when: (r) => xpWhen(r.when),
+      tag: (r) => (r.mop ? ` <span class="chip">${escapeHtml(r.mop)}</span>` : ""),
+    })}
+    <div class="tablewrap patable pconly"><table id="patable"><thead><tr><th>Date &amp; time</th><th>Details</th><th class="n">Bill</th><th class="n">Paid</th><th class="n">Balance</th></tr></thead>
       <tbody>${
         [...rows]
           .reverse()

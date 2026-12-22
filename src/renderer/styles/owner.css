@@ -1090,3 +1090,106 @@ body.office:not(.showhelp) .sb > .help:first-child + * {
     gap: 2px 8px;
   }
 }
+
+/* Statements: the PC shows the table, a phone shows cards (stmtCards, slabGrid in core.js) */
+.phoneonly {
+  display: none;
+}
+@media (max-width: 899px) {
+  .pconly {
+    display: none !important;
+  }
+  .phoneonly {
+    display: block;
+  }
+  .scards {
+    margin-top: 8px;
+  }
+  .scard {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 9px 11px;
+    margin-bottom: 7px;
+    background: #fff;
+  }
+  .scard.neg {
+    border-color: #f1b5b5;
+    background: #fff7f7;
+  }
+  .scard.bf {
+    display: flex;
+    justify-content: space-between;
+    color: var(--sec);
+  }
+  .scard .top {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .scard .bal {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .scard .bal span {
+    display: block;
+    font-size: 11px;
+  }
+  .scard .its {
+    margin-top: 5px;
+  }
+  .scard .its:empty {
+    display: none;
+  }
+  .scard .its .it {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 8px;
+    font-size: 12px;
+  }
+  .scard .amt {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    margin-top: 6px;
+    font-weight: 600;
+  }
+  .scard .amt .up {
+    color: #b42318;
+  }
+  .scard .amt .down {
+    color: #0b7a3b;
+  }
+  .slabboxes {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .slabboxes > div {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 5px 6px;
+    font-size: 12px;
+    text-align: center;
+    background: #fff;
+  }
+  .slabboxes > div span {
+    display: block;
+    font-size: 10.5px;
+    color: var(--sec);
+  }
+  .slabboxes > .slabtot {
+    grid-column: span 4;
+    font-weight: 700;
+  }
+}
+@media (max-width: 899px) {
+  /* Recovery: the phone cards run with the page, not in a box of their own */
+  .stmtdoc {
+    max-height: none;
+    border: 0;
+    background: none;
+  }
+}

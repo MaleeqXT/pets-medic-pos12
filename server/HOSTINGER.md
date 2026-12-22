@@ -8,7 +8,13 @@ Shared hosting runs PHP and MySQL only, no Node. So the POS screens keep running
    `storage/app/pos-branches/<CODE>.sqlite` (`App\Support\BranchStore`).
 2. **The Claude connector** at `/mcp` (`routes/ai.php`, `app/Mcp`): Claude signs in with a web
    login of this site (OAuth via Passport) and can only **read**: ledgers, balances, sales and
-   profit, day entries, stock. It sees only the branches and business of that login.
+   profit, day entries, stock. It sees both businesses and every branch, each kept apart, so only
+   the **Admin** login can connect it.
+
+3. **A page for the phone** at `/pos/open` (sign in first): today / this week / this month for each
+   business, each branch apart with an "All branches" total: sale, profit, returns, expenses, online
+   and cash received, what customers owe, and when each branch last sent (`App\Support\HostedDashboard`).
+   Each login sees only its own business and branches; a cashier sees no money figures.
 
 Nothing is posted on the site; entries are made at the shops.
 
@@ -63,8 +69,8 @@ Do not run `php artisan route:cache` (some routes are closures).
 php artisan pos:user admin          # asks for a password (at least 12 characters), typed by the owner
 ```
 
-Other people (manager, accountant) get their own login with a role; Claude then sees only what
-that role and its branches allow. Users & roles are managed in the POS web version as usual.
+Only this Admin login can connect Claude. Other people (manager, cashier) keep their own logins for
+the POS, where they see only the branches given to them.
 
 ## 3. A key for each shop PC
 
@@ -101,5 +107,4 @@ again. To cut Claude off: switch the login off in Users & roles (refused at once
 
 - The old Retail Plus history (it stays on the PC that read it).
 - Entries made at a shop after its last send.
-- Anything for counter-only logins: the tools show costs and profit, so each needs an admin page
-  permission (`admin.sales`, `admin.ownerreport`, `admin.daybook`, `admin.stock`); a cashier gets nothing.
+- Anything for other logins: Claude refuses every login except Admin.

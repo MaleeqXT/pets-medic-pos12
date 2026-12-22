@@ -139,5 +139,8 @@ contextBridge.exposeInMainWorld('db', {
   clockCheck: call('db:clockCheck'), // () → { behind, last, now }
   printDoc: call('db:printDoc'), // (html) → prints a document (vaccination card)
   backupStatus: call('db:backupStatus'),
+  backupList: call('db:backupList'), // () → { list: [backup described], log } (office)
+  pickBackupFile: call('db:pickBackupFile'), // () → a backup file picked by hand, described
+  restoreBackup: call('db:restoreBackup'), // (file, { reason }) → restarts the app with it
   setBackupFolder: call('db:setBackupFolder'), // (clear?) owner
 });

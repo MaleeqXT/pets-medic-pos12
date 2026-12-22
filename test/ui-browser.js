@@ -401,8 +401,8 @@ const STEPS = [
     document.getElementById('rbr').value = 'TID 5551'; document.getElementById('rba').value = 'HBL';
     await saveRecovery(); await sleep(200);
     const p = appData.payments[appData.payments.length - 1];
-    for (let i = 0; i < 40 && !document.querySelector('#rstmt')?.shadowRoot; i++) await sleep(50);
-    if (!document.querySelector('#rstmt')?.shadowRoot?.querySelector('.doc-big')) throw new Error('no customer statement');
+    for (let i = 0; i < 40 && !document.querySelector('#rstmt .pconly')?.shadowRoot; i++) await sleep(50);
+    if (!document.querySelector('#rstmt .pconly')?.shadowRoot?.querySelector('.doc-big')) throw new Error('no customer statement');
     return p.bankRef === 'TID 5551' && p.bankAccount === 'HBL' && party(sara.id).balance === 200 && !saving;`,
   ],
   [

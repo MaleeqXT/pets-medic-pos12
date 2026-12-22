@@ -804,6 +804,37 @@ function slabTable(L) {
   const cols = [...L.slabs.columns, { label: "Slab Total", amount: L.slabs.total }];
   return `<table class="slabs"><thead><tr>${cols.map((c) => `<th>${escapeHtml(c.label)}</th>`).join("")}</tr></thead><tbody><tr>${cols.map((c) => `<td>${side(c.amount)}</td>`).join("")}</tr></tbody></table>`;
 }
+// The same slabs for a phone: a small grid, the total across the bottom (shown below 900px only).
+function slabGrid(L) {
+  if (!L.slabs) return "";
+  const sup = L.party.type === "supplier";
+  const side = (v) =>
+    Math.abs(v) < 0.005
+      ? '<span class="muted">0</span>'
+      : `${stNumber(Math.abs(v))} <b class="${v > 0 === !sup ? "dr" : "cr"}">${v > 0 === !sup ? "Dr" : "Cr"}</b>`;
+  return `<div class="slabboxes phoneonly">${L.slabs.columns.map((c) => `<div><span>${escapeHtml(c.label)}</span>${side(c.amount)}</div>`).join("")}<div class="slabtot"><span>Slab Total</span>${side(L.slabs.total)}</div></div>`;
+}
+// A statement on a phone: one card per entry (date, entry and balance on top, items, the amount
+// in colour). The PC keeps the table; CSS shows one or the other. o.rows / o.up / o.down / o.when /
+// o.tag let another list (partyAccount: bill and paid) use the same cards.
+function stmtCards(L, itemsOf, inc, dec, o = {}) {
+  const upOf = o.up || ((r) => r.increase),
+    downOf = o.down || ((r) => r.decrease),
+    whenOf = o.when || ((r) => formatDate(r.datetime) + (stmtTime(r) ? " · " + stmtTime(r) : ""));
+  const card = (r) => {
+    const up = upOf(r) || 0,
+      down = downOf(r) || 0;
+    return `<div class="scard${r.reversal ? " neg" : ""}">
+      <div class="top"><div><b>${escapeHtml(r.ref)}</b>${r.reversal ? ' <span class="chip warn">reversal</span>' : ""}${o.tag ? o.tag(r) : ""}<div class="muted">${escapeHtml(whenOf(r))}</div></div><div class="bal"><span class="muted">Balance</span><b>${stNumber(r.balance)}</b></div></div>
+      <div class="its">${itemsOf(r)}</div>
+      <div class="amt">${up ? `<span class="up">${escapeHtml(inc)} ${stNumber(up)}</span>` : ""}${down ? `<span class="down">${escapeHtml(dec)} ${stNumber(down)}</span>` : ""}${r.user ? `<span class="muted u-fs11">by ${escapeHtml(r.user)}</span>` : ""}</div>
+    </div>`;
+  };
+  return `<div class="scards phoneonly"><div class="muted u-fs11">Newest first</div>${
+    [...(o.rows || L.rows)].reverse().map(card).join("") ||
+    '<div class="empty">No entries yet.</div>'
+  }<div class="scard bf"><span>Brought forward</span><b>${stNumber(L.broughtForward)}</b></div></div>`;
+}
 const safeName = (s) => String(s || "").replace(/[^\w .-]/g, "");
 async function partyLedgerModal(id, from = "", to = "") {
   if (from && to && from > to) [from, to] = [to, from];
@@ -854,7 +885,8 @@ async function partyLedgerModal(id, from = "", to = "") {
       <div class="kpi"><div class="l">Total paid</div><div class="v s">${stMoney(T.paid)}</div></div>
       <div class="kpi ${L.balance > 0 ? "d" : ""}"><div class="l">${L.balance < 0 ? "Paid ahead" : sup ? "We owe now" : "Owes us now"}</div><div class="v s">${stMoney(Math.abs(L.balance))}</div></div>
     </div>
-    <div class="tablewrap patable u-mt6">
+    ${stmtCards(L, (r) => (mode === "office" ? accountItems(r) : entryItems(r)), inc, dec)}
+    <div class="tablewrap patable pconly u-mt6">
       <table id="pltable" class="stmt">
         <thead>
           <tr><th>Date &amp; time</th><th>Entry</th><th>Items</th><th class="n">${inc}</th><th class="n">${dec}</th><th class="n">Balance</th>
@@ -873,7 +905,8 @@ async function partyLedgerModal(id, from = "", to = "") {
         </tbody>
       </table>
     </div>
-    <div class="tablewrap u-mt10" id="plslabs">${slabTable(L)}</div>
+    <div class="tablewrap pconly u-mt10" id="plslabs">${slabTable(L)}</div>
+    ${slabGrid(L)}
     <div class="sb u-mt10"><span class="b">Balance: ${money(L.balance)}</span>
       <div class="flex">${mode === "office" && !sup ? `<button class="btn sec" title="Everything this customer bought, by product and by month" onclick="purchaseHistoryFor(${id})">${icon("bag-check")} Purchase history</button>` : ""}${mode === "office" && appData.meta.history ? `<button class="btn sec" title="This account in the old Retail Plus books" onclick="rpAccountFor(${id})">${icon("clock-history")} Retail Plus</button>` : ""}<button class="btn sec" onclick="printStatement(${id},'${escapeHtml(from)}','${escapeHtml(to)}')">${icon("printer")} Print statement</button><button class="btn sec" onclick="closeModal()">Close</button>
       </div>

@@ -225,6 +225,7 @@ function newSession() {
       productMySql,
       useLaravelLogin: true,
       accessApi: (...request) => laravelAuth.request(context.current().identity, ...request),
+      restartApp: () => restartSelf(),
     });
   });
   sessions.set(session.id, session);
@@ -573,7 +574,13 @@ function resolvePicks(session, picks) {
 }
 
 // ---------- start and stop ----------
+// After a restart (a backup put back) the old server may still hold the port for a moment.
+let listenTries = 0;
 server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE' && process.env.PM_RESTART_WAIT && listenTries++ < 40) {
+    setTimeout(listen, 500);
+    return;
+  }
   if (err.code === 'EADDRINUSE')
     console.error(
       `Port ${opts.port} is busy: the web version may already be running. Open http://localhost:${opts.port}`,
@@ -581,7 +588,9 @@ server.on('error', (err) => {
   else console.error(err.message);
   process.exit(1);
 });
-server.listen(opts.port, opts.lan ? '0.0.0.0' : '127.0.0.1', () => {
+const listen = () => server.listen(opts.port, opts.lan ? '0.0.0.0' : '127.0.0.1', onListening);
+listen();
+function onListening() {
   const link = `http://localhost:${opts.port}`;
   console.log('Pets Medic POS is running in the browser.');
   if (process.send) process.send('ready');
@@ -594,7 +603,7 @@ server.listen(opts.port, opts.lan ? '0.0.0.0' : '127.0.0.1', () => {
     console.log('  Mode:   online head office: shows the branches it receives, makes no entries');
   console.log(`  Books:  ${opts.demo ? 'practice books (thrown away when stopped)' : dbPath}`);
   console.log('  Stop:   Ctrl+C (the books are backed up and closed properly)');
-  if (opts.open) {
+  if (opts.open && !process.env.PM_RESTART_WAIT) {
     // Google Chrome when it is installed, otherwise the computer's default browser.
     const chrome = [
       'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -607,9 +616,18 @@ server.listen(opts.port, opts.lan ? '0.0.0.0' : '127.0.0.1', () => {
       spawn('cmd', ['/c', 'start', '', link], { stdio: 'ignore', windowsHide: true });
     else spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [link], { stdio: 'ignore' });
   }
-});
+}
 
 let stopping = false;
+// Settings → Backups → Restore: close everything, then start again so the books are opened anew
+// (src/db/restore.js puts the chosen backup in place at that moment). A supervisor (practice.js,
+// Start Pets Medic.cmd) starts it again on exit code 75; otherwise this program starts itself.
+let restartWanted = false;
+function restartSelf() {
+  restartWanted = true;
+  console.log('Putting a backup back: starting again…');
+  shutdown();
+}
 function shutdown() {
   if (stopping) return;
   stopping = true;
@@ -625,10 +643,27 @@ function shutdown() {
   closeDatabase(db);
   chromium.stop();
   fs.rm(workDir, { recursive: true, force: true }, () => {});
-  if (opts.demo && !process.env.PM_PRACTICE_DIR)
+  if (opts.demo && !process.env.PM_PRACTICE_DIR && !restartWanted)
     fs.rmSync(userData, { recursive: true, force: true });
   console.log('Stopped. The books are closed.');
-  setTimeout(() => process.exit(0), 300);
+  if (restartWanted && !process.env.PM_SUPERVISED) {
+    spawn(
+      process.execPath,
+      [...process.execArgv, ...process.argv.slice(1).filter((a) => a !== '--open')],
+      {
+        // detached: on Windows a child that is not detached is ended together with this program
+        stdio: 'inherit',
+        detached: true,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          PM_RESTART_WAIT: '1',
+          ...(opts.demo ? { PM_PRACTICE_DIR: userData } : {}),
+        },
+      },
+    ).unref();
+  }
+  setTimeout(() => process.exit(restartWanted && process.env.PM_SUPERVISED ? 75 : 0), 300);
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, shutdown);
 // Run by practice.js: stop when it says so, and never outlive it.

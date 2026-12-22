@@ -9,6 +9,7 @@ use App\Mcp\Tools\FindAccounts;
 use App\Mcp\Tools\SalesSummary;
 use App\Models\Role;
 use App\Models\User;
+use App\Support\HostedDashboard;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -132,29 +133,64 @@ class HostedSyncTest extends TestCase
             ->assertOk()->assertSee(['Ali Farm', 'KT Farm']);
         PosServer::actingAs($admin)->tool(AccountLedger::class, ['branch' => 'ST', 'account_id' => 1])
             ->assertOk()->assertSee(['"closing_balance":600', 'Cat food [F1] (1 x 1000)', '"credit":400', 'Received 400 by Cash']);
+        // each business and each branch apart, never one mixed figure
         PosServer::actingAs($admin)->tool(Balances::class, ['side' => 'customers'])
-            ->assertOk()->assertSee('"total_owing":2600');
+            ->assertOk()->assertSee(['"business":"The Pets Medic","total_owing":600', '"business":"Khosa Traders","total_owing":2000'])
+            ->assertDontSee('2600');
         PosServer::actingAs($admin)->tool(SalesSummary::class, ['from' => '2026-12-01', 'to' => '2026-12-31'])
-            ->assertOk()->assertSee('"total_sale":1000');
+            ->assertOk()->assertSee(['"business":"The Pets Medic"', '"total_sale":1000']);
 
-        // a Pets Medic manager who may see Satellite Town only
-        $manager = User::factory()->create(['username' => 'stman', 'branches' => ['ST']]);
-        $manager->assignRole(Role::query()->where('name', 'Manager')->firstOrFail());
-        PosServer::actingAs($manager)->tool(FindAccounts::class, ['search' => 'farm'])
-            ->assertOk()->assertSee('Ali Farm')->assertDontSee('KT Farm');
-        PosServer::actingAs($manager)->tool(AccountLedger::class, ['branch' => 'KT', 'account_id' => 1])
-            ->assertHasErrors();
-        PosServer::actingAs($manager)->tool(Balances::class, ['side' => 'customers', 'business' => 'khosa_traders'])
-            ->assertHasErrors(['works for The Pets Medic only']);
-
-        // a cashier has no admin pages, so Claude gets nothing
-        $cashier = User::factory()->create(['username' => 'cash1', 'branches' => ['*']]);
-        $cashier->assignRole(Role::query()->where('name', 'Cashier')->firstOrFail());
-        PosServer::actingAs($cashier)->tool(Balances::class, ['side' => 'customers'])->assertHasErrors();
+        // Claude sees everything, so only the Admin login may use it (owner, 2026-12-22);
+        // a manager or a cashier keeps seeing only their own branch, in the POS
+        foreach (['Manager' => ['ST'], 'Cashier' => ['ST']] as $role => $branches) {
+            $person = User::factory()->create(['username' => strtolower($role).'1', 'branches' => $branches]);
+            $person->assignRole(Role::query()->where('name', $role)->firstOrFail());
+            PosServer::actingAs($person)->tool(FindAccounts::class, ['search' => 'farm'])
+                ->assertHasErrors(['Claude is only for the Admin login. Sign in to Claude with the Admin account.']);
+        }
 
         // switched off: refused at once
         $admin->update(['active' => false]);
         PosServer::actingAs($admin->fresh())->tool(Balances::class, ['side' => 'customers'])->assertHasErrors(['switched off']);
+    }
+
+    public function test_the_phone_page_shows_each_business_and_branch_apart_to_whom_may_see_it(): void
+    {
+        $this->sendBoth();
+        config(['pos.hosted' => true]);
+        $admin = User::factory()->create(['username' => 'owner2']);
+        $admin->assignRole('Admin');
+
+        // the Admin: both businesses, each with its own branch and figures, never added together
+        $d = HostedDashboard::build($admin, 'month', '2026-12-22');
+        $this->assertSame(['pets_medic', 'khosa_traders'], array_column($d['businesses'], 'key'));
+        $pm = $d['businesses'][0];
+        $this->assertSame('ST', $pm['branches'][0]['code']);
+        $this->assertSame(1000.0, $pm['branches'][0]['total_sale']);
+        $this->assertSame(600.0, $pm['branches'][0]['owed']);
+        $this->assertSame(400.0, $pm['branches'][0]['cash_received']);
+        $this->assertSame(2000.0, $d['businesses'][1]['branches'][0]['owed']);
+        $this->assertSame('KT', $d['businesses'][1]['branches'][0]['code']);
+        // a period with nothing in it shows zeros, not the month's figures
+        $this->assertSame(0.0, HostedDashboard::build($admin, 'today', '2026-12-22')['businesses'][0]['branches'][0]['total_sale']);
+
+        $this->actingAs($admin)->get('/pos/open?p=month')->assertOk()
+            ->assertSee(['The Pets Medic', 'Khosa Traders', 'Satellite Town', 'Customers owe', 'This month']);
+
+        // a manager of Satellite Town: only that branch and only The Pets Medic
+        $manager = User::factory()->create(['username' => 'manager2', 'branches' => ['ST']]);
+        $manager->assignRole(Role::query()->where('name', 'Manager')->firstOrFail());
+        $m = HostedDashboard::build($manager, 'month', '2026-12-22');
+        $this->assertSame(['pets_medic'], array_column($m['businesses'], 'key'));
+        $this->assertSame(['ST'], array_column($m['status'], 'code'));
+        $this->actingAs($manager)->get('/pos/open?p=month')->assertOk()->assertDontSee('Khosa Traders');
+
+        // a cashier: when the branch last sent, but no money figures
+        $cashier = User::factory()->create(['username' => 'cashier2', 'branches' => ['ST']]);
+        $cashier->assignRole(Role::query()->where('name', 'Cashier')->firstOrFail());
+        $c = HostedDashboard::build($cashier, 'month', '2026-12-22');
+        $this->assertSame([], $c['businesses']);
+        $this->assertSame('This account may not see these figures.', $c['problem']);
     }
 
     public function test_the_connector_needs_a_claude_sign_in(): void

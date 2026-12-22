@@ -26,7 +26,7 @@ function start() {
     [path.join(__dirname, 'server.js'), '--demo', ...process.argv.slice(2)],
     {
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-      env: { ...process.env, PM_PRACTICE_DIR: books },
+      env: { ...process.env, PM_PRACTICE_DIR: books, PM_SUPERVISED: '1' },
     },
   );
   child.on('message', (m) => {
@@ -35,7 +35,7 @@ function start() {
   child.on('exit', (code) => {
     child = null;
     if (stopping || !everReady) return finish(stopping ? 0 : code || 1);
-    if (restarting) return start();
+    if (restarting || code === 75) return start(); // 75 = a backup was put back
     console.error('The practice server stopped. It starts again when the code is changed.');
   });
 }

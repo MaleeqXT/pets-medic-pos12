@@ -32,13 +32,13 @@ class DayEntries extends PosTool
                     $list[] = $r;
                 }
             };
-            $add('sales', "SELECT x.id, x.datetime, c.name AS customer, x.payment_method, x.total AS amount, x.paid, x.reversed_of FROM sales x LEFT JOIN parties c ON c.id = x.customer_id WHERE x.datetime BETWEEN ? AND ?{$biz}");
-            $add('sale_returns', "SELECT x.id, x.datetime, c.name AS customer, x.refund_method AS payment_method, -x.refund AS amount, x.note, x.reversed_of FROM sale_returns x LEFT JOIN parties c ON c.id = x.customer_id WHERE x.datetime BETWEEN ? AND ?{$biz}");
+            $add('sales', "SELECT x.id, x.business, x.datetime, c.name AS customer, x.payment_method, x.total AS amount, x.paid, x.reversed_of FROM sales x LEFT JOIN parties c ON c.id = x.customer_id WHERE x.datetime BETWEEN ? AND ?{$biz}");
+            $add('sale_returns', "SELECT x.id, x.business, x.datetime, c.name AS customer, x.refund_method AS payment_method, -x.refund AS amount, x.note, x.reversed_of FROM sale_returns x LEFT JOIN parties c ON c.id = x.customer_id WHERE x.datetime BETWEEN ? AND ?{$biz}");
             if ($pos->hasTable($db, 'opd')) {
-                $add('opd', "SELECT x.id, x.datetime, COALESCE(c.name, x.patient) AS customer, x.payment_method, x.amount, x.paid, x.reversed_of FROM opd x LEFT JOIN parties c ON c.id = x.customer_id WHERE x.datetime BETWEEN ? AND ?{$biz}");
+                $add('opd', "SELECT x.id, x.business, x.datetime, COALESCE(c.name, x.patient) AS customer, x.payment_method, x.amount, x.paid, x.reversed_of FROM opd x LEFT JOIN parties c ON c.id = x.customer_id WHERE x.datetime BETWEEN ? AND ?{$biz}");
             }
-            $add('expenses', "SELECT x.id, x.datetime, x.category AS customer, x.payment_method, -x.amount AS amount, x.note, x.reversed_of FROM expenses x WHERE x.datetime BETWEEN ? AND ?{$biz}");
-            $add('payments', "SELECT x.id, x.datetime, c.name AS customer, x.payment_method, CASE WHEN x.direction = 'in' THEN x.amount ELSE -x.amount END AS amount, x.discount, x.bank_ref, x.note, x.reversed_of FROM payments x LEFT JOIN parties c ON c.id = x.party_id WHERE x.datetime BETWEEN ? AND ?{$biz}");
+            $add('expenses', "SELECT x.id, x.business, x.datetime, x.category AS customer, x.payment_method, -x.amount AS amount, x.note, x.reversed_of FROM expenses x WHERE x.datetime BETWEEN ? AND ?{$biz}");
+            $add('payments', "SELECT x.id, x.business, x.datetime, c.name AS customer, x.payment_method, CASE WHEN x.direction = 'in' THEN x.amount ELSE -x.amount END AS amount, x.discount, x.bank_ref, x.note, x.reversed_of FROM payments x LEFT JOIN parties c ON c.id = x.party_id WHERE x.datetime BETWEEN ? AND ?{$biz}");
             usort($list, fn ($a, $b) => strcmp($a['datetime'], $b['datetime']));
             $out[] = ['branch' => $code, 'entries' => $list, 'count' => count($list)];
         }

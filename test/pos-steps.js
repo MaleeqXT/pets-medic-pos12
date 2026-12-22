@@ -321,7 +321,7 @@ module.exports = [
     const bank=appData.payments.find(p=>p.bankRef==='RECOVERY-E2E-65');
     if(bank?.mop!=='Bank'||bank.amount!==65)throw Error('Wrong bank entry');
     if(!(await open()).includes('no balance'))throw Error('Settled customer still shown as owing');
-    await a.wait(()=>a.el('#rstmt').shadowRoot?.textContent.includes('Recovery Credit Audit'));
+    await a.wait(()=>a.el('#rstmt .pconly').shadowRoot?.textContent.includes('Recovery Credit Audit'));
     return ![...document.querySelectorAll('[onclick^="pickRec("]')].some(b=>
       b.getAttribute('onclick')==='pickRec('+id+')');`,
   ],

@@ -9,14 +9,21 @@ use PDO;
 use RuntimeException;
 
 /**
- * What the Claude connector reads: the books each branch PC sent (App\Support\BranchStore), only
- * the branches and the business the signed-in account may see in the POS. Read-only.
+ * What the Claude connector reads: the books each branch PC sent (App\Support\BranchStore). Read-only.
+ * Owner, 2026-12-22: Claude sees everything (both businesses, every branch), so only an Admin login
+ * may connect it; a cashier keeps seeing only the branches given to them, in the POS. Answers keep
+ * each business and each branch apart, with totals beside them, never mixed into one figure.
  * Figures follow the app's rules: a balance comes from the ledger (ar = customers, ap = suppliers),
  * reversals are rows of their own and net out, money accounts are money:<method>.
  */
 class PosReader
 {
-    public function __construct(public User $user) {}
+    /**
+     * forClaude = true: the Claude connector (Admin only, sees everything). false: the hosted
+     * site's own phone page (App\Support\HostedDashboard), where each login sees only its own
+     * business and branches and needs the POS permission, as in the app.
+     */
+    public function __construct(public User $user, public bool $forClaude = true) {}
 
     /** Throws a plain sentence when the account may not use this. */
     public function need(string $permission): void
@@ -24,8 +31,11 @@ class PosReader
         if (! $this->user->active) {
             throw new RuntimeException('This account is switched off.');
         }
-        if (! $this->user->canPos($permission)) {
-            throw new RuntimeException('This account may not see this in the POS (permission '.$permission.').');
+        if ($this->forClaude && ! $this->user->isPosAdmin()) {
+            throw new RuntimeException('Claude is only for the Admin login. Sign in to Claude with the Admin account.');
+        }
+        if (! $this->forClaude && ! $this->user->canPos($permission)) {
+            throw new RuntimeException('This account may not see these figures.');
         }
     }
 
@@ -123,6 +133,14 @@ class PosReader
         }
 
         return $d;
+    }
+
+    /** The businesses an answer covers, each reported apart. @return list<string> */
+    public function businesses(?string $asked): array
+    {
+        $b = $this->business($asked);
+
+        return $b ? [$b] : ['pets_medic', 'khosa_traders'];
     }
 
     public static function money(float|int|null $v): float

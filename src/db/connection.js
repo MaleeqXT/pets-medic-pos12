@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Database = require('better-sqlite3');
 const { MIGRATIONS } = require('./migrations');
+const restore = require('./restore');
 
 function stamp() {
   const d = new Date();
@@ -65,12 +66,18 @@ function migrate(db, { backupDir } = {}) {
 }
 
 function openDatabase(file, { backupDir } = {}) {
+  // a backup the owner chose in Settings → Backups waits beside the books until this moment
+  const restored =
+    file !== ':memory:'
+      ? restore.applyPendingRestore(file, { maxVersion: MIGRATIONS.length })
+      : null;
   const db = new Database(file);
   if (file !== ':memory:') db.pragma('journal_mode = WAL');
   // The desktop app and the web version may have the same books open: wait for the other's write.
   db.pragma('busy_timeout = 5000');
   db.pragma('foreign_keys = ON');
   migrate(db, { backupDir });
+  if (restored) restore.recordRestore(db, restored);
   checkpoint(db);
   return db;
 }

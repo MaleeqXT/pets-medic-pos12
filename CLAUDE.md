@@ -926,8 +926,8 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   ledger, party balance, statement, ageing, Who owes, bank receipts agree; missing / duplicate / case- and
   space-changed bank references refused; a reversed payment frees its reference), `test/backup.test.js`
   (backup = one complete file incl. WAL rows, restore by copy reconciles, pruning, daily once, a failing
-  second folder is reported). The app has **no Restore button**: restore = close the app, copy a backup
-  over `petsmedic.sqlite`. Day-end (merged with "Day-end for every branch"): figures in rupees and paisa
+  second folder is reported). Restore: Settings → This PC → Backups →
+  **Restore a backup…** (see "Restore button" below; copying a backup by hand still works). Day-end (merged with "Day-end for every branch"): figures in rupees and paisa
   (`stNumber`), "Total sales" = the ledger revenue of each branch (`revenue` / `otherIncome` from
   `drill.dayEnd`), every sale / OPD / expense / count links to its record, plus an Expense breakdown card.
 - **Speed pass** (2026-12-17): `history.js` keeps ONE read-only connection to `retailplus_history.sqlite` open with its
@@ -965,6 +965,27 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   (= `products.code`), qty × price, "Bill / paid / on credit" of a part-paid bill, and totals (`stmtTotals`, reversals taken out). Item
   data = `entryLines(r)`, HTML = `entryItems(r)` (counter.js), shared by the letterhead statement and the account pop-up; Excel has one row
   per item; the Khosa Traders page (rpformat.js) prints `Name [barcode] ( qty@price )` and the time. Test: first step of `test/sales-steps.js`.
+- **Restore button** (owner, 2026-12-22): Settings → This PC → Backups → Restore a backup… (`restoreModal` in
+  owner-settings.js; ipc `db:backupList` / `db:pickBackupFile` / `db:restoreBackup`, permission `admin.settings`). Lists the backups of
+  this PC and the second folder (`restore.listBackups`: last entry, sales / payments / accounts in it; damaged, newer-app or other-branch
+  files marked and refused) or one picked from a USB. A reason is required. `restore.stageRestore` makes a `before_restore` safety backup,
+  copies the chosen one beside the books as `petsmedic.sqlite.restore` (+ .json), and the app restarts; `openDatabase` runs
+  `applyPendingRestore` before opening (checked again; a bad copy is set aside, the old file kept as `.replaced_<time>`) and
+  `recordRestore` writes setting `restore_log`. Restart: desktop = app.relaunch; web = `restartSelf` in server.js: exit code 75 when
+  `PM_SUPERVISED` (practice.js, Start Pets Medic.cmd start it again), else it starts itself **detached** (on Windows a non-detached
+  child dies with its parent) with `PM_RESTART_WAIT` (waits for the port). The page waits for /web/health, then reloads. Online sync
+  sends everything again after a restore. Test `test/restore.test.js`.
+- **Phone page on the hosted site** (owner, 2026-12-22): `/pos/open` with `POS_HOSTED=true` shows `hosted.blade.php` built by
+  `App\Support\HostedDashboard::build(user, period)`: periods Today / Yesterday / Last 7 days / This month / Last month; per business
+  (green PM, blue KT) a card per branch + "All branches": total sale, profit, returns, expenses, online, cash, customers owe, bills /
+  visits (`SalesSummary::figures`, ar from the ledger); last heard per branch. Unlike Claude it is for every login: `new PosReader($user,
+  false)` = the login's own business and branches, figures need `admin.ownerreport` (a cashier sees only when branches last sent).
+  Refreshes every 2 minutes. Test in `tests/Feature/HostedSyncTest.php`.
+- **Ledgers on a phone** (owner, 2026-12-22): below 900px every statement shows cards instead of the table: one card per entry,
+  newest first (entry, date, balance, items, amount in colour), Brought forward last, slabs as a small grid (`stmtCards`, `slabGrid` in
+  core.js; `.pconly` / `.phoneonly` in owner.css). Used by the statement pop-up, the account in full (`partyAccount`) and the counter
+  Recovery statement (its A4 document now sits in `#rstmt .pconly`). The PC table, print, PDF and picture are unchanged. Do not give
+  these a class containing "grid": a phone rule makes every such class one column.
 - **Recently sold** (owner, 2026-12-19): with nothing typed, the Sale screen's table lists the items sold last (`recentSold`, each once,
   newest first, reversed bills out), as many as reach the
   bottom of the bill beside it (`fitRecent`). "Often sold" is gone.
@@ -1042,8 +1063,10 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   code, config/mcp.php; consent page resources/views/mcp/authorize.blade.php; tokens 8 h, refresh 30 days). `/pos/open`
   sends a person back to the consent page after login, and on the hosted site shows `hosted.blade.php` (branches, last sent).
   Tools (app/Mcp/Tools, all read-only, `PosTool`): branches-status, find-accounts, account-ledger, balances, sales-summary,
-  day-entries, stock-levels. `App\Mcp\PosReader` limits them to the login's branches (`posBranches`), business
-  (`posBusiness`) and an admin permission; figures come from the ledger like the app (ar/ap balances, revenue − returns −
+  day-entries, stock-levels. **Owner, 2026-12-22: Claude sees everything (both businesses, every branch), so only an
+  Admin login may use it** (`PosReader::need` + middleware `RequirePosAdmin` on /mcp; the consent page offers no Allow to
+  others); a cashier keeps seeing only the branches given to them, in the POS. Answers keep each business and each branch
+  apart with their own totals (`businesses[].branches[]`), never one mixed figure. Figures come from the ledger like the app (ar/ap balances, revenue − returns −
   cogs + other − expenses). A new tool must extend PosTool and call `$pos->need(...)`. Retail Plus history is not on the site.
   Setup steps: server/HOSTINGER.md. Tests: tests/Feature/HostedSyncTest.php.
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test

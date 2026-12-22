@@ -49,6 +49,8 @@ const { friendly } = require('../db/errors');
 const controls = require('../db/controls');
 const access = require('./access');
 const bizscope = require('../db/bizscope');
+const restoreDb = require('../db/restore');
+const { MIGRATIONS } = require('../db/migrations');
 
 const COUNTER_USER_ID = 1;
 
@@ -65,6 +67,7 @@ function registerIpc(
     requireLogin = true,
     useLaravelLogin = false,
     accessApi = null, // web version: (method, path, body) → Laravel, as the person signed in
+    restartApp = null, // web version: restart the server (desktop: relaunch the app)
   },
 ) {
   // Branch files brought in from the other branches live next to the database.
@@ -1356,6 +1359,69 @@ function registerIpc(
     master.setSetting(db, 'backup_copy_dir', filePaths[0]);
     autoBackup.backupNow(db, backupDir, 'manual');
     return filePaths[0];
+  });
+
+  // Restore a backup (Settings → Backups; src/db/restore.js). The books are replaced at the next
+  // start, after a safety backup; only a file from the list or one just picked may be used.
+  let pickedBackup = null;
+  const backupFolders = () => [
+    ['this PC', backupDir],
+    ['second folder', master.getSetting(db, 'backup_copy_dir', '')],
+  ];
+  handle('db:backupList', () => {
+    requireOffice();
+    const here = Number(master.getSetting(db, 'current_branch_id', '1'));
+    return {
+      list: restoreDb
+        .listBackups(backupFolders(), { maxVersion: MIGRATIONS.length })
+        .map((b) => ({ ...b, otherBranch: b.ok && b.branchId !== here })),
+      log: restoreDb.restoreLog(db).slice(-5).reverse(),
+    };
+  });
+  handle('db:pickBackupFile', async () => {
+    requireOffice();
+    const { canceled, filePaths } = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow(), {
+      title: 'Choose a backup (petsmedic_….sqlite)',
+      filters: [{ name: 'Pets Medic backup', extensions: ['sqlite'] }],
+      properties: ['openFile'],
+    });
+    if (canceled || !filePaths.length) return null;
+    pickedBackup = filePaths[0];
+    const here = Number(master.getSetting(db, 'current_branch_id', '1'));
+    const b = restoreDb.describe(pickedBackup, { maxVersion: MIGRATIONS.length });
+    return {
+      ...b,
+      where: 'picked',
+      label: restoreDb.labelOf(b.name),
+      otherBranch: b.ok && b.branchId !== here,
+    };
+  });
+  handle('db:restoreBackup', async (file, opts = {}) => {
+    requireOffice();
+    const chosen = String(file || '');
+    const listed = restoreDb
+      .listBackups(backupFolders(), { maxVersion: MIGRATIONS.length, limit: 1000 })
+      .some((b) => b.file === chosen);
+    if (!listed && chosen !== pickedBackup) throw new Error('Choose the backup from the list.');
+    const who = db.prepare('SELECT name FROM users WHERE id = ?').pluck().get(ctx().user_id);
+    const done = restoreDb.stageRestore(db, dbPath, chosen, {
+      backupDir,
+      backupDatabase,
+      maxVersion: MIGRATIONS.length,
+      user: who || null,
+      reason: opts.reason,
+    });
+    const restart =
+      restartApp ||
+      (() => {
+        const { app } = require('electron');
+        app.relaunch();
+        for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.destroy();
+        app.quit();
+        setTimeout(() => app.exit(0), 3000);
+      });
+    setTimeout(restart, 700); // the answer reaches the screen first
+    return { name: done.name, lastEntry: done.lastEntry, safety: done.safetyName };
   });
 
   // Day-close count: staff enter what they counted; they never see the expected figure.

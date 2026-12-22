@@ -19,6 +19,7 @@
     pickBranchFiles: { accept: ".xlsx,.pmbranch", multiple: true },
     readTransferFile: { accept: ".pmtransfer,.json" },
     pickUpdate: { accept: ".pmupdate" },
+    pickBackupFile: { accept: ".sqlite" },
     historyImport: { folder: true },
     setBackupFolder: { typePath: true },
   };

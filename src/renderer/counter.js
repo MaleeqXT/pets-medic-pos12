@@ -2698,8 +2698,8 @@ async function loadRecStatement(id) {
   const L = await call("partyLedger", +id, {});
   if (!L || mine !== stmtSeq || !document.getElementById("rstmt")) return;
   const body = statementDoc(L, recAges.get(+id));
-  host.innerHTML = "";
-  showDoc(host, body);
+  host.innerHTML = `<div class="phoneonly"><div class="kpi ${L.balance > 0 ? "d" : ""}"><div class="l">${L.balance < 0 ? "Paid ahead" : "Balance due"}</div><div class="v s">${money(Math.abs(L.balance))}</div></div>${stmtCards(L, entryItems, "On credit", "Paid")}${slabGrid(L)}</div><div class="pconly"></div>`;
+  showDoc(host.querySelector(".pconly"), body);
   window.__stmtDoc = {
     body,
     name: `Statement ${L.party.name} ${formatDate(today()).replace(/\//g, "-")}`,
@@ -2777,7 +2777,14 @@ function statementDoc(L, age) {
   const rows = L.rows;
   const billed = rows.reduce((a, r) => a + (r.increase || 0), 0),
     paid = rows.reduce((a, r) => a + (r.decrease || 0), 0);
-  const payments = rows.filter((r) => r.decrease > 0 && !r.reversal);
+  // money received only: a sale return also lowers the balance, but it is not a payment
+  const payments = rows.filter(
+    (r) =>
+      r.decrease > 0 &&
+      !r.reversal &&
+      r.refTable !== "sale_returns" &&
+      r.refTable !== "purchase_returns",
+  );
   const lastPay = payments[payments.length - 1];
   const days = age?.daysOldest || 0;
   const since30 = addDays(today(), -30);

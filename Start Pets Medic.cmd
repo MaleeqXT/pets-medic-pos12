@@ -25,7 +25,15 @@ start "Pets Medic - sign-in (keep open)" /min "%PHP%" artisan serve --no-interac
 
 rem The real books, signed in through that Laravel
 set "POS_LARAVEL_URL=http://127.0.0.1:8000"
-node src\web\server.js --open
+rem Exit code 75 = a backup was put back (Settings > Backups > Restore): start the books again
+set "PM_SUPERVISED=1"
+set "PM_OPEN=--open"
+:run
+node src\web\server.js %PM_OPEN%
+if %errorlevel%==75 (
+  set "PM_OPEN="
+  goto run
+)
 
 rem The books have stopped: stop the sign-in window too
 taskkill /fi "WINDOWTITLE eq Pets Medic - sign-in (keep open)*" /t /f >nul 2>nul

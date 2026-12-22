@@ -586,7 +586,7 @@ async function backupCard() {
           </tr>
         </tbody>
       </table>
-      <div class="flex" style="margin-top:6px;flex-wrap:wrap"><button class="btn sec" onclick="backup()">${icon("floppy")} Backup now</button><button class="btn sec" onclick="setBackupFolder()">${icon("device-hdd")} ${b.secondFolder ? "Change" : "Choose"} second folder (USB / other drive)</button>${b.secondFolder ? '<button class="btn sm sec" onclick="setBackupFolder(true)">Stop copying</button>' : ""}
+      <div class="flex" style="margin-top:6px;flex-wrap:wrap"><button class="btn sec" onclick="backup()">${icon("floppy")} Backup now</button><button class="btn sec" onclick="setBackupFolder()">${icon("device-hdd")} ${b.secondFolder ? "Change" : "Choose"} second folder (USB / other drive)</button>${b.secondFolder ? '<button class="btn sm sec" onclick="setBackupFolder(true)">Stop copying</button>' : ""}<button class="btn sec" id="restorebtn" onclick="restoreModal()">${icon("arrow-counterclockwise")} Restore a backup…</button>
       </div>
     </div>`);
 }
@@ -771,4 +771,81 @@ async function saveRules(reset) {
   await refresh();
   render();
   toast("✓ Rules saved. A number outside the sensible range keeps its usual value.");
+}
+
+/* ---- Settings: put a backup back (src/db/restore.js) ---- */
+let restoreList = [];
+const restoreWhen = (iso) =>
+  iso ? new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "—";
+const restoreLast = (b) =>
+  b.lastEntry
+    ? formatDate(b.lastEntry.slice(0, 10)) + " " + b.lastEntry.slice(11, 16)
+    : "no entries";
+async function restoreModal() {
+  const r = await call("backupList");
+  if (!r || r === true) return;
+  restoreList = r.list;
+  const usable = (b) => b.ok && !b.otherBranch;
+  const entries = (b) =>
+    b.counts
+      ? `${formatNumber(b.counts.sales)} sales · ${formatNumber(b.counts.payments)} payments · ${formatNumber(b.counts.parties)} accounts`
+      : "";
+  const row = (b, i) =>
+    `<tr class="${usable(b) ? "agrow" : "muted"}" ${usable(b) ? `onclick="restorePick(${i})"` : ""}><td>${escapeHtml(restoreWhen(b.modified))}<div class="muted u-fs11">${escapeHtml(b.label || "")} · ${escapeHtml(b.where)}</div></td><td>${escapeHtml(restoreLast(b))}</td><td class="u-fs12">${entries(b)}</td><td>${!b.ok ? `<span class="chip danger">${escapeHtml(b.problem)}</span>` : b.otherBranch ? `<span class="chip warn">other branch (${escapeHtml(b.branch || "")})</span>` : '<button class="btn sm sec">Choose</button>'}</td></tr>`;
+  const last = r.log[0];
+  openModal(`<h3>${icon("arrow-counterclockwise")} Restore a backup</h3>
+    <p class="hint">The books go back to how they were in that backup. Your books as they are now are saved first, so nothing is lost for good.</p>
+    ${last ? `<p class="muted u-fs12">Last restore: ${escapeHtml(restoreWhen(last.at))}${last.name ? " · " + escapeHtml(last.name) : ""}${last.user ? " · by " + escapeHtml(last.user) : ""}${last.ok === false ? " · refused: " + escapeHtml(last.problem || "") : ""}</p>` : ""}
+    <div class="tablewrap patable">
+      <table id="rstlist">
+        <thead>
+          <tr><th>Backup made</th><th>Last entry in it</th><th>What is in it</th><th></th></tr>
+        </thead>
+        <tbody>${restoreList.map(row).join("") || '<tr><td colspan="4" class="empty">No backups yet.</td></tr>'}</tbody>
+      </table>
+    </div>
+    <div class="sb u-mt10"><button class="btn sec" onclick="restorePickFile()">${icon("folder2-open")} A backup from a USB / other folder…</button><button class="btn sec" onclick="closeModal()">Close</button>
+    </div>`);
+  document.getElementById("modal").classList.add("wide");
+}
+async function restorePickFile() {
+  const b = await call("pickBackupFile");
+  if (!b || b === true) return;
+  if (!b.ok) return toast("⚠ " + b.problem, 5000);
+  if (b.otherBranch) return toast(`⚠ This backup is of another branch (${b.branch || ""})`, 5000);
+  restoreList.push(b);
+  restorePick(restoreList.length - 1);
+}
+async function restorePick(i) {
+  const b = restoreList[i];
+  if (!b || !b.ok || b.otherBranch) return;
+  const reason = await askReason(
+    `Put back the backup made ${restoreWhen(b.modified)}?\n\nLast entry in it: ${restoreLast(b)}.\nEvery entry made after that leaves the books (it stays in the safety copy saved now).\nThe app starts again: everyone working on it must save first.\n\nWhy is it put back?`,
+    {
+      title: "Restore this backup",
+      ok: "Restore and start again",
+      placeholder: "for example: PC crashed, books damaged",
+    },
+  );
+  if (!reason) return;
+  const r = await call("restoreBackup", b.file, { reason });
+  if (!r || r === true) return;
+  openModal(`<h3>${icon("arrow-counterclockwise")} Putting the backup back…</h3>
+    <p>Your books as they were are saved as <b>${escapeHtml(r.safety)}</b>.</p>
+    <p class="hint">The app is starting again. This takes a few seconds.</p>`);
+  if (window.PM_WEB) waitForRestart();
+}
+// web version: wait until the server is back, then load the screens again
+async function waitForRestart() {
+  await new Promise((ok) => setTimeout(ok, 2500));
+  for (let i = 0; i < 90; i++) {
+    try {
+      const res = await fetch("/web/health", { cache: "no-store" });
+      if (res.ok) return location.reload();
+    } catch {
+      /* still starting */
+    }
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+  toast("⚠ The app did not start again. Start it from the desktop icon.", 8000);
 }

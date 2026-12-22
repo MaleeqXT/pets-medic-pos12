@@ -29,7 +29,7 @@ class StockLevels extends PosTool
                 $where .= ' AND p.business = ?';
                 $args[] = $business;
             }
-            foreach ($pos->rows($db, "SELECT p.id, p.code, p.name, p.category, p.unit, p.sale_price, p.cost, p.low_alert,
+            foreach ($pos->rows($db, "SELECT p.id, p.business, p.code, p.name, p.category, p.unit, p.sale_price, p.cost, p.low_alert,
                     COALESCE((SELECT SUM(qty_delta) FROM stock_moves m WHERE m.product_id = p.id), 0) AS qty
                 FROM products p WHERE {$where} ORDER BY p.name", $args) as $r) {
                 $qty = (float) $r['qty'];
@@ -37,14 +37,25 @@ class StockLevels extends PosTool
                 if (($show === 'low' && $qty > $low) || ($show === 'out' && $qty > 0)) {
                     continue;
                 }
-                $out[] = ['branch' => $code, 'code' => $r['code'], 'name' => $r['name'], 'category' => $r['category'], 'unit' => $r['unit'],
+                $out[] = ['business' => $r['business'], 'branch' => $code, 'code' => $r['code'], 'name' => $r['name'], 'category' => $r['category'], 'unit' => $r['unit'],
                     'in_stock' => round($qty, 3), 'low_level' => $low, 'status' => $qty <= 0 ? 'out' : ($qty <= $low ? 'low' : 'ok'),
                     'sale_price' => PosReader::money($r['sale_price']), 'stock_value_at_cost' => PosReader::money($qty * (float) $r['cost'])];
             }
         }
 
-        return ['found' => count($out), 'total_stock_value_at_cost' => PosReader::money(array_sum(array_column($out, 'stock_value_at_cost'))),
-            'items' => array_slice($out, 0, 300)];
+        // each business and branch apart, with its own stock value
+        $groups = [];
+        foreach ($out as $item) {
+            $key = $item['business'].'|'.$item['branch'];
+            $groups[$key] ??= ['business' => PosReader::businessName($item['business']), 'branch' => $item['branch'], 'items' => 0, 'low' => 0, 'out' => 0, 'stock_value_at_cost' => 0];
+            $groups[$key]['items']++;
+            if ($item['status'] !== 'ok') {
+                $groups[$key][$item['status']]++;
+            }
+            $groups[$key]['stock_value_at_cost'] = PosReader::money($groups[$key]['stock_value_at_cost'] + $item['stock_value_at_cost']);
+        }
+
+        return ['found' => count($out), 'by_business_and_branch' => array_values($groups), 'items' => array_slice($out, 0, 300)];
     }
 
     public function schema(JsonSchema $schema): array

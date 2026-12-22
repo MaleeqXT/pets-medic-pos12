@@ -2,11 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\HostedDashboard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class PosWebLoginController extends Controller
@@ -62,9 +62,11 @@ class PosWebLoginController extends Controller
 
         // Shared hosting (no Node): this site only receives the branches' books and serves Claude.
         if (config('pos.hosted')) {
+            // the phone page: each business and branch apart (App\Support\HostedDashboard)
             return response()->view('hosted', [
-                'branches' => DB::table('sync_branches')->orderBy('code')->get(),
+                'branches' => HostedDashboard::keys(),
                 'user' => $request->user(),
+                'd' => HostedDashboard::build($request->user(), (string) $request->query('p', 'today')),
             ])->header('Cache-Control', 'no-store');
         }
 

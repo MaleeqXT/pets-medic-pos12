@@ -24,7 +24,20 @@
         <li>sales, returns, expenses and profit</li>
         <li>day entries and stock</li>
     </ul>
-    <p>Only the branches and business this account may see. Claude cannot add, change or delete anything.</p>
+    <p>Both businesses and every branch, each kept apart. Claude cannot add, change or delete anything.</p>
+    @if (! $user->isPosAdmin())
+    <p style="color:#b42318"><b>Only the Admin login can connect Claude.</b> Claude sees both businesses and every branch. Sign out and sign in with the Admin account.</p>
+    <div class="row">
+        <form method="post" action="{{ route('passport.authorizations.deny') }}" style="flex:1;display:flex">
+            @csrf
+            @method('DELETE')
+            <input type="hidden" name="state" value="{{ $request->state }}">
+            <input type="hidden" name="client_id" value="{{ $client->getKey() }}">
+            <input type="hidden" name="auth_token" value="{{ $authToken }}">
+            <button class="no" type="submit">Back to Claude</button>
+        </form>
+    </div>
+    @else
     <div class="row">
         <form method="post" action="{{ route('passport.authorizations.deny') }}" style="flex:1;display:flex">
             @csrf
@@ -42,6 +55,7 @@
             <button class="ok" type="submit">Allow</button>
         </form>
     </div>
+    @endif
 </div>
 </body>
 </html>
