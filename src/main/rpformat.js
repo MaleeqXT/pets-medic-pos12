@@ -104,9 +104,9 @@ const CSS = `
   table.rp-page { width: 100%; border-collapse: collapse; }
   table.rp-page > tfoot > tr > td { height: 9mm; padding: 0; } /* room for the foot line on every page */
   table.rp-page > tbody > tr > td { padding: 0; }
-  .rp-foot { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 6mm; font-size: 9.5px; font-weight: 700; }
-  .rp-foot div { flex: 1; border-bottom: 1px solid #000; padding-bottom: 1mm; }
-  .rp-foot div + div { text-align: right; }
+  .rp-foot { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: 1fr auto 1fr; column-gap: 4mm; border-bottom: 1px solid #000; padding-bottom: 1mm; font-size: 9.5px; font-weight: 700; }
+  .rp-foot span { font-weight: 400; }
+  .rp-foot div:last-child { text-align: right; }
 `;
 
 const headHtml = (biz, qr) => {
@@ -117,6 +117,7 @@ const headHtml = (biz, qr) => {
     ${qr ? qrSvg(qr) : '<div></div>'}
   </div>`;
 };
+/** The foot of every page: printed time, copyright in the middle, business (owner, 2026-12-23). */
 const footHtml = (biz, now = new Date()) => {
   const h = HEAD[biz] || HEAD.khosa_traders;
   const stamp = now
@@ -130,7 +131,7 @@ const footHtml = (biz, now = new Date()) => {
       hour12: true,
     })
     .replace(' at ', ' ');
-  return `<div class="rp-foot"><div>${esc(stamp)}</div><div>${esc(h.name)}</div></div>`;
+  return `<div class="rp-foot"><div>${esc(stamp)}</div><div>Copyright © ${now.getFullYear()} <span>All rights reserved.</span></div><div>${esc(h.name)}</div></div>`;
 };
 
 function page(biz, { title, qr, body, printedAt }) {

@@ -122,15 +122,27 @@ function event(db, ctx, id, status, note = null) {
   ).run(id, nowLocal(), status, ctx.user_id ?? null, note);
 }
 
-/** The delivery boy presses Packed or Delivered. Only on his own, and in that order. */
-function step(db, ctx, id, status, riderKey) {
-  if (!STEPS.includes(status)) throw new PostingError('Unknown step');
+/** How the reason starts when the delivery boy himself cancelled. */
+const byRider = (rider) => `${rider}: `;
+
+/** The delivery boy presses Packed, Delivered (in that order) or Cancel (with the reason; the invoice
+    stays, the admin can send it again). Only on his own. */
+function step(db, ctx, id, status, riderKey, reason) {
+  if (!STEPS.includes(status) && status !== 'cancelled') throw new PostingError('Unknown step');
   return db
     .transaction(() => {
-      const d = db.prepare('SELECT rider_key FROM deliveries WHERE id = ?').get(Number(id));
+      const d = db.prepare('SELECT rider_key, rider FROM deliveries WHERE id = ?').get(Number(id));
       if (!d || !riderKey || d.rider_key !== riderKey)
         throw new PostingError('That delivery is not yours');
       const now = one(db, id);
+      if (status === 'cancelled') {
+        const why = text(reason, 200);
+        if (!why) throw new PostingError('Write why it is cancelled');
+        if (now.status === 'delivered') throw new PostingError('It is already delivered');
+        if (now.status === 'cancelled') return now;
+        event(db, ctx, now.id, 'cancelled', byRider(d.rider) + why);
+        return one(db, id);
+      }
       if (now.status === 'cancelled') throw new PostingError('This delivery was cancelled');
       if (now[status]) return now; // pressed twice: the first time counts
       if (status === 'delivered' && !now.packed) throw new PostingError('Press Packed first');
@@ -184,7 +196,7 @@ function mine(db, riderKey) {
     .map(({ rider_key, ...d }) => d);
 }
 
-/** What the delivery boys did after event `since`. Without it: only where the list stands now. */
+/** What the delivery boys did after event `since` (a cancellation only when it was theirs). Without it: only where the list stands now. */
 function news(db, since) {
   const last = db.prepare('SELECT coalesce(max(id), 0) FROM delivery_events').pluck().get();
   const from = Number(since);
@@ -193,9 +205,11 @@ function news(db, since) {
   const number = docNumbers(db);
   const rows = db
     .prepare(
-      `SELECT e.id, e.status, e.datetime, d.rider, d.customer, d.sale_id
+      `SELECT e.id, e.status, e.datetime, e.note, d.rider, d.customer, d.sale_id
        FROM delivery_events e JOIN deliveries d ON d.id = e.delivery_id
-       WHERE e.id > ? AND e.status IN ('packed', 'delivered') ORDER BY e.id DESC LIMIT 20`,
+       WHERE e.id > ? AND (e.status IN ('packed', 'delivered')
+         OR substr(e.note, 1, length(d.rider) + 2) = d.rider || ': ')
+       ORDER BY e.id DESC LIMIT 20`,
     )
     .all(from)
     .map(({ sale_id, ...e }) => ({ ...e, no: number('sales', sale_id) }));

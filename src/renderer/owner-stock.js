@@ -673,12 +673,11 @@ const SR_STATUS = [
 ];
 stockPages.report = (box) => {
   const movements = new Map();
-  function move(id, incoming, outgoing, adjusted = 0) {
-    if (!movements.has(id)) movements.set(id, { pin: 0, sout: 0, adj: 0 });
+  function move(id, incoming, outgoing) {
+    if (!movements.has(id)) movements.set(id, { pin: 0, sout: 0 });
     const totals = movements.get(id);
     totals.pin += incoming;
     totals.sout += outgoing;
-    totals.adj += adjusted;
   }
   for (const o of appData.openings) if (o.kind === "stock") move(o.productId, o.qty, 0);
   for (const purchase of appData.purchases)
@@ -686,7 +685,9 @@ stockPages.report = (box) => {
   for (const sale of appData.sales) for (const l of sale.lines) move(l.productId, 0, l.qtyBase);
   for (const visit of appData.opd)
     for (const l of visit.products || []) move(l.productId, 0, l.qtyBase);
-  for (const a of appData.adjustments) move(a.productId, 0, 0, a.delta);
+  // no column of its own (owner, 2026-12-23): found more = In, damaged or missing = Out
+  for (const a of appData.adjustments)
+    move(a.productId, Math.max(a.delta, 0), Math.max(-a.delta, 0));
   // Reversal lines already carry negative quantities.
   for (const t of appData.transfers || [])
     for (const l of t.lines)
@@ -695,8 +696,8 @@ stockPages.report = (box) => {
   const allRows = bizRows(appData.products)
     .filter((p) => !p.isService)
     .map((p) => {
-      const { pin, sout, adj } = movements.get(p.id) || { pin: 0, sout: 0, adj: 0 };
-      const expc = pin - sout + adj,
+      const { pin, sout } = movements.get(p.id) || { pin: 0, sout: 0 };
+      const expc = pin - sout,
         diff = Math.round((p.qty - expc) * 1000) / 1000;
       const status =
         Math.abs(diff) > 0.001
@@ -708,7 +709,7 @@ stockPages.report = (box) => {
               : p.qty <= lowOf(p)
                 ? "low"
                 : "ok";
-      return { p, pin, sout, adj, expc, diff, status };
+      return { p, pin, sout, expc, diff, status };
     });
   const cats = [...new Set(allRows.map((r) => r.p.category).filter(Boolean))].sort();
   if (!cats.includes(srCat)) srCat = "";
@@ -723,13 +724,12 @@ stockPages.report = (box) => {
   const mism = allRows.filter((r) => r.status === "off");
   setReport(
     "Stock report",
-    ["Code", "Product", "In", "Out", "Adj", "Expected", "On hand", "Value"],
+    ["Code", "Product", "Came in", "Went out", "Should be left", "In stock now", "Worth (Rs)"],
     rows.map((r) => [
       r.p.code,
       r.p.name,
       formatQty(r.pin),
       formatQty(r.sout),
-      formatQty(r.adj),
       formatQty(r.expc),
       formatQty(r.p.qty),
       formatNumber(r.p.qty * r.p.avgCost),
@@ -749,22 +749,22 @@ stockPages.report = (box) => {
           <div class="fld sm"><label>Status</label><select id="srst">${SR_STATUS.map(([k, l]) => `<option value="${k}" ${k === srStatus ? "selected" : ""}>${l} (${k ? allRows.filter((r) => r.status === k || (k === "low" && r.status === "out")).length : allRows.length})</option>`).join("")}</select></div>
         </div>
         <p class="muted u-mt6">Showing ${rows.length} of ${allRows.length} product(s), worth ${money(shownValue)} at cost.</p>
-        <div class="u-m-0-0-6 u-fs12"><span class="help">Expected = opening + purchases + received − sold − sent ± adjustments. Returns reduce the original quantities. </span>${mism.length ? "<b>" + mism.length + " mismatch(es) in red.</b>" : `<b>All reconciled ${icon("check-lg")}</b>`}</div>
+        <div class="u-m-0-0-6 u-fs12"><span class="help">Should be left = came in − went out. Came in = opening, purchases, received, found in a count. Went out = sold, sent, damaged or missing. Returns reduce the original quantities. </span>${mism.length ? "<b>" + mism.length + " mismatch(es) in red.</b>" : `<b>All reconciled ${icon("check-lg")}</b>`}</div>
         <div class="tablewrap">
           <table>
             <thead>
-              <tr><th>Product</th><th class="n">In</th><th class="n">Out</th><th class="n">Adj</th><th class="n">Exp.</th><th class="n">Hand</th><th class="n">Value</th><th>Status</th>
+              <tr><th>Product</th><th class="n">Came in</th><th class="n">Went out</th><th class="n">Should be left</th><th class="n">In stock now</th><th class="n">Worth (Rs)</th><th>Status</th>
               </tr>
             </thead>
             <tbody>${
               rows.length
                 ? ""
-                : '<tr><td colspan="8" class="empty">No products match these filters.</td></tr>'
+                : '<tr><td colspan="7" class="empty">No products match these filters.</td></tr>'
             }${rows
               .sort((a, b) => b.p.qty * b.p.avgCost - a.p.qty * a.p.avgCost)
               .map(
                 (r) =>
-                  `<tr><td>${escapeHtml(r.p.name)}</td><td class="n">${formatQty(r.pin)}</td><td class="n">${formatQty(r.sout)}</td><td class="n">${formatQty(r.adj)}</td><td class="n">${formatQty(r.expc)}</td><td class="n">${formatQty(r.p.qty)}</td><td class="n">${formatNumber(r.p.qty * r.p.avgCost)}</td><td>${Math.abs(r.diff) > 0.001 ? `<span class="chip danger">off ${formatNumber(r.diff)}</span>` : r.p.qty < 0 ? '<span class="chip danger">negative</span>' : r.p.qty === 0 ? '<span class="chip danger">out</span>' : r.p.qty <= lowOf(r.p) ? '<span class="chip warn">low</span>' : '<span class="chip ok">ok</span>'}</td>
+                  `<tr><td>${escapeHtml(r.p.name)}</td><td class="n">${formatQty(r.pin)}</td><td class="n">${formatQty(r.sout)}</td><td class="n">${formatQty(r.expc)}</td><td class="n">${formatQty(r.p.qty)}</td><td class="n">${formatNumber(r.p.qty * r.p.avgCost)}</td><td>${Math.abs(r.diff) > 0.001 ? `<span class="chip danger">off ${formatNumber(r.diff)}</span>` : r.p.qty < 0 ? '<span class="chip danger">negative</span>' : r.p.qty === 0 ? '<span class="chip danger">out</span>' : r.p.qty <= lowOf(r.p) ? '<span class="chip warn">low</span>' : '<span class="chip ok">ok</span>'}</td>
           </tr>`,
               )
               .join("")}</tbody>

@@ -941,6 +941,25 @@ body.office:not(.showhelp) .sb > .help:first-child + * {
 .agrow {
   cursor: pointer;
 }
+/* a customer ticked in the list, with × to take it out */
+.agchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px 3px 9px;
+  border-radius: 8px;
+  background: var(--acc2);
+  color: var(--acc);
+  font-size: 12px;
+}
+.agchip button {
+  border: 0;
+  background: none;
+  padding: 3px 5px;
+  color: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
 .link.agname {
   padding: 0;
   font-weight: 600;

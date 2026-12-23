@@ -151,6 +151,26 @@ body {
   text-overflow: ellipsis;
 }
 
+.combo-list:has(.cibox) {
+  min-width: min(330px, calc(100vw - 48px));
+}
+
+.combo-list .cibox {
+  display: inline-block;
+  margin: -7px 2px -7px -10px;
+  padding: 7px 8px 7px 10px;
+  vertical-align: middle;
+}
+
+.combo-list .cibox input {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--acc);
+  pointer-events: none;
+}
+
 .combo-list .ci.on,
 .combo-list .ci:hover {
   background: var(--sel);

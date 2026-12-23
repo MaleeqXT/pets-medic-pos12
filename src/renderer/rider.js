@@ -1,6 +1,6 @@
 "use strict";
 /* The delivery boy's own page (owner, 2026-12-23), made for a phone: the invoices sent to him with
-   customer, address, goods and message, and two buttons, Packed and Delivered. His account opens
+   customer, address, goods and message, and the buttons Packed, Delivered and Cancel. His account opens
    nothing else (src/main/access.js: profile().rider), and the server gives him only his own. */
 
 let riderRows = null,
@@ -183,6 +183,7 @@ function riderCard(d) {
       ${riderMoney(d)}
       ${riderSteps(d)}
       <button type="button" class="riderbtn ${packed ? "deliver" : "pack"}" onclick="riderStep(${d.id},'${packed ? "delivered" : "packed"}',this)">${icon(packed ? "check-circle-fill" : "box-seam-fill")} ${packed ? "Delivered" : "Packed"}</button>
+      <button type="button" class="btn sec ridercancel" onclick="riderCancel(${d.id},this)">${icon("x-circle")} Cancel</button>
     </article>`;
 }
 function riderDone(d) {
@@ -221,5 +222,25 @@ async function riderStep(id, status, button) {
   );
   riderRows = riderRows.map((x) => (x.id === id ? done : x));
   riderTab = status === "packed" ? "packed" : ""; // follow the order, then on to the next one
+  drawRider();
+}
+/** He cannot deliver it: the reason goes to the admin, who can send it again. The invoice stays. */
+async function riderCancel(id, button) {
+  const d = riderRows.find((x) => x.id === id);
+  if (!d || button.disabled) return;
+  const reason = await askReason(`${d.no}, ${d.customer}. Why can it not be delivered?`, {
+    title: "Cancel this delivery?",
+    ok: "Cancel the delivery",
+    cancel: "Go back",
+    placeholder: "e.g. the shop is closed",
+  });
+  if (!reason) return;
+  button.disabled = true;
+  const done = await call("deliveryStep", id, "cancelled", reason);
+  button.disabled = false;
+  if (!done) return loadRider();
+  toast("✓ Cancelled. The admin was told.", 3000);
+  riderRows = riderRows.map((x) => (x.id === id ? done : x));
+  riderTab = "";
   drawRider();
 }

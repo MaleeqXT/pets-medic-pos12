@@ -62,7 +62,7 @@ test('sent, packed, delivered: each step once, in order, with its time', () => {
   assert.throws(() => deliveries.step(db, CTX, id, 'packed', UMAR.key), /not yours/);
   assert.throws(() => deliveries.step(db, CTX, id, 'packed', null), /not yours/);
   assert.throws(() => deliveries.step(db, CTX, id, 'delivered', BILAL.key), /Packed first/);
-  assert.throws(() => deliveries.step(db, CTX, id, 'cancelled', BILAL.key), /Unknown step/);
+  assert.throws(() => deliveries.step(db, CTX, id, 'sent', BILAL.key), /Unknown step/);
   const packed = deliveries.step(db, CTX, id, 'packed', BILAL.key);
   assert.equal(packed.status, 'packed');
   assert.equal(deliveries.step(db, CTX, id, 'packed', BILAL.key).packed, packed.packed);
@@ -105,6 +105,36 @@ test('the times are measured from step to step', () => {
   const [d] = deliveries.list(db, { from: '2026-12-22', to: '2026-12-22' });
   assert.deepEqual([d.packSeconds, d.deliverSeconds, d.totalSeconds], [750, 3000, 3750]);
   assert.deepEqual(deliveries.mine(db, BILAL.key), []); // finished on an earlier day
+});
+
+test('the delivery boy cancels his own, with the reason, and the admin is told', () => {
+  const { db, sell } = books();
+  const sale = sell();
+  const id = deliveries.send(db, CTX, sale, BILAL, TO);
+  const start = deliveries.news(db).last;
+  const stop = (key, why) => deliveries.step(db, CTX, id, 'cancelled', key, why);
+  assert.throws(() => stop('somebody-else', 'x'), /not yours/);
+  assert.throws(() => stop(BILAL.key, '  '), /why/);
+  const d = stop(BILAL.key, 'Shop closed');
+  assert.deepEqual([d.status, d.reason], ['cancelled', `${BILAL.name}: Shop closed`]);
+  assert.equal(stop(BILAL.key, 'again').reason, d.reason); // pressed twice: the first time counts
+  assert.deepEqual(
+    deliveries.news(db, start).rows.map((r) => [r.status, r.note]),
+    [['cancelled', d.reason]],
+  );
+  // the invoice stands, and it can be sent again; the admin's own cancellation is no news to the admin
+  assert.ok(!db.prepare('SELECT 1 FROM sales WHERE reversed_of = ?').get(sale));
+  const again = deliveries.send(db, CTX, sale, BILAL, TO);
+  const now = deliveries.news(db).last;
+  deliveries.cancel(db, CTX, again, 'Not today');
+  assert.deepEqual(deliveries.news(db, now).rows, []);
+  const done = deliveries.send(db, CTX, sale, BILAL, TO);
+  deliveries.step(db, CTX, done, 'packed', BILAL.key);
+  deliveries.step(db, CTX, done, 'delivered', BILAL.key);
+  assert.throws(
+    () => deliveries.step(db, CTX, done, 'cancelled', BILAL.key, 'late'),
+    /already delivered/,
+  );
 });
 
 test('given to somebody else, cancelled, or the invoice reversed', () => {

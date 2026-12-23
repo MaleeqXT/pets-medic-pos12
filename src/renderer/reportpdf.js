@@ -120,10 +120,11 @@ function pdfSection(doc, y, text, note) {
   return y + 3 + lines.length * 4;
 }
 
-/** The foot of every page (printed time, page x of y, business), then the file. */
+/** The foot of every page (printed time and page x of y, copyright, business), then the file. */
 function pdfFinish(doc, letter) {
   const n = doc.internal.getNumberOfPages();
   const stamp = `${formatDate(today())} ${new Date().toTimeString().slice(0, 5)}`;
+  const copyright = `Copyright © ${today().slice(0, 4)} `;
   for (let i = 1; i <= n; i++) {
     doc.setPage(i);
     const W = doc.internal.pageSize.getWidth(),
@@ -132,9 +133,15 @@ function pdfFinish(doc, letter) {
       .setDrawColor(0)
       .setLineWidth(0.2)
       .line(14, H - 10, W - 14, H - 10);
-    doc.setTextColor(0).setFont("helvetica", "normal").setFontSize(8);
-    doc.text(stamp, 14, H - 6);
-    doc.text(`Page ${i} of ${n}`, W / 2, H - 6, { align: "center" });
+    doc.setTextColor(0).setFont("helvetica", "bold").setFontSize(8);
+    const bold = doc.getTextWidth(copyright);
+    doc.setFont("helvetica", "normal");
+    const rest = "All rights reserved.",
+      x = (W - bold - doc.getTextWidth(rest)) / 2;
+    doc.text(rest, x + bold, H - 6);
+    doc.setFont("helvetica", "bold").text(copyright, x, H - 6);
+    doc.setFont("helvetica", "normal");
+    doc.text(`${stamp} - Page ${i} of ${n}`, 14, H - 6);
     doc.text(pdfText(letter.name), W - 14, H - 6, { align: "right" });
   }
   return doc.output("blob");

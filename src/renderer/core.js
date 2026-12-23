@@ -235,9 +235,11 @@ document.addEventListener("keydown", (e) => {
 });
 /* ---- type-to-search lists ----
    A <select data-search> becomes a box you type into: the list narrows as you type, ↑ ↓ move,
-   Enter picks. The real <select> stays (hidden) and keeps the value, so screens read it as before. */
+   Enter picks. The real <select> stays (hidden) and keeps the value, so screens read it as before.
+   ticks = { set, change, text }: every entry also has a tick box to choose several; set holds their
+   values, change() runs after each tick, text() is what the box says while some are ticked. */
 const nativeValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
-function makeSearchable(sel) {
+function makeSearchable(sel, ticks) {
   if (sel.dataset.combo) return;
   sel.dataset.combo = "1";
   const wrap = document.createElement("div");
@@ -252,6 +254,7 @@ function makeSearchable(sel) {
   list.className = "combo-list";
   wrap.append(inp, list);
   const shown = () => {
+    if (ticks?.set.size) return ticks.text();
     const o = sel.options[sel.selectedIndex];
     return o ? o.text : "";
   };
@@ -274,7 +277,8 @@ function makeSearchable(sel) {
     hi = 0;
   const draw = (all) => {
     const q = all ? "" : inp.value.trim().toLowerCase();
-    items = [...sel.options].filter((o) => !q || o.text.toLowerCase().includes(q)).slice(0, 80);
+    items = [...sel.options].filter((o) => !q || o.text.toLowerCase().includes(q));
+    if (!ticks) items = items.slice(0, 80);
     hi = Math.max(
       0,
       items.findIndex((o) => o.value === sel.value && all),
@@ -283,7 +287,7 @@ function makeSearchable(sel) {
       ? items
           .map(
             (o, i) =>
-              `<div class="ci ${i === hi ? "on" : ""}" data-i="${i}">${escapeHtml(o.text)}</div>`,
+              `<div class="ci ${i === hi ? "on" : ""}" data-i="${i}">${ticks && o.value ? `<span class="cibox" title="Select"><input type="checkbox" tabindex="-1"${ticks.set.has(o.value) ? " checked" : ""}></span>` : ""}${escapeHtml(o.text)}</div>`,
           )
           .join("")
       : '<div class="ci muted">No match</div>';
@@ -326,16 +330,25 @@ function makeSearchable(sel) {
   });
   list.addEventListener("mousedown", (e) => {
     const d = e.target.closest("[data-i]");
-    if (d) {
-      e.preventDefault();
-      pick(items[+d.dataset.i]);
-    }
+    if (ticks) e.preventDefault(); // the list stays open while ticking and scrolling
+    if (!d) return;
+    e.preventDefault();
+    const o = items[+d.dataset.i];
+    if (!e.target.closest(".cibox")) return pick(o);
+    if (!ticks.set.delete(o.value)) ticks.set.add(o.value);
+    d.querySelector("input").checked = ticks.set.has(o.value);
+    inp.select(); // the next name can be typed at once
+    ticks.change();
   });
+  // the box shows what is chosen: it is ticked above, not by the browser
+  list.addEventListener("click", (e) => e.target.closest(".cibox") && e.preventDefault());
   inp.addEventListener("blur", () => setTimeout(close, 120));
   sync();
 }
 new MutationObserver(() =>
-  document.querySelectorAll("select[data-search]:not([data-combo])").forEach(makeSearchable),
+  document
+    .querySelectorAll("select[data-search]:not([data-combo])")
+    .forEach((sel) => makeSearchable(sel)),
 ).observe(document.documentElement, { childList: true, subtree: true });
 
 function openModal(h) {

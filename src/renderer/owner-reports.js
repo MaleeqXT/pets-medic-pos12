@@ -1897,10 +1897,42 @@ reportPages.ageing = (box) => {
      ${agBar()}</div>`;
   return agRun();
 };
+/* Customers ticked in the list that opens under "Customer" (owner, 2026-12-23): the balances below are
+   then only theirs, with one file or printout of their ledgers. agPicked holds their chKey. */
+const agPicked = new Set();
+let agChosen = []; // the rows of the ticked customers, as on the day shown
+function agDrop(key) {
+  if (key) agPicked.delete(key);
+  else agPicked.clear();
+  document.getElementById("chc").value = ""; // the box says how many are ticked
+  return agRun();
+}
+function agPickedBar(rows) {
+  const save = (how, i, l) =>
+    `<button type="button" class="btn sm" onclick="agSavePicked('${how}',this)">${icon(i)} ${l}</button>`;
+  return `<div class="ldbar" id="agpicked"><div class="ldset"><b>${rows.length} selected</b>
+    ${rows.map((r) => `<span class="agchip">${escapeHtml(r.name)}<button type="button" aria-label="Take out ${escapeHtml(r.name)}" onclick="agDrop('${escapeHtml(chKey(r))}')">${icon("x-lg")}</button></span>`).join("")}</div>
+    <div class="ldset"><b>Their ledgers</b>${save("print", "printer", "Print")}${save("pdf", "filetype-pdf", "PDF")}${save("excel", "file-earmark-spreadsheet", "Excel")}<button type="button" class="btn sm sec" onclick="agDrop()">Show all customers</button></div></div>`;
+}
+async function agSavePicked(how, button) {
+  const rows = agChosen;
+  const who = rows.length === 1 ? rows[0].name : `${rows.length} customers`;
+  button.disabled = true;
+  try {
+    await ldBooks(
+      rows.map((r) => ({ src: r.src, id: r.party_id })),
+      { side: "ar", from: "", to: agDate },
+      how,
+      `${safeName(bizName(bizF))} Ledger ${safeName(who)} ${agDate}`,
+    );
+  } finally {
+    button.disabled = false;
+  }
+}
 async function agRun() {
   const out = document.getElementById("ago");
   const request = (out.request = Symbol());
-  const R = await call("balancesAsOf", {
+  let R = await call("balancesAsOf", {
     side: ageSide,
     business: bizF || undefined,
     asOf: agDate,
@@ -1915,6 +1947,12 @@ async function agRun() {
     out.innerHTML = `<div class="hint" id="agnone">${escapeHtml(R.message)}</div>`;
     return;
   }
+  const picked = ageSide === "ar" && agPicked.size > 0;
+  if (picked) {
+    agChosen = R.rows.filter((r) => agPicked.has(chKey(r)));
+    const sum = (sign) => agChosen.reduce((a, r) => a + Math.max(sign * r.balance, 0), 0);
+    R = { ...R, rows: agChosen, totals: { owed: sum(1), advance: sum(-1) } };
+  }
   const books = R.source === "books";
   const detail = rTab === "custhist"; // there a name opens the customer's own page
   const title = `${W.whose} as on ${formatDate(R.asOf)}`;
@@ -1926,16 +1964,13 @@ async function agRun() {
     .filter((r) => r.active && Math.abs(r.balance) < 0.005)
     .filter((r) => !detail || chRows.some((x) => chKey(x) === chKey(r)))
     .sort((a, b) => a.name.localeCompare(b.name));
-  // Excel / PDF: every account, zero and advance too, with its contact details
+  // Excel / PDF: every account, zero and advance too (name and phone only: owner, 2026-12-23)
   stReport(
     title,
     [
       W.who,
       ...(R.rows.some((r) => r.self === false) ? ["Branch"] : []),
       "Phone",
-      "WhatsApp",
-      ...(ageSide === "ar" ? ["Farm"] : []),
-      "Address",
       "Balance",
       ...(books ? [...AG_BUCKETS.map((b) => b[1]), "Total days"] : []),
       W.last,
@@ -1945,9 +1980,6 @@ async function agRun() {
       r.name + (r.active ? "" : " (inactive)"),
       ...(R.rows.some((x) => x.self === false) ? [r.srcName] : []),
       r.phone,
-      r.whatsapp,
-      ...(ageSide === "ar" ? [r.farm] : []),
-      r.address,
       stNumber(r.balance),
       ...(books ? [...AG_BUCKETS.map((b) => stNumber(r[b[0]])), r.days ?? ""] : []),
       r.lastBill ? formatDate(r.lastBill) : "",
@@ -1989,8 +2021,8 @@ async function agRun() {
       <td class="agdo"><button class="btn sm" onclick="${ledgerOf(r)}">${icon("journal-text")} Ledger</button>${remind ? ` <button class="btn sm sec" title="Send a payment reminder" onclick="reminderModal('balance', ${remind})">${icon("whatsapp")} Message</button>` : ""}</td></tr>`;
   };
   out.innerHTML = `<div class="sb" style="margin:8px 0"><span class="muted">${R.rows.length} accounts · ${owing.length} ${ageSide === "ar" ? "owe" : "owed"} · ${adv.length} paid ahead · ${zero} at zero</span>
-      <div class="exp"><button class="btn sm sec" onclick='window.__x(${JSON.stringify(title)})'>${icon("download")} Excel</button><button class="btn sm sec" onclick='window.__p(${JSON.stringify(title)})'>${icon("download")} PDF</button><button class="btn sm" id="agall" onclick="statementsModal()">${icon("file-earmark-spreadsheet")} Balances + every ledger</button></div></div>
-    ${ageSide === "ar" ? `<div class="ldbar">${creditAllButtons(R.asOf)}</div>` : ""}
+      <div class="exp"><button class="btn sm sec" onclick='window.__x(${JSON.stringify(title)})'>${icon("download")} Excel</button><button class="btn sm sec" onclick='window.__p(${JSON.stringify(title)})'>${icon("download")} PDF</button>${picked ? "" : `<button class="btn sm" id="agall" onclick="statementsModal()">${icon("file-earmark-spreadsheet")} Balances + every ledger</button>`}</div></div>
+    ${picked ? agPickedBar(agChosen) : ageSide === "ar" ? `<div class="ldbar">${creditAllButtons(R.asOf)}</div>` : ""}
     ${books ? "" : `<div class="hint" id="agold">${icon("clock-history")} ${escapeHtml(R.message)} Accounts opened after that day show 0.</div>`}
     <div class="kpi-row">${
       books
@@ -2057,14 +2089,9 @@ function statementsWorkbook(B, A, W, make = reportExcel) {
   const made = `made ${formatDate(today())} ${new Date().toTimeString().slice(0, 5)}`;
   const period = `${A.from ? formatDate(A.from) : "the first entry"} to ${formatDate(A.to || today())}`;
   const books = B.source === "books";
-  const cust = ageSide === "ar";
   const balCols = [
     { h: W.who, w: 30 },
     { h: "Phone", w: 14 },
-    { h: "WhatsApp", w: 14 },
-    ...(cust ? [{ h: "Farm", w: 20 }] : []),
-    { h: "Address", w: 28 },
-    { h: "Credit limit", w: 12, t: "money" },
     { h: "Balance", w: 14, t: "money" },
     ...(books
       ? [
@@ -2080,10 +2107,6 @@ function statementsWorkbook(B, A, W, make = reportExcel) {
     v: [
       r.name + (r.active ? "" : " (inactive)"),
       r.phone,
-      r.whatsapp,
-      ...(cust ? [r.farm] : []),
-      r.address,
-      r.credit_limit ?? "",
       r.balance,
       ...(books ? [...AG_BUCKETS.map((b) => r[b[0]]), r.days ?? ""] : []),
       r.lastBill,

@@ -324,7 +324,9 @@
     const pane = freeze
       ? `<pane ySplit="${freeze}" topLeftCell="A${freeze + 1}" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A${freeze + 1}" sqref="A${freeze + 1}"/>`
       : '';
-    const footer = xmlEsc(`&L${(sh.footer || '').replace(/&/g, '&&')}&RPage &P of &N`);
+    const footer = xmlEsc(
+      `&L${(sh.footer || '').replace(/&/g, '&&')}${sh.plain ? '' : `&C&"-,Bold"Copyright © ${new Date().getFullYear()} &"-,Regular"All rights reserved.`}&RPage &P of &N`,
+    );
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
 <sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>

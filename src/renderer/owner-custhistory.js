@@ -48,11 +48,13 @@ reportPages.custhist = async (box) => {
   if (seq !== renderSeq || rTab !== "custhist") return;
   chRows = list;
   if (chCust && !chChosen()) chCust = "";
+  const here = new Set(list.map(chKey)); // ticks of the other business are dropped
+  for (const k of agPicked) if (!here.has(k)) agPicked.delete(k);
   const branchesHere = new Set(list.map((r) => r.src)).size > 1;
   box.innerHTML = `<div class="card">
       <div class="hint help">Everything one customer bought: each product with quantity and amount, month by month, and every bill. Old Retail Plus bills and the bills made in this app are shown together. Nothing here changes the books.</div>
       <div class="row">
-        <div class="fld"><label>Customer</label><select id="chc" data-search><option value="">— all customers —</option>${list.map((r) => `<option value="${escapeHtml(chKey(r))}" ${chKey(r) === String(chCust) ? "selected" : ""}>${escapeHtml(r.name + (branchesHere ? " · " + r.srcName : ""))}</option>`).join("")}</select></div>
+        <div class="fld"><label>Customer</label><select id="chc"><option value="">— all customers —</option>${list.map((r) => `<option value="${escapeHtml(chKey(r))}" ${chKey(r) === String(chCust) ? "selected" : ""}>${escapeHtml(r.name + (branchesHere ? " · " + r.srcName : ""))}</option>`).join("")}</select></div>
         <div class="fld sm chdates"><label>From (empty = start)</label><input id="chf" type="date" value="${escapeHtml(chFrom)}"></div>
         <div class="fld sm chdates"><label>To (empty = today)</label><input id="cht" type="date" value="${escapeHtml(chTo)}"></div>
         <div class="fld xs u-self-end chdates">${searchBtn("", "chgo")}</div>
@@ -61,7 +63,15 @@ reportPages.custhist = async (box) => {
       <div id="cho"></div>
     </div>`;
   const sel = document.getElementById("chc");
-  makeSearchable(sel);
+  makeSearchable(sel, {
+    set: agPicked,
+    text: () => `${agPicked.size} ${agPicked.size === 1 ? "customer" : "customers"} selected`,
+    change: () => {
+      nativeValue.set.call(sel, "");
+      chCust = "";
+      chRun();
+    },
+  });
   const run = () => {
     if (String(sel.value) !== String(chCust)) chRp = "";
     chCust = sel.value;
@@ -74,7 +84,10 @@ reportPages.custhist = async (box) => {
     }
     chRun();
   };
-  sel.onchange = run;
+  sel.onchange = () => {
+    agPicked.clear(); // a name, or all customers, was chosen instead
+    run();
+  };
   document.getElementById("chgo").onclick = run;
   chRun();
 };

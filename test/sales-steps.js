@@ -203,6 +203,12 @@ module.exports = [
     await a.click('#agnew','#pf_name');await a.click('#modal .modal-x');
     if(![...document.querySelectorAll('#agtable .agname')].find(b=>b.textContent==='Sales Test Customer'))throw Error('customer row');
     if(!document.querySelector('#agtable [onclick^=reminderModal]'))throw Error('message button');
+    a.el('#rb .combo input').dispatchEvent(new Event('focus'));const down=(x)=>x.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));
+    const ticks=[...document.querySelectorAll('#rb .combo-list .cibox')];if(!ticks.length||a.el('#rb .combo-list .ci').querySelector('input'))throw Error('tick boxes');
+    down(ticks[0]);down(ticks[1]);await a.wait('#agpicked');await sleep(300);
+    if(document.querySelectorAll('#agtable .agname').length!==2||a.el('#rb .combo-list').style.display!=='block'||document.getElementById('agall'))throw Error('two ticked');
+    a.el('#rb .combo input').blur();a.el('#rb .combo input').dispatchEvent(new Event('blur'));await sleep(250);if(a.el('#rb .combo input').value!=='2 customers selected')throw Error('box text');
+    await a.click('#agpicked .btn.sec','#agall');if(agPicked.size||a.el('#rb .combo input').value!=='— all customers —')throw Error('show all');
     if(!/\\d+ days?/.test(a.el('#agtable tbody tr').innerText))throw Error('total days');
     partyAccount(a.c);await a.wait('#altable');
     const led=(await window.db.partyLedger(a.c,{})).data, net=ldOne.r.opening+ldOne.r.taken-ldOne.r.paid;

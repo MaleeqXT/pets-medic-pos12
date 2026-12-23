@@ -149,7 +149,7 @@ async function askDelivery(party, { title, ok, none, summary = "", note = "" }) 
   });
 }
 
-/* ---- the admin is told: packed, delivered ---- */
+/* ---- the admin is told: packed, delivered, cancelled by the delivery boy ---- */
 const DELIVERY_WORDS = {
   sent: ["Sent", "warn"],
   packed: ["Packed", "info"],
@@ -195,10 +195,15 @@ function showDeliveryNews(e) {
     document.body.appendChild(box);
   }
   while (box.children.length > 3) box.firstChild.remove();
-  const what = e.status === "packed" ? "is packed" : "is delivered";
+  const [what, sign] = {
+    packed: ["is packed", "box-seam-fill"],
+    delivered: ["is delivered", "check-circle-fill"],
+    cancelled: ["was cancelled", "x-circle-fill"],
+  }[e.status];
+  const about = `${e.customer} · ${e.status === "cancelled" ? e.note : e.rider} · ${clockText(e.datetime)}`;
   const card = makeElement(`<div class="dlnew ${e.status}">
-      ${icon(e.status === "packed" ? "box-seam-fill" : "check-circle-fill")}
-      <button type="button" class="dlopen"><b>${escapeHtml(e.no)} ${what}</b><span>${escapeHtml(e.customer)} &middot; ${escapeHtml(e.rider)} &middot; ${clockText(e.datetime)}</span></button>
+      ${icon(sign)}
+      <button type="button" class="dlopen"><b>${escapeHtml(e.no)} ${what}</b><span>${escapeHtml(about)}</span></button>
       <button type="button" class="dlx" aria-label="Close">${icon("x-lg")}</button></div>`);
   card.querySelector(".dlx").onclick = () => card.remove();
   card.querySelector(".dlopen").onclick = () => {
@@ -206,7 +211,7 @@ function showDeliveryNews(e) {
     openDeliveryStatus();
   };
   box.appendChild(card);
-  notify(`${e.no} ${what}`, `${e.customer} · ${e.rider} · ${clockText(e.datetime)}`, `d${e.id}`);
+  notify(`${e.no} ${what}`, about, `d${e.id}`);
 }
 async function openDeliveryStatus() {
   if (mode === "counter") {
@@ -253,22 +258,25 @@ function deliveryCard() {
   const card = makeElement(`<div class="card" id="dlstatus">
       <div class="sb">
         <h3 class="u-m0">${icon("truck")} Deliveries</h3>
-        <button type="button" class="btn sm sec" onclick="deliveriesExcel()">${icon("file-earmark-excel")} Excel</button>
+        <div class="flex">
+          <button type="button" class="btn sm" onclick="deliveryLedger()">${icon("journal-text")} Ledger</button>
+          <button type="button" class="btn sm sec" onclick="saveDeliveries('print')">${icon("printer")} Print</button>
+          <button type="button" class="btn sm sec" onclick="saveDeliveries('pdf')">${icon("filetype-pdf")} PDF</button>
+          <button type="button" class="btn sm sec" onclick="saveDeliveries('excel')">${icon("file-earmark-excel")} Excel</button>
+        </div>
       </div>
       <div class="flex u-mt10 dlbar">
-        <button type="button" class="btn sm sec" onclick="moveDeliveryDay(-1)" aria-label="Day before" title="Day before">${icon("chevron-left")}</button>
         <label>From <input type="date" id="dlf" value="${d.from}"></label>
         <label>To <input type="date" id="dlt" value="${d.to}"></label>
-        <button type="button" class="btn sm sec" onclick="moveDeliveryDay(1)" aria-label="Day after" title="Day after">${icon("chevron-right")}</button>
         ${searchBtn("searchDeliveries()")}
         <div class="pquick" id="dlquick" role="group" aria-label="Quick periods">${DELIVERY_DAYS.map(([k, l]) => `<button type="button" data-q="${k}" onclick="showDeliveryDays(pbDates('${k}'))">${l}</button>`).join("")}</div>
       </div>
       <p class="muted u-fs12 u-m-6-0-0 help">Packing is measured from the moment the invoice is sent to the delivery boy until he presses Packed; delivering from Packed until he presses Delivered. Today's list also shows older deliveries that are still open.</p>
-      ${canNotify() && Notification.permission === "default" ? `<p class="dlask u-mt8">${icon("bell")} <span>Get a Windows notification when an order is packed or delivered, also when this page is behind another window.</span> <button type="button" class="btn sm" onclick="allowNotifications(()=>this.closest('.dlask').remove())">Turn on</button></p>` : ""}
-      <div class="flex u-mt10 dlbar">
+      <div class="flex u-mt8 dlbar">
         <label>Delivery boy <select id="dlboy" onchange="dlBoy=this.value;drawDeliveries()"><option value="">All</option></select></label>
         <label class="u-flex1">Find <input id="dlfind" type="search" placeholder="Customer, invoice number, address or product" value="${escapeHtml(dlFind)}" oninput="dlFind=this.value;drawDeliveries()"></label>
       </div>
+      ${canNotify() && Notification.permission === "default" ? `<p class="dlask u-mt8">${icon("bell")} <span>Get a Windows notification when an order is packed or delivered, also when this page is behind another window.</span> <button type="button" class="btn sm" onclick="allowNotifications(()=>this.closest('.dlask').remove())">Turn on</button></p>` : ""}
       <div id="dlout" class="u-mt10"></div>
     </div>`);
   setTimeout(loadDeliveries, 0);
@@ -296,13 +304,6 @@ function showDeliveryDays({ from, to }) {
   document.querySelector("#dlstatus .searchbtn")?.classList.remove("due");
   loadDeliveries();
 }
-/** ‹ › : one day at a time, from the day (or the end of the period) now shown. */
-function moveDeliveryDay(by) {
-  const d = deliveryDays(),
-    day = addDays(by < 0 ? d.from : d.to, by);
-  if (day > today()) return toast("That is the latest day", 2000);
-  showDeliveryDays({ from: day, to: day });
-}
 /** quiet = the refresh by itself: no message when the shop's server does not answer once. */
 async function loadDeliveries(quiet = false) {
   const out = document.getElementById("dlout");
@@ -326,7 +327,7 @@ function deliveriesFound() {
   return dlRows.filter((r) => {
     if (dlBoy && r.rider_key !== dlBoy) return false;
     const all =
-      `${r.no} ${r.customer} ${r.address} ${r.phone || ""} ${r.items.map((x) => `${x.name} ${x.code}`).join(" ")}`.toLowerCase();
+      `${r.no} ${r.customer} ${r.address} ${r.message || ""} ${r.phone || ""} ${r.items.map((x) => `${x.name} ${x.code}`).join(" ")}`.toLowerCase();
     return words.every((w) => all.includes(w));
   });
 }
@@ -371,11 +372,12 @@ function deliveriesHtml(found, now) {
   const count = (status) => found.filter((r) => r.status === status).length;
   const live = found.filter((r) => r.status !== "cancelled"),
     rows = found.filter((r) => !dlStatus || r.status === dlStatus),
-    manage = can("admin.settings"); // change the boy, cancel
+    // change the boy, cancel, send again: only drawn when a row needs it
+    acts =
+      can("admin.settings") &&
+      rows.some((r) => r.status === "sent" || r.status === "packed" || canResend(r));
   const pick = (status, label, value) =>
     `<button type="button" class="kpi dlpick" aria-pressed="${dlStatus === status}" onclick="pickDeliveryStatus('${status}')"><span class="l">${label}</span><span class="v s">${value}</span></button>`;
-  const box = (label, value) =>
-    `<div class="kpi"><div class="l">${label}</div><div class="v s">${value}</div></div>`;
   const boys = [...new Map(live.map((r) => [r.rider_key, r.rider])).entries()];
   // a step that is not done yet shows how long it has been waiting
   const step = (at, took, since, open) =>
@@ -385,9 +387,8 @@ function deliveriesHtml(found, now) {
         ? `<span class="chip warn">waiting ${tookText(secondsBetween(since, now))}</span>`
         : "–";
   return `<div class="kpi-row">${pick("", "All", found.length)}${pick("sent", "Sent, to pack", count("sent"))}${pick("packed", "Packed, on the way", count("packed"))}${pick("delivered", "Delivered", count("delivered"))}${pick("cancelled", "Cancelled", count("cancelled"))}</div>
-    <div class="kpi-row u-mt8">${box("Average packing", averageTook(live, "packSeconds"))}${box("Average delivery", averageTook(live, "deliverSeconds"))}${box("Average, whole order", averageTook(live, "totalSeconds"))}</div>
     <div class="u-ox u-mt10"><table class="dltable">
-      <thead><tr><th>Invoice</th><th>Customer</th><th>Goods</th><th>Delivery boy</th><th>Sent</th><th>Packed</th><th>Delivered</th><th>Whole order</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Invoice</th><th>Customer</th><th>Goods</th><th>Delivery boy</th><th>Sent</th><th>Packed</th><th>Delivered</th><th>Total time</th><th>Status</th>${acts ? "<th></th>" : ""}</tr></thead>
       <tbody>${
         rows
           .map((r) => {
@@ -395,7 +396,7 @@ function deliveriesHtml(found, now) {
               open = r.status === "sent" || r.status === "packed";
             return `<tr>
             <td><a href="#" onclick="deliveryDetails(${r.id});return false">${escapeHtml(r.no)}</a></td>
-            <td>${escapeHtml(r.customer)}<small class="muted">${escapeHtml(r.address || r.message || "")}</small></td>
+            <td><button type="button" class="link agname" title="The customer's ledger for these dates" onclick="deliveryCustomer(${r.id})">${escapeHtml(r.customer)}</button><small class="muted">${escapeHtml(r.address || r.message || "")}</small></td>
             <td class="dlgoods">${r.items.map((x) => `<div>${escapeHtml(x.name)} <b>${escapeHtml(UNITS.say(x.qty, x.unit))}</b></div>`).join("")}<small class="muted">${money(r.total)}</small></td>
             <td>${escapeHtml(r.rider)}</td>
             <td>${clockText(r.sent)}<small class="muted">${formatDate(r.sent)}</small></td>
@@ -403,7 +404,7 @@ function deliveriesHtml(found, now) {
             <td>${step(r.delivered, r.deliverSeconds, r.packed, r.status === "packed")}</td>
             <td>${tookText(r.totalSeconds) || "–"}</td>
             <td><span class="chip ${cls}">${word}</span>${r.reason ? `<small class="muted">${escapeHtml(r.reason)}</small>` : ""}</td>
-            <td class="u-nowrap">${!manage ? "" : open ? `<button type="button" class="btn sm sec" onclick="moveDelivery(${r.id})">Change boy</button> <button type="button" class="btn sm sec" onclick="cancelDeliveryAsk(${r.id})">Cancel</button>` : canResend(r) ? `<button type="button" class="btn sm sec" onclick="moveDelivery(${r.id})">Send again</button>` : ""}</td>
+            ${!acts ? "" : `<td class="u-nowrap">${open ? `<button type="button" class="btn sm sec" onclick="moveDelivery(${r.id})">Change boy</button> <button type="button" class="btn sm sec" onclick="cancelDeliveryAsk(${r.id})">Cancel</button>` : canResend(r) ? `<button type="button" class="btn sm sec" onclick="moveDelivery(${r.id})">Send again</button>` : ""}</td>`}
           </tr>`;
           })
           .join("") || '<tr><td colspan="10" class="empty">None with this status or name.</td></tr>'
@@ -411,11 +412,11 @@ function deliveriesHtml(found, now) {
     ${
       boys.length
         ? `<h3 class="u-mt12">Each delivery boy</h3>
-    <div class="u-ox"><table><thead><tr><th>Delivery boy</th><th class="r">Orders</th><th class="r">Delivered</th><th class="r">Average packing</th><th class="r">Average delivery</th><th class="r">Whole order</th></tr></thead>
+    <div class="u-ox"><table class="dlboys"><thead><tr><th>Delivery boy</th><th class="n">Orders</th><th class="n">Delivered</th><th class="n">Average packing</th><th class="n">Average delivery</th><th class="n">Total time</th></tr></thead>
       <tbody>${boys
         .map(([key, name]) => {
           const his = live.filter((r) => r.rider_key === key);
-          return `<tr><td><b>${escapeHtml(name)}</b></td><td class="r">${his.length}</td><td class="r">${his.filter((r) => r.delivered).length}</td><td class="r">${averageTook(his, "packSeconds")}</td><td class="r">${averageTook(his, "deliverSeconds")}</td><td class="r">${averageTook(his, "totalSeconds")}</td></tr>`;
+          return `<tr><td><b>${escapeHtml(name)}</b></td><td class="n">${his.length}</td><td class="n">${his.filter((r) => r.delivered).length}</td><td class="n">${averageTook(his, "packSeconds")}</td><td class="n">${averageTook(his, "deliverSeconds")}</td><td class="n">${averageTook(his, "totalSeconds")}</td></tr>`;
         })
         .join("")}</tbody></table></div>`
         : ""
@@ -431,6 +432,70 @@ function deliveryDetails(id) {
     ${deliveryItems(d)}
     <p class="sb u-m0"><span>Invoice total</span><b>${money(d.total)}</b></p>
     <p class="muted u-mt8">${escapeHtml(d.rider)} &middot; sent ${clockText(d.sent)}${d.packed ? `, packed ${clockText(d.packed)} (${tookText(d.packSeconds)})` : ""}${d.delivered ? `, delivered ${clockText(d.delivered)} (${tookText(d.deliverSeconds)})` : ""}${d.reason ? `<br>Cancelled: ${escapeHtml(d.reason)}` : ""}</p>`);
+}
+/** The customer's own ledger for the dates on the page; it prints and saves from there. */
+function deliveryCustomer(id) {
+  const d = dlRows.find((r) => r.id === id),
+    { from, to } = deliveryDays();
+  const customer = appData.sales.find((s) => s.id === d.sale_id)?.customerId;
+  if (customer) partyLedgerModal(customer, from, to);
+}
+/* Delivery ledger (owner, 2026-12-23): the deliveries shown on the page, from date to date, on the
+   ledger template: look at it, print it, save it. */
+function deliveryLedgerDoc(rows) {
+  const { from, to } = deliveryDays();
+  const live = rows.filter((r) => r.status !== "cancelled");
+  const boys = [...new Map(rows.map((r) => [r.rider_key, r.rider])).entries()];
+  const time = (at, took) =>
+    at ? `${clockText(at)}${took == null ? "" : `<div class="tm">${tookText(took)}</div>`}` : "–";
+  const line = (his, name, cls = "") =>
+    `<tr${cls}><td>${name}</td><td class="n">${his.length}</td><td class="n">${his.filter((r) => r.delivered).length}</td><td class="n">${averageTook(his, "packSeconds")}</td><td class="n">${averageTook(his, "deliverSeconds")}</td><td class="n">${averageTook(his, "totalSeconds")}</td><td class="n">${formatNumber(his.reduce((a, r) => a + r.total, 0))}</td></tr>`;
+  return `${docHeader("Delivery ledger", from === to ? formatDate(from) : `${formatDate(from)} to ${formatDate(to)}`)}
+    <table><thead><tr><th>Sent</th><th>Invoice</th><th>Customer</th><th>Goods</th><th>Delivery boy</th><th>Packed</th><th>Delivered</th><th>Status</th><th class="n">Amount</th></tr></thead>
+    <tbody>${[...rows]
+      .reverse()
+      .map(
+        (r) =>
+          `<tr><td class="u-nowrap">${formatDate(r.sent)}<div class="tm">${clockText(r.sent)}</div></td><td class="u-nowrap">${escapeHtml(r.no)}</td><td>${escapeHtml(r.customer)}${r.address || r.message ? `<div class="tm">${escapeHtml(r.address || r.message)}</div>` : ""}</td><td>${r.items.map((x) => `<div>${escapeHtml(x.name)}: ${escapeHtml(UNITS.say(x.qty, x.unit))}</div>`).join("")}</td><td>${escapeHtml(r.rider)}</td><td class="u-nowrap">${time(r.packed, r.packSeconds)}</td><td class="u-nowrap">${time(r.delivered, r.deliverSeconds)}</td><td>${DELIVERY_WORDS[r.status][0]}</td><td class="n">${formatNumber(r.total)}</td></tr>`,
+      )
+      .join("")}
+    <tr class="tot"><td colspan="8">Total, ${live.length} ${live.length === 1 ? "delivery" : "deliveries"}${live.length < rows.length ? " (cancelled ones not counted)" : ""}</td><td class="n">${formatNumber(live.reduce((a, r) => a + r.total, 0))}</td></tr></tbody></table>
+    ${
+      live.length
+        ? `<h4>Each delivery boy</h4>
+    <table><thead><tr><th>Delivery boy</th><th class="n">Orders</th><th class="n">Delivered</th><th class="n">Average packing</th><th class="n">Average delivery</th><th class="n">Total time</th><th class="n">Amount</th></tr></thead>
+    <tbody>${boys
+      .map(([key, name]) => [live.filter((r) => r.rider_key === key), name])
+      .filter(([his]) => his.length)
+      .map(([his, name]) => line(his, escapeHtml(name)))
+      .join("")}</tbody></table>`
+        : ""
+    }${docFooter()}`;
+}
+function deliveryLedger() {
+  const rows = deliveriesShown();
+  if (!rows.length) return toast("No deliveries on these dates");
+  openModal(
+    `<h3>${icon("journal-text")} Delivery ledger</h3><div id="dldoc"></div>
+    <div class="dlbtns u-mt12">
+      <button type="button" class="btn sec" onclick="saveDeliveries('excel')">${icon("file-earmark-excel")} Excel</button>
+      <button type="button" class="btn sec" onclick="saveDeliveries('pdf')">${icon("filetype-pdf")} PDF</button>
+      <button type="button" class="btn" onclick="saveDeliveries('print')">${icon("printer")} Print</button>
+    </div>`,
+  );
+  document.getElementById("modal").classList.add("wide");
+  showDoc(document.getElementById("dldoc"), deliveryLedgerDoc(rows));
+}
+/** how = print | pdf | excel: the deliveries shown (dates, delivery boy, status, Find). */
+async function saveDeliveries(how) {
+  const rows = deliveriesShown(),
+    { from, to } = deliveryDays();
+  if (!rows.length) return toast("No deliveries on these dates");
+  if (how === "excel") return deliveriesExcel();
+  const name = `Delivery ledger ${from}${from === to ? "" : ` to ${to}`}`,
+    body = deliveryLedgerDoc(rows);
+  if (how === "pdf") return saveDocPdf(body, name, "khosa_traders");
+  if (await call("printDoc", docPrintPage(body, name, "khosa_traders"))) toast("🖨 Sent to printer");
 }
 async function moveDelivery(id) {
   const d = dlRows.find((r) => r.id === id);

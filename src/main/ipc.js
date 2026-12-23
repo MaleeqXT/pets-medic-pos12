@@ -496,13 +496,14 @@ function registerIpc(
     now: nowLocal(),
     rows: deliveries.mine(books(), signedInUser.web?.posKey),
   }));
-  handle('db:deliveryStep', (id, status) =>
+  handle('db:deliveryStep', (id, status, reason) =>
     deliveries.step(
       db,
       { ...ctx(), user_id: signedInUser.id },
       id,
       status,
       signedInUser.web?.posKey,
+      reason,
     ),
   );
   handle('db:userAccess', async (action, id, body) => {

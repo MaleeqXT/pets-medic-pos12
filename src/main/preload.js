@@ -131,10 +131,10 @@ contextBridge.exposeInMainWorld('db', {
   deliveryRiders: call('db:deliveryRiders'), // (customer id) → { riders, last }: delivery boys, and where this customer's goods went last
   sendDelivery: call('db:sendDelivery'), // (sale id, { rider, address, phone, message }) gives an invoice to a (new) delivery boy
   deliveries: call('db:deliveries'), // ({ from, to }) admin: every delivery with its times
-  deliveryNews: call('db:deliveryNews'), // (since) → { last, rows }: packed / delivered after that
+  deliveryNews: call('db:deliveryNews'), // (since) → { last, rows }: packed / delivered / cancelled by the delivery boy after that
   cancelDelivery: call('db:cancelDelivery'), // (id, reason) admin
   myDeliveries: call('db:myDeliveries'), // () → the signed-in delivery boy's own
-  deliveryStep: call('db:deliveryStep'), // (id, 'packed' | 'delivered')
+  deliveryStep: call('db:deliveryStep'), // (id, 'packed' | 'delivered' | 'cancelled', reason when cancelled)
   savePet: call('db:savePet'),
   saveProductSheet: call('db:saveProductSheet'),
   productChanges: call('db:productChanges'),

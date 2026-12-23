@@ -453,6 +453,18 @@ body.rider #view {
   outline-offset: 2px;
 }
 
+.ridercancel {
+  width: 100%;
+  margin-top: 8px;
+  min-height: 44px;
+  color: var(--danger);
+}
+.dlnew.cancelled {
+  border-left-color: var(--danger);
+}
+.dlnew.cancelled > .bi {
+  color: var(--danger);
+}
 .riderdone {
   margin-bottom: 10px;
   border-radius: 12px;
@@ -582,16 +594,26 @@ body.rider #toast {
   flex-wrap: wrap;
   gap: 8px;
 }
+.dlbar label {
+  display: grid;
+  gap: 3px;
+}
+.dlbar input,
+.dlbar select,
+.dlbar .searchbtn,
+.dlbar .pquick button {
+  height: 34px;
+  margin: 0;
+}
 .dlbar .pquick {
-  align-self: center;
+  align-items: center;
 }
 #dlfind {
   width: 100%;
-  max-width: 380px;
-  display: block;
+  max-width: 420px;
 }
 #dlboy {
-  min-width: 150px;
+  width: 190px;
 }
 .dlpick {
   font: inherit;
@@ -618,6 +640,20 @@ body.rider #toast {
 .dltable td:first-child a,
 .dltable td .chip {
   white-space: nowrap;
+}
+.dltable a {
+  color: var(--acc);
+  font-weight: 600;
+}
+.dltable td {
+  vertical-align: top;
+}
+.dlboys th,
+.dlboys td {
+  width: 15%;
+}
+.dlboys th:first-child {
+  width: 25%;
 }
 @media (min-width: 900px) {
   .dltable td:nth-child(n + 5):nth-child(-n + 8) {
