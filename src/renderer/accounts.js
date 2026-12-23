@@ -76,6 +76,8 @@ function accountsScreen(v) {
     drawAccounts();
   };
   drawAccounts();
+  // what these accounts owe in another branch's books
+  loadAway(() => document.getElementById("acl") && drawAccounts());
   setTimeout(() => q.focus(), 50);
   // how long each balance has been unpaid (the old "Who owes" list), filled in when it arrives
   if (tabs && acKind === "customer") {
@@ -115,8 +117,10 @@ function drawAccounts() {
   const list = all
     .filter((p) => !s || p.name.toLowerCase().includes(s) || (p.phone || "").includes(s))
     .filter((p) => !recoveryInAccounts() || s || !acClass || abc.cls.get(p.id) === acClass)
-    .sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
-  const total = list.reduce((a, p) => a + p.balance, 0);
+    .sort((a, b) => owedAll(b) - owedAll(a) || a.name.localeCompare(b.name));
+  const total = list.reduce((a, p) => a + owedAll(p), 0);
+  // one large advance must not hide what the others owe
+  const ahead = list.reduce((a, p) => a + Math.max(0, -owedAll(p)), 0);
   const who = acKind === "customer" ? "owes us" : "we owe";
   const box = document.getElementById("acl");
   if (!list.length) {
@@ -139,7 +143,15 @@ function drawAccounts() {
         '">profile incomplete</span>'
       : "";
   const bal = (p) =>
-    `<td class="n b ${p.balance < 0 ? "neg" : ""}">${formatNumber(p.balance)}${p.balance < 0 ? ' <span class="chip warn">advance</span>' : ""}</td>`;
+    `<td class="n b ${owedAll(p) < 0 ? "neg" : ""}">${formatNumber(owedAll(p))}${owedAll(p) < 0 ? ' <span class="chip warn">advance</span>' : ""}${
+      awayOf(p).some((r) => Math.abs(r.balance) >= 0.5)
+        ? `<div class="muted u-fs11">${escapeHtml(
+            awayOf(p)
+              .map((r) => r.srcName)
+              .join(", "),
+          )}</div>`
+        : ""
+    }</td>`;
   // merged (Khosa Traders): the row opens the account's page, where the payment, statement,
   // order, profile and reminder are. Elsewhere: the links stay on the row.
   const row = (p) =>
@@ -156,7 +168,14 @@ function drawAccounts() {
   const strip = merged
     ? `<div class="abcstrip" id="abcstrip"><button class="${acClass && !s ? "" : "on"}" data-c="" onclick="acClass='';drawAccounts()" title="Every account, whatever its class"><b>All ${all.length}</b><span>${money(abc.total)}</span></button>${["A", "B", "C"].map((c) => `<button class="${acClass === c && !s ? "on" : ""}" data-c="${c}" onclick="acClass=acClass==='${c}'?'':'${c}';drawAccounts()" title="${ABC_TIP[c]}"><span class="abc ${c}">${c}</span><b>${abc.sums[c].n} account(s)</b><span>${money(abc.sums[c].amount)} · ${classShare(c)}%</span></button>`).join("")}<span class="muted">${cust ? `A = the few accounts holding ${abcLim().abcA}% of what is owed: follow these first. B = the next ${abcLim().abcB - abcLim().abcA}%. C = many small balances.` : `A = the suppliers we owe the most (${abcLim().abcA}%). B = the next ${abcLim().abcB - abcLim().abcA}%. C = small balances.`}</span></div>`
     : "";
-  box.innerHTML = `${strip}<div class="sb"><span class="muted u-fs12">${list.length} account(s)${merged && s ? " found in all classes" : acClass && merged ? " in class " + acClass : ""}${merged ? " · highest balance first · click a name to open the account" : ""}</span><span class="b">Total ${who}: ${money(total)}</span>
+  const listName = `${cust ? "Customer" : "Supplier"} balances`;
+  stReport(
+    listName,
+    ["Name", "Phone", "Address", `Balance (${who})`],
+    list.map((p) => [p.name, p.whatsapp || p.phone || "", p.address || "", owedAll(p)]),
+    `${bizName(shownBusiness())} · ${formatDate(today())} · ${list.length} accounts · total ${stNumber(total)}`,
+  );
+  box.innerHTML = `${strip}<div class="sb u-mb8"><span></span>${expBar(listName)}</div><div class="sb"><span class="muted u-fs12">${list.length} account(s)${merged && s ? " found in all classes" : acClass && merged ? " in class " + acClass : ""}${merged ? " · highest balance first · click a name to open the account" : ""}</span><span class="b">Total ${who}: ${money(total + ahead)}${ahead >= 0.5 ? ` · paid ahead ${money(ahead)}` : ""}</span>
     </div>
     <div class="tablewrap u-mt6">
       <table>
@@ -220,7 +239,7 @@ function drawOpenOrders() {
               const items = o.lines
                 .map((l) => `${escapeHtml(prod(l.productId)?.name || "?")} × ${formatQty(l.qty)}`)
                 .join(", ");
-              return `<tr><td>#${o.id}<br><span class="muted">${escapeHtml(formatDate(o.date))}</span></td><td>${escapeHtml(party(o.partyId)?.name || "")}</td><td class="u-fs12">${items}${o.note ? '<br><span class="muted">' + escapeHtml(o.note) + "</span>" : ""}</td><td class="n">${tot ? formatNumber(tot) : ""}</td>
+              return `<tr><td class="u-nowrap">${escapeHtml(o.no)}<br><span class="muted">${escapeHtml(formatDate(o.date))}</span></td><td>${escapeHtml(party(o.partyId)?.name || "")}</td><td class="u-fs12">${items}${o.note ? '<br><span class="muted">' + escapeHtml(o.note) + "</span>" : ""}</td><td class="n">${tot ? formatNumber(tot) : ""}</td>
               <td class="u-nowrap"><button class="btn sm" onclick="orderToBill(${o.id})">Make invoice</button> <button class="link" onclick="cancelOrder(${o.id})">cancel</button> <button class="rcpt" title="Show and print the order" onclick="previewReceipt('orders',${o.id})">${RCPT}</button></td></tr>`;
             })
             .join("")}</tbody>
@@ -245,7 +264,10 @@ async function saveBillAsOrder() {
     return;
   }
   if (bill.orderId) {
-    toast(`This is already order #${bill.orderId}. Save the invoice or clear the draft.`, 3500);
+    toast(
+      `This is already order ${recNo("orders", bill.orderId)}. Save the invoice or clear the draft.`,
+      3500,
+    );
     return;
   }
   saving = true;
@@ -258,7 +280,7 @@ async function saveBillAsOrder() {
   saving = false;
   if (!id) return;
   bill = null;
-  toast(`✓ Order #${id} noted — no stock or money moved`, 3500);
+  toast(`✓ Order ${newNo("orders", id, { kind: "sale" })} noted — no stock or money moved`, 3500);
   await refresh();
   render();
   if (appData.settings.receipt.autoPrint) printReceipt("orders", id);
@@ -307,10 +329,10 @@ function ordersScreen(v) {
       .join(", ");
     const acts =
       o.status !== "open"
-        ? `<span class="chip ${o.status === "done" ? "ok" : ""}">${escapeHtml(o.status)}${o.doneRef ? " → " + escapeHtml(o.doneRef) : ""}</span>${o.statusNote ? ' <span class="muted">' + escapeHtml(o.statusNote) + "</span>" : ""}`
+        ? `<span class="chip ${o.status === "done" ? "ok" : ""}">${escapeHtml(o.status)}${o.doneRef ? " → " + escapeHtml(doneRefText(o.doneRef)) : ""}</span>${o.statusNote ? ' <span class="muted">' + escapeHtml(o.statusNote) + "</span>" : ""}`
         : `${o.kind === "sale" ? `<button class="link" onclick="orderToBill(${o.id})">make bill</button>` : `<button class="link" onclick="orderReceived(${o.id})">received</button>`}
          <button class="link" onclick="cancelOrder(${o.id})">cancel</button>`;
-    return `<tr><td>#${o.id}<br><span class="muted">${escapeHtml(formatDate(o.date))}</span></td><td>${escapeHtml(party(o.partyId)?.name || "")}</td><td class="u-fs12">${items}${o.note ? '<br><span class="muted">' + escapeHtml(o.note) + "</span>" : ""}</td>
+    return `<tr><td class="u-nowrap">${escapeHtml(o.no)}<br><span class="muted">${escapeHtml(formatDate(o.date))}</span></td><td>${escapeHtml(party(o.partyId)?.name || "")}</td><td class="u-fs12">${items}${o.note ? '<br><span class="muted">' + escapeHtml(o.note) + "</span>" : ""}</td>
       <td class="n">${tot ? formatNumber(tot) : ""}</td><td class="u-nowrap">${acts} <button class="rcpt" title="Show and print the receipt" onclick="previewReceipt('orders',${o.id})">${RCPT}</button></td>
       </tr>`;
   };
@@ -457,8 +479,8 @@ async function saveOrder() {
   saving = false;
   if (!id) return;
   closeModal();
+  toast(`✓ Order ${newNo("orders", id, { kind: ordDraft.kind })} saved`, 3000);
   ordDraft = null;
-  toast(`✓ Order #${id} saved`);
   cSub = ordersOnSale() && ordKind === "sale" ? "sale" : "orders";
   await refresh();
   render();
@@ -489,12 +511,12 @@ async function orderToBill(id) {
   };
   cSub = "sale";
   render();
-  toast(`Order #${id} loaded — check the items and payment, then Save`, 3500);
+  toast(`Order ${o.no} loaded — check the items and payment, then Save`, 3500);
 }
 async function orderReceived(id) {
   if (
     !(await askConfirm(
-      `Mark order #${id} as received? (The owner enters the purchase invoice for the stock and payable.)`,
+      `Mark order ${recNo("orders", id)} as received? (The owner enters the purchase invoice for the stock and payable.)`,
     ))
   )
     return;
@@ -505,7 +527,7 @@ async function orderReceived(id) {
   }
 }
 function cancelOrder(id) {
-  openModal(`<h3>Cancel order #${id}</h3>
+  openModal(`<h3>Cancel order ${escapeHtml(recNo("orders", id))}</h3>
     <div class="row">
       <div class="fld"><label>Reason (required)</label><input id="ocr"></div>
     </div>
@@ -634,7 +656,7 @@ function vouchersScreen(v) {
       .map(
         (
           x,
-        ) => `<tr${revStyle(x)}><td>${escapeHtml(x.time)}</td><td><span class="chip">${VOUCHER_LABEL[x.kind]} #${x.isReversal ? x.refId : x.id}</span>${x.business !== shownBusiness() ? ' <span class="chip warn">from ' + escapeHtml(bizName(x.business)) + "</span>" : ""}</td>
+        ) => `<tr${revStyle(x)}><td>${escapeHtml(x.time)}</td><td><span class="chip">${VOUCHER_LABEL[x.kind]}</span> ${escapeHtml(x.isReversal ? x.refNo : x.no)}${x.business !== shownBusiness() ? ' <span class="chip warn">from ' + escapeHtml(bizName(x.business)) + "</span>" : ""}</td>
       <td>${escapeHtml(voucherText(x))}${x.isReversal ? " — reversed: " + escapeHtml(x.note) : ""}</td><td class="n">${formatNumber(x.amount)}</td>
       <td class="u-nowrap">${x.business === shownBusiness() ? revCell("vouchers", x, VOUCHER_LABEL[x.kind]) : ""} ${printLink("vouchers", x)}</td>
           </tr>`,
@@ -697,7 +719,7 @@ async function saveVoucher(kind) {
   const id = await call("post", "voucher", p);
   saving = false;
   if (!id) return;
-  toast(`✓ ${VOUCHER_LABEL[kind]} saved`);
+  toast(`✓ ${VOUCHER_LABEL[kind]} ${newNo("vouchers", id, { kind })} saved`, 2500);
   await refresh();
   render();
   if (kind === "cashout" || appData.settings.receipt.autoPrint) printReceipt("vouchers", id);
@@ -727,7 +749,7 @@ function transfersScreen(v) {
   v.appendChild(
     makeElement(`<div class="scr">
         <div class="scrh">
-          <h2>${icon("truck")} Send stock from ${escapeHtml(appData.meta.branch)}</h2>
+          <h2>${icon("truck")} Send stock from ${escapeHtml(placeName())}</h2>
       <button class="btn sec" onclick="receiveTransfer()">${icon("folder2-open")} Receive stock from a branch</button>
         </div>
         ${step(1, "Which branch gets the stock?")}

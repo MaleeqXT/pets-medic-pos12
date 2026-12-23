@@ -9,6 +9,7 @@ module.exports = [
     window.fin = {
       el(s) {const e=document.querySelector(s); if(!e) throw Error('Missing '+s); return e;},
       async wait(s) {
+        for(let i=0;i<150&&callsWaiting;i++)await sleep(40);
         for(let i=0;i<100;i++){if(document.querySelector(s))return this.el(s); await sleep(40);}
         throw Error('Timed out '+s+' '+document.querySelector('#rb')?.innerText.slice(-120));
       },
@@ -22,7 +23,7 @@ module.exports = [
           for(const b of this.el(s).querySelectorAll('button')) b.click();
           if(files.length!==2 || !files[0].name.endsWith('.xlsx') || !files[1].name.endsWith('.pdf')) throw Error('Missing export '+s);
           const wb=XLSX.read(files[0].data,{type:'array'});
-          const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1});
+          const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames.find(n=>n!=='Sales summary')],{header:1});
           if(rows.length<3 || await files[1].data.slice(0,4).text()!=='%PDF') throw Error('Invalid files');
           return rows;
         } finally {saveFile=original;}
@@ -76,7 +77,7 @@ module.exports = [
       if(fin.el('#rb .dstep input').value!==addDays(today(),-1)) throw Error(k+' previous');
       await fin.click('#rb [aria-label="Day after"]');
       fin.input('#rb .dstep input',addDays(today(),-2),'change'); await fin.wait('#rb .exp');
-      await fin.click('#rb .dtoday'); await fin.click('#rb .st-refresh'); await fin.exports();
+      await fin.click('#rb .dtoday'); await fin.click('#rb .searchbtn'); await fin.exports();
       if(k==='bs' && !document.querySelector('#bso .chip.ok')) throw Error('balance sheet');
       if(k==='tb'){
         const row=_reportData['Trial balance'].rows.at(-1);

@@ -87,6 +87,32 @@ class BooksSyncTest extends TestCase
         $this->assertDatabaseHas('ledger', ['id' => 1, 'debit' => 999, 'note' => 'other']);
     }
 
+    /** The compare at every start writes only what differs, so signing in does not wait for it. */
+    public function test_rows_that_are_the_same_are_not_written_again(): void
+    {
+        $this->pos->exec("CREATE TABLE visits (doctor TEXT, day TEXT, fee REAL, PRIMARY KEY (doctor, day));
+            INSERT INTO visits VALUES ('Khan', '1', 5), ('Khan', '2', 6.25), ('Ali', '1', 0)");
+        $this->copy(['full' => true])->assertOk();
+        $written = [];
+        DB::listen(function ($query) use (&$written): void {
+            if (preg_match('/^insert into .(parties|ledger|visits|pos_users|settings)/i', $query->sql, $m)) {
+                $written[] = $m[1];
+            }
+        });
+        $this->copy(['full' => true])->assertOk()->assertJsonPath('saved.visits', 3);
+        $this->assertSame([], $written);
+
+        // changed by hand in phpMyAdmin (letters, an amount, a missing row): put right again
+        DB::table('parties')->where('id', 1)->update(['name' => 'ALI']);
+        DB::table('ledger')->where('id', 2)->update(['debit' => 200.01]);
+        DB::table('visits')->where(['doctor' => 'Khan', 'day' => '2'])->delete();
+        $this->copy(['full' => true])->assertOk();
+        $this->assertDatabaseHas('parties', ['id' => 1, 'name' => 'Ali']);
+        $this->assertDatabaseHas('ledger', ['id' => 2, 'debit' => 200]);
+        $this->assertDatabaseHas('visits', ['doctor' => 'Khan', 'day' => '2', 'fee' => 6.25]);
+        $this->assertSame(['ledger', 'parties', 'visits'], $written);
+    }
+
     public function test_practice_books_go_to_their_own_database(): void
     {
         config(['database.connections.pos_practice' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']]);

@@ -75,7 +75,7 @@ test('a counter delivery changes nothing until the owner approves it with costs'
   const pu = s.db.prepare('SELECT * FROM purchases WHERE id = ?').get(pid);
   assert.equal(pu.total, 9 * 2500 + 24 * 300);
   assert.equal(pu.supplier_id, s.sup);
-  assert.match(pu.note, /counter #1.*VS-881/);
+  assert.match(pu.note, /counter GRN-B1-000001.*VS-881/);
   const r = s.db.prepare('SELECT * FROM stock_receipts WHERE id = ?').get(id);
   assert.equal(r.status, 'approved');
   assert.equal(r.purchase_id, pid);

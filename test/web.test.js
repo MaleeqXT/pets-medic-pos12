@@ -28,6 +28,14 @@ async function startServer(t, env = {}) {
       sessions.delete(token);
       return res.writeHead(204).end();
     }
+    if (req.url === '/pos/riders')
+      return res.writeHead(200, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          riders: [...sessions.values()]
+            .filter((a) => a.role === 'Delivery boy')
+            .map((a) => ({ key: a.posKey, name: a.name, username: a.username })),
+        }),
+      );
     if (req.url !== '/pos/session') {
       const ok =
         req.headers['x-csrf-token'] === token && account.permissions.includes('users.view');
@@ -292,13 +300,15 @@ test('the app runs in a browser: pages, sign-in, workspaces and downloads', asyn
     (await a('activity', {})).data.some((r) => r.action === 'User deleted' && r.who === 'Owner'),
   );
 
-  // A changed role counts from the next request; someone who only manages users sees no books.
+  // A role changed in the app counts from the next request; someone who only manages users sees no books.
   sessions.set('cashier-test-session', { ...CASHIER, role: 'HR', permissions: ['users.view'] });
+  await a('userAccess', 'updateUser', 7, { name: 'Test cashier' });
   assert.equal((await b('post', 'expense', {})).code, 'FORBIDDEN');
   const hr = (await b('state')).data;
   assert.deepEqual([hr.meta.workspace, hr.meta.office], ['office', false]);
   assert.ok(hr.products.every((p) => p.avgCost === undefined));
   sessions.set('cashier-test-session', { ...CASHIER, permissions: [] });
+  await a('userAccess', 'updateUser', 7, { name: 'Test cashier' });
   assert.equal((await b('state')).code, 'AUTH_REQUIRED');
   assert.match((await b('authStatus')).data.loginError, /no access/);
   assert.equal((await fetch(downloadUrl, { headers: { cookie: b.cookie() } })).status, 404);
@@ -517,4 +527,99 @@ test('the browser reserves a WhatsApp tab during the click and reports blocked p
   window.open = () => null;
   assert.match((await window.db.openWhatsApp('03000000000', 'POS test')).error, /Allow pop-ups/);
   assert.equal(requests, 1);
+});
+
+test('an invoice goes to a delivery boy, who sees only his own page', async (t) => {
+  const { sessions } = await startServer(t);
+  const rider = (n) => ({
+    posUserId: null,
+    posKey: `0b0f7a0e-6f0e-4c1c-9b53-${String(n).repeat(12)}`,
+    name: `Rider ${n}`,
+    username: `rider${n}`,
+    role: 'Delivery boy',
+    permissions: defaultRoles['Delivery boy'].permissions,
+    business: 'khosa_traders',
+  });
+  const people = { boss: ADMIN, one: rider(7), two: rider(8) };
+  const as = {};
+  for (const [token, account] of Object.entries(people)) {
+    sessions.set(token, account);
+    as[token] = browser();
+    as[token].authenticate(token);
+  }
+  assert.equal((await as.one('authStatus')).data.rider, true);
+  assert.equal((await as.boss('authStatus')).data.rider, false);
+  const need = async (r) => {
+    const x = await r;
+    assert.ok(x.ok, x.error);
+    return x.data;
+  };
+
+  await need(as.boss('setWorkspace', 'office'));
+  const id = (x) => Number(x?.id ?? x);
+  const product = id(
+    await need(
+      as.boss('saveProduct', {
+        code: 'DL1',
+        name: 'Vaccine',
+        unit: 'VIAL',
+        sale_price: 900,
+        business: 'khosa_traders',
+      }),
+    ),
+  );
+  const farm = id(
+    await need(
+      as.boss('saveParty', {
+        type: 'customer',
+        business: 'khosa_traders',
+        name: 'Malik Farm',
+        phone: '03001234567',
+        whatsapp: '03001234567',
+        address: 'Chak 40',
+        farm_name: 'Malik',
+      }),
+    ),
+  );
+  await need(as.boss('setWorkspace', 'counter'));
+  const since = (await need(as.boss('deliveryNews', null))).last;
+  const sale = (delivery) =>
+    as.boss('post', 'sale', {
+      business: 'khosa_traders',
+      customer_id: farm,
+      payment_method: 'Credit',
+      lines: [{ product_id: product, qty: 2 }],
+      delivery,
+    });
+  const bills = async () => (await need(as.boss('state'))).sales.length;
+
+  // refused as a whole: an account that is not a delivery boy
+  const before = await bills();
+  assert.match((await sale({ rider: 'somebody' })).error, /delivery boy/);
+  assert.equal(await bills(), before);
+
+  await need(sale({ rider: people.one.posKey, message: 'Keep cold' }));
+  assert.equal(await bills(), before + 1);
+  assert.equal((await need(as.two('myDeliveries'))).rows.length, 0);
+  const [mine] = (await need(as.one('myDeliveries'))).rows;
+  assert.deepEqual(
+    [mine.customer, mine.address, mine.message, mine.items[0].qty],
+    ['Malik Farm', 'Chak 40', 'Keep cold', 2],
+  );
+
+  for (const [name, ...args] of [
+    ['state'],
+    ['deliveries', {}],
+    ['setWorkspace', 'counter'],
+    ['creditCustomers', {}],
+  ])
+    assert.equal((await as.one(name, ...args)).ok, false, name);
+  assert.equal((await as.two('deliveryStep', mine.id, 'packed')).ok, false);
+  await need(as.one('deliveryStep', mine.id, 'packed'));
+  await need(as.one('deliveryStep', mine.id, 'delivered'));
+  const news = await need(as.boss('deliveryNews', since));
+  assert.deepEqual(
+    news.rows.map((r) => r.status),
+    ['delivered', 'packed'],
+  );
 });

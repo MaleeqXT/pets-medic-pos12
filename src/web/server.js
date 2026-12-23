@@ -224,7 +224,12 @@ function newSession() {
       branchMySql,
       productMySql,
       useLaravelLogin: true,
-      accessApi: (...request) => laravelAuth.request(context.current().identity, ...request),
+      accessApi: (method, route, body) => {
+        // Laravel would read the real books and write to real customers
+        if (opts.demo && route.startsWith('/pos/whatsapp/'))
+          throw new Error('The WhatsApp autobot does not run in the practice books.');
+        return laravelAuth.request(context.current().identity, method, route, body);
+      },
       restartApp: () => restartSelf(),
     });
   });

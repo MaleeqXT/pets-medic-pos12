@@ -233,12 +233,12 @@ test('where the Retail Plus balance was not brought in, the old ledger stands ap
   const L = fullLedger.fullLedger(db, ids.farhan, { historyPath });
   assert.equal(L.history.chained, false);
   assert.deepEqual(
-    L.rows.map((r) => [r.ref.replace(/ #\d+$/, ''), r.increase, r.decrease, r.balance]),
+    L.rows.map((r) => [r.ref.replace(/ [A-Z]+-B\d+-\d+$/, ''), r.increase, r.decrease, r.balance]),
     [
       ['Sale Invoice RP-13', 900, 0, 900],
       ['These books start here', 0, 0, 0],
-      ['Opening balance', 300, 0, 300],
-      ['Payment', 0, 100, 200],
+      ['Opening Balance', 300, 0, 300],
+      ['Customer Receipt', 0, 100, 200],
     ],
   );
   assert.match(L.rows[1].note, /ended at 900.*not brought into these books/);
@@ -251,8 +251,8 @@ test('where the Retail Plus balance was not brought in, the old ledger stands ap
     S.rows.map((r) => [r.ref, r.note, r.increase, r.decrease, r.balance]),
     [
       ['Opening Balance (Retail Plus)', '', 0, 0, 0],
-      ['Purchase Invoice RP-5', 'ND VACCINE 10 × 950', 9500, 0, 9500],
-      ['Purchase Invoice RP-5', 'Paid with the invoice', 0, 9500, 0],
+      ['Purchase Order RP-5', 'ND VACCINE 10 × 950', 9500, 0, 9500],
+      ['Purchase Order RP-5', 'Paid with the invoice', 0, 9500, 0],
       ['Supplier Payment RP-3', '', 0, 40000, -40000],
       ['These books start here', S.rows[4].note, 0, 0, 0],
     ],

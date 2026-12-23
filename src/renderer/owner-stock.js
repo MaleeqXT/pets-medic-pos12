@@ -83,11 +83,11 @@ stockPages.counter = (box) => {
     .reverse();
   const row = (r, act) => {
     const [label, cls] = RCV_STATUS[r.status];
-    return `<tr><td>#${r.id}<br><span class="muted">${escapeHtml(formatDate(r.date))} ${escapeHtml(r.time)}</span></td>
+    return `<tr><td class="u-nowrap">${escapeHtml(r.no)}<br><span class="muted">${escapeHtml(formatDate(r.date))} ${escapeHtml(r.time)}</span></td>
       <td>${escapeHtml(bizName(r.business))}</td><td>${escapeHtml(party(r.supplierId)?.name || "—")}</td>
       <td>${escapeHtml(r.billNo)}${r.hasBill ? ` <button class="link" onclick="call('openStockBill',${r.id})" title="Photo of the bill">${icon("paperclip")}</button>` : ""}</td>
       <td class="u-fs12">${rcvItems(r)}${r.note ? `<br><span class="muted">${escapeHtml(r.note)}</span>` : ""}</td>
-      <td>${act ? `<button class="btn sm" onclick="approveRcvModal(${r.id})">Add costs &amp; approve</button> <button class="link" onclick="rejectRcv(${r.id})">reject</button>` : `<span class="chip ${cls}">${label}</span>${r.purchaseId ? ` <span class="muted">→ purchase #${r.purchaseId}</span>` : ""}${r.decidedNote ? `<br><span class="muted u-fs11">${escapeHtml(r.decidedNote)}</span>` : ""}`}</td></tr>`;
+      <td>${act ? `<button class="btn sm" onclick="approveRcvModal(${r.id})">Add costs &amp; approve</button> <button class="link" onclick="rejectRcv(${r.id})">reject</button>` : `<span class="chip ${cls}">${label}</span>${r.purchaseId ? ` <span class="muted">→ ${escapeHtml(recNo("purchases", r.purchaseId))}</span>` : ""}${r.decidedNote ? `<br><span class="muted u-fs11">${escapeHtml(r.decidedNote)}</span>` : ""}`}</td></tr>`;
   };
   const table = (
     list,
@@ -119,7 +119,7 @@ function approveRcvModal(id) {
   const sup = appData.parties.filter(
     (p) => (p.type === "supplier" || p.type === "both") && p.active && p.business === r.business,
   );
-  openModal(`<h3>Approve stock received #${r.id} — ${escapeHtml(bizName(r.business))}</h3>
+  openModal(`<h3>Approve stock received ${escapeHtml(r.no)} — ${escapeHtml(bizName(r.business))}</h3>
     <div class="muted u-fs12">Entered at the counter ${escapeHtml(formatDate(r.date))} ${escapeHtml(r.time)}${r.billNo ? " · bill " + escapeHtml(r.billNo) : ""}${r.hasBill ? ` · <button class="link" onclick="call('openStockBill',${r.id})">${icon("paperclip")} photo of the bill</button>` : ""}${r.note ? " · " + escapeHtml(r.note) : ""}</div>
     <div class="row u-mt6">
       <div class="fld"><label>Supplier</label><select id="rasup" onchange="rcvA.supplierId=this.value"><option value="">— none (paid in full) —</option>${sup.map((s) => `<option value="${s.id}" ${s.id == rcvA.supplierId ? "selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></div>
@@ -177,7 +177,7 @@ async function approveRcv() {
   if (!id) return;
   closeModal();
   rcvA = null;
-  toast(`✓ Approved — purchase #${id}, stock added`);
+  toast(`✓ Approved — ${newNo("purchases", id)}, stock added`);
   await refresh();
   render();
 }
@@ -219,7 +219,7 @@ stockPages.out = (box) => {
       "supplier",
       icon("arrow-return-left"),
       "Return to a supplier",
-      "Sends goods back on a purchase",
+      "Sends goods back on a purchase order",
     ],
     ...(hasBranches()
       ? [
@@ -331,16 +331,16 @@ function outToSupplier(b) {
     .reverse();
   b.innerHTML = `<div class="card">
       <h3>Return to a supplier</h3>
-      <input id="returnSearch" placeholder="Find invoice, supplier or item" aria-label="Find purchase">
+      <input id="returnSearch" placeholder="Find PO, supplier or item" aria-label="Find purchase">
       <div class="hint help">Choose the purchase the goods came on. The money comes off what we owe the supplier, or comes back in cash.</div>
       ${
         list.length
           ? `<div class="tablewrap"><table>
-              <thead><tr><th>Date</th><th>Purchase</th><th>Supplier</th><th>Items</th><th class="n">Total</th><th></th></tr></thead>
+              <thead><tr><th>Date</th><th>PO</th><th>Supplier</th><th>Items</th><th class="n">Total</th><th></th></tr></thead>
               <tbody>${list
                 .map(
                   (p) =>
-                    `<tr><td>${formatDate(p.date)}</td><td>${escapeHtml(entryTag(p, "Purchase"))} ${escapeHtml(p.note)}</td><td>${escapeHtml(party(p.supplierId)?.name || "—")}</td><td class="muted u-fs12">${escapeHtml(p.lines.map((l) => prod(l.productId)?.name || "?").join(", "))}</td><td class="n">${formatNumber(p.total)}</td><td><button class="btn sm sec" onclick="purReturnModal(${p.id})">${icon("arrow-return-left")} Return items</button></td></tr>`,
+                    `<tr><td>${formatDate(p.date)}</td><td>${escapeHtml(entryTag(p))} ${escapeHtml(p.note)}</td><td>${escapeHtml(party(p.supplierId)?.name || "—")}</td><td class="muted u-fs12">${escapeHtml(p.lines.map((l) => prod(l.productId)?.name || "?").join(", "))}</td><td class="n">${formatNumber(p.total)}</td><td><button class="btn sm sec" onclick="purReturnModal(${p.id})">${icon("arrow-return-left")} Return items</button></td></tr>`,
                 )
                 .join("")}</tbody></table></div>`
           : '<div class="empty">No purchases to return yet. Stock comes in through Stock in.</div>'
@@ -378,7 +378,7 @@ stockPages.in = (box) => {
       p.business === purchaseDraft.business,
   );
   box.innerHTML = `<div class="card">
-      <h3>Stock in (purchase) <span class="chip" id="pbizn">${escapeHtml(bizName(purchaseDraft.business))}</span></h3>
+      <h3>Stock in &middot; Purchase order (PO) <span class="chip" id="pbizn">${escapeHtml(bizName(purchaseDraft.business))}</span></h3>
       <div class="hint help">Adds stock and recomputes the weighted-average cost; suggested sale price uses ${appData.settings.retailMarkup || 0}% markup.</div>
       <div class="row">
         <div class="fld"><label>Supplier</label><select id="psup"><option value="">— none (paid in full) —</option>${sup.map((s) => `<option value="${s.id}" ${s.id == purchaseDraft.supplierId ? "selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select>
@@ -422,14 +422,14 @@ stockPages.in = (box) => {
   const allRecent = bizRows(appData.purchases).slice().reverse();
   const recent = allRecent.slice(0, purShowAll ? allRecent.length : 15);
   const detail = (p) => {
-    const t = escapeHtml(entryTag(p, "Purchase"));
+    const t = escapeHtml(entryTag(p));
     return typeof xpRec === "function" ? xpRec(p.table || "purchases", p.id, t) : t;
   };
   if (recent.length)
     box.appendChild(
       makeElement(
         `<div class="card">
-            <h3>Recent purchases & returns</h3>
+            <h3>Recent purchase orders & returns</h3>
             <table>
               <tbody>${recent
                 .map(
@@ -447,7 +447,7 @@ stockPages.in = (box) => {
   else
     box.appendChild(
       makeElement(
-        `<div class="card"><h3>Recent purchases & returns</h3><div class="empty">No purchases yet for ${escapeHtml(bizName(purchaseDraft.business))}.</div></div>`,
+        `<div class="card"><h3>Recent purchase orders & returns</h3><div class="empty">No purchases yet for ${escapeHtml(bizName(purchaseDraft.business))}.</div></div>`,
       ),
     );
 };
@@ -471,7 +471,7 @@ function purReturnModal(id) {
     })),
   };
   if (!purchaseReturnDraft.lines.some((l) => l.left > 0)) {
-    toast(`Everything on purchase #${id} has already gone back`);
+    toast(`Everything on ${recNo("purchases", id)} has already gone back`);
     return;
   }
   const sup = party(p.supplierId);
@@ -480,7 +480,7 @@ function purReturnModal(id) {
     moneyModes()
       .map((m) => `<option value="${escapeHtml(m)}">Supplier refunds by ${escapeHtml(m)}</option>`)
       .join("");
-  openModal(`<h3>${icon("arrow-return-left")} Return to supplier — purchase #${p.id}</h3>
+  openModal(`<h3>${icon("arrow-return-left")} Return to supplier — ${escapeHtml(p.no)}</h3>
     <p class="muted u-fs12">${escapeHtml(formatDate(p.date))} · ${escapeHtml(sup?.name || "no supplier")} · ${escapeHtml(p.note)}</p>
     <div class="tablewrap" style="max-height:40vh">
       <table>
@@ -547,7 +547,7 @@ async function savePurReturn() {
   if (!id) return;
   closeModal();
   purchaseReturnDraft = null;
-  toast("✓ Return to supplier saved");
+  toast(`✓ Return to supplier saved · ${newNo("purchase_returns", id)}`, 2500);
   await refresh();
   render();
 }
@@ -656,7 +656,7 @@ async function savePurchase() {
         );
     }
   purchaseDraft = null;
-  toast("✓ Stock added");
+  toast(`✓ Stock added · ${newNo("purchases", id)}`, 2500);
   await refresh();
   render();
 }
@@ -1063,11 +1063,7 @@ stockPages.moves = (box) => {
       mv.push([
         p.date,
         nm(l.productId),
-        p.isReturn
-          ? entryTag(p, "Purchase")
-          : p.isReversal
-            ? "Purchase reversal"
-            : "Stock in #" + p.id,
+        p.isReturn ? entryTag(p) : p.isReversal ? "Purchase reversal" : "Stock in " + p.no,
         l.qty,
         p.business,
         p.isReturn ? "return" : "purchase",
@@ -1092,7 +1088,7 @@ stockPages.moves = (box) => {
       mv.push([
         o.date,
         nm(l.productId),
-        o.isReversal ? "OPD reversal" : "OPD #" + o.id,
+        o.isReversal ? "OPD reversal" : "OPD visit " + o.no,
         -l.qtyBase,
         o.business,
         "sale",
@@ -1142,6 +1138,7 @@ stockPages.moves = (box) => {
           <div class="fld sm"><label>Type</label><select id="mvk">${MV_KINDS.map(([k, l]) => `<option value="${k}" ${k === mvKind ? "selected" : ""}>${l}</option>`).join("")}</select></div>
           <div class="fld sm"><label>From</label><input id="mvf" type="date" value="${mvFrom}"></div>
           <div class="fld sm"><label>To</label><input id="mvt" type="date" value="${mvTo}"></div>
+          <div class="fld xs u-self-end">${searchBtn("", "mvgo")}</div>
         </div>
         <p class="muted u-mt6">${list.length} movement(s): ${formatQty(inQ)} in, ${formatQty(outQ)} out.</p>
         <div class="tablewrap">
@@ -1166,8 +1163,12 @@ stockPages.moves = (box) => {
       </div>`;
   const wire = (id, fn, ev = "onchange") => (document.getElementById(id)[ev] = fn);
   wire("mvk", (e) => ((mvKind = e.target.value), (mvShown = 300), stockPages.moves(box)));
-  wire("mvf", (e) => ((mvFrom = e.target.value), (mvShown = 300), stockPages.moves(box)));
-  wire("mvt", (e) => ((mvTo = e.target.value), (mvShown = 300), stockPages.moves(box)));
+  document.getElementById("mvgo").onclick = () => {
+    [mvFrom, mvTo] = ["mvf", "mvt"].map((id) => document.getElementById(id).value);
+    if (mvFrom && mvTo && mvFrom > mvTo) [mvFrom, mvTo] = [mvTo, mvFrom];
+    mvShown = 300;
+    stockPages.moves(box);
+  };
   wire(
     "mvq",
     (e) => {
@@ -1314,7 +1315,7 @@ async function reorderToOrder(gi) {
     lines,
   });
   if (!id) return;
-  toast(`✓ Supplier order #${id} made`);
+  toast(`✓ Order to supplier ${newNo("orders", id, { kind: "purchase" })} made`);
   printReceipt("orders", id);
   await refresh();
   render();

@@ -44,6 +44,19 @@ class PosAccessController extends Controller
         ])->header('Cache-Control', 'no-store');
     }
 
+    /** The delivery boys a Khosa Traders invoice can be sent to (db:deliveryRiders): active accounts with the delivery page and nothing else. */
+    public function riders(Request $request): JsonResponse
+    {
+        $actor = $this->allow($request, 'counter.sale', 'admin.settings');
+        abort_if($actor->posBusiness() === 'pets_medic', 403, 'Deliveries are for Khosa Traders.');
+
+        return response()->json([
+            'riders' => User::query()->with('roles.permissions', 'permissions')->where('active', true)->orderBy('name')->get()
+                ->filter(fn (User $user): bool => $user->posBusiness() === 'khosa_traders' && $user->posPermissions() === [PosAccess::DELIVERY])->values()
+                ->map(fn (User $user): array => ['key' => $user->pos_key, 'name' => $user->name, 'username' => $user->username]),
+        ])->header('Cache-Control', 'no-store');
+    }
+
     public function storeUser(Request $request): JsonResponse
     {
         $actor = $this->allow($request, 'users.create');

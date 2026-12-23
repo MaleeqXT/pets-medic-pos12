@@ -24,7 +24,8 @@ class DayEntries extends PosTool
             $list = [];
             $add = function (string $table, string $sql) use ($pos, $db, $args, &$list) {
                 foreach ($pos->rows($db, $sql, $args) as $r) {
-                    $r['what'] = AccountLedger::kind($table).($r['reversed_of'] ? ' (correction of #'.$r['reversed_of'].')' : '');
+                    $r['what'] = AccountLedger::kind($table).($r['reversed_of'] ? ' (correction of '.AccountLedger::number($pos, $db, $table, (int) $r['reversed_of']).')' : '');
+                    $r['number'] = AccountLedger::number($pos, $db, $table, (int) $r['id']);
                     $r['reversed'] = (bool) $pos->value($db, "SELECT 1 FROM {$table} WHERE reversed_of = ?", [$r['id']]);
                     if ($table === 'sales' || $table === 'opd' || $table === 'sale_returns') {
                         $r['items'] = AccountLedger::details($pos, $db, $table, (int) $r['id']);

@@ -196,7 +196,7 @@ test('Khosa Traders invoice: ledger-style page with logo, address and a QR that 
   assert.doesNotMatch(qr, /\b700\b|cost/i);
 });
 
-test('Pets Medic A4 copy stays on the clinic pad letterhead', () => {
+test('Pets Medic A4 copy is the ledger-style page too', () => {
   const { db } = seed();
   transactions.recordOpd(db, day, {
     business: PM,
@@ -204,11 +204,25 @@ test('Pets Medic A4 copy stays on the clinic pad letterhead', () => {
     services: [{ name: 'Consultation', fee: 500 }],
   });
   const html = invoiceA4Html(db, 'opd', lastId(db, 'opd'));
-  assert.ok(html.includes(BRAND['pm-head']) && html.includes(BRAND['pm-foot']));
-  assert.doesNotMatch(html, /rp-qr/);
+  assert.ok(html.includes(BRAND['pm-badge']) && !html.includes(BRAND['kt-logo']));
+  assert.ok(!html.includes(BRAND['pm-head']));
+  for (const s of ['THE PETS MEDIC', 'OPD Invoice', 'Consultation']) assert.ok(html.includes(s), s);
+  assert.match(readQr(html), /THE PETS MEDIC[\s\S]*OPD Invoice OPD-B1-/);
 });
 
-test('Khosa Traders statement is its own ledger page; Pets Medic keeps its letterhead', () => {
+test('every document of the app window is put on the ledger template', () => {
+  const { reportPage } = require('../src/main/rpformat');
+  const info = { biz: PM, title: 'Day report', qr: ['Day report', 'Sales: Rs 100'] };
+  const html = reportPage(
+    `<!--report-page:${encodeURIComponent(JSON.stringify(info))}--><div class="doc">hello</div>`,
+  );
+  for (const s of ['THE PETS MEDIC', 'rp-foot', '<div class="doc">hello</div>'])
+    assert.ok(html.includes(s), s);
+  assert.match(readQr(html), /Sales: Rs 100/);
+  assert.equal(reportPage('<p>x</p>'), '<p>x</p>'); // anything else is left alone
+});
+
+test('every ledger, of both businesses, is the Customer Ledger page', () => {
   const { db, ids } = seed();
   transactions.recordSale(db, day, {
     business: KT,
@@ -224,22 +238,30 @@ test('Khosa Traders statement is its own ledger page; Pets Medic keeps its lette
   });
   const html = statementHtml(db, reports.partyLedger(db, ids.farm, {}), {});
   for (const s of [
-    'Showing from',
-    '<b>Account:</b> Green Farm',
-    'Opening Balance :',
-    'Voucher No.',
-    'Narration',
+    'KHOSA TRADERS',
+    'Customer Ledger',
+    'From Date :',
+    'Green Farm',
+    'Previous Balance :',
+    'Document Ref.',
+    'Document Details',
     'Closing Balance',
-    'V1 - ND vaccine : 1,000.00 x 1.00 = 1,000.00', // the item's barcode / code first
-    'Payment received by Cash',
+    'ND vaccine 1\u00a0×\u00a01,000',
+    'Customer Receipt <span class="no">REC-B1-',
     'Slab Total',
   ])
     assert.ok(html.includes(s), s);
   assert.match(html, /INV-B1-0+\d/); // the same number as on the invoice
-  assert.match(html, /600\.00 Dr/); // closing balance
+  assert.match(
+    html,
+    /<td class="num">Rs&nbsp; 1,000<\/td><td class="num">Rs&nbsp; 400<\/td><td class="num">Rs&nbsp; 600<\/td>/,
+  ); // closing
   assert.ok(html.includes(BRAND['kt-logo']));
   const qr = readQr(html);
-  assert.ok(qr.includes('Ledger: Green Farm') && qr.includes('Closing balance: Rs 600.00 Dr'), qr);
+  assert.ok(
+    qr.includes('Customer Ledger: Green Farm') && qr.includes('Closing balance: Rs 600'),
+    qr,
+  );
   transactions.recordOpd(db, day, {
     business: PM,
     customer_id: ids.owner,
@@ -247,7 +269,15 @@ test('Khosa Traders statement is its own ledger page; Pets Medic keeps its lette
     services: [{ name: 'Visit', fee: 800 }],
   });
   const pm = statementHtml(db, reports.partyLedger(db, ids.owner, {}), {});
-  assert.ok(pm.includes(BRAND['pm-head']) && !pm.includes('Voucher No.'));
+  for (const s of [
+    'THE PETS MEDIC',
+    'Customer Ledger',
+    'OPD Visit <span class="no">OPD-',
+    'Visit = 800',
+    '0313-7234808',
+  ])
+    assert.ok(pm.includes(s), s);
+  assert.ok(!/KHOSA TRADERS/.test(pm));
 });
 
 test('a long invoice keeps its QR short enough to scan, ending with "+ N more"', () => {
@@ -261,6 +291,9 @@ test('a long invoice keeps its QR short enough to scan, ending with "+ N more"',
 
 test('the prescription is written onto the business pad, with no prices', () => {
   const { db, ids } = seed();
+  db.prepare(
+    "UPDATE pets SET breed = 'Persian', sex = 'Female', colour = 'White', birth_date = '2024-09-23' WHERE id = ?",
+  ).run(ids.pet);
   transactions.recordOpd(db, day, {
     business: PM,
     customer_id: ids.owner,
@@ -283,6 +316,7 @@ test('the prescription is written onto the business pad, with no prices', () => 
   assert.equal(p.owner, 'Ayesha');
   assert.equal(p.pet, 'Billo (Cat)');
   assert.equal(p.weight, '4.25 kg');
+  assert.equal(p.about, 'Persian, Female, 2 yr 2 mo, White'); // the age on the day of the visit
   assert.equal(p.nextDue, '01/12/2027 — Rabies');
   const html = prescriptionHtml(db, id);
   assert.ok(html.includes(BRAND['pm-pad']));
@@ -370,12 +404,13 @@ test('the Khosa Traders letterhead is vector artwork, sharp at any size, with th
   for (const s of ['>Name<', '>Date<', '>Diagnosis<']) assert.ok(pad.includes(s), s);
 });
 
-test('statements save as an A4 PDF on the letterhead, and print the same page', () => {
+test('ledgers save as an A4 PDF, and print the same page', () => {
   const has = (text, s) => assert.ok(text.includes(s), s);
   const core = src('src/renderer/core.js');
   has(core, 'onclick="statementPdf()"');
   has(core, 'async function statementPdf(');
-  has(core, 'call("printDoc", docPrintPage(d.body, d.name, d.biz))');
+  has(core, 'saveLedger("ledgerPdf"');
+  has(core, 'call("printStatement", +id');
   has(src('src/renderer/counter.js'), 'onclick="statementPdf(${+id})"');
   has(
     src('src/renderer/documents.js'),
@@ -399,7 +434,7 @@ test('the Khosa Traders logo is traced vector outlines, so zooming a PDF never b
 
 test('on-screen documents keep their plain look; the letterhead is only for print, PDF and picture', () => {
   const d = src('src/renderer/documents.js');
-  assert.ok(d.includes('${docCss(docAccent())}${SCREEN_CSS}'));
+  assert.ok(d.includes('${docCss(docScreenAccent())}${SCREEN_CSS}'));
   assert.ok(d.includes('.doc .lh-img,.doc .lh-bar{display:none}'));
   assert.ok(d.includes('.on-page{display:none}.on-screen{display:inline}'));
 });

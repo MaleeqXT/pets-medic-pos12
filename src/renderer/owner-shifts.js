@@ -1,7 +1,7 @@
 "use strict";
-/* ===================== ADMIN: cashier shifts (Branches & group → Cashier shifts) =====================
+/* ===================== ADMIN: Human Resources (Branches & group → Human Resources) =====================
    Every counter account with what it did on one day; a click opens that person's shift in full.
-   The figures come from src/db/shifts.js. */
+   Who counted the money and closed the day is shown too. Figures: src/db/shifts.js. */
 
 let shDay = "", // the day shown ("" = today)
   shBranch = "";
@@ -56,7 +56,8 @@ function shiftsPage(v) {
   v.appendChild(
     makeElement(`<div class="card">
       <div class="row u-self-end">
-        <div class="fld sm"><label>Day</label><input type="date" id="shday" value="${shDay || today()}" onchange="shDay=this.value;shiftsRun()"></div>
+        <div class="fld sm"><label>Day</label><input type="date" id="shday" value="${shDay || today()}"></div>
+        <div class="fld xs u-self-end">${searchBtn("shGo(document.getElementById('shday').value || today())")}</div>
         <div class="fld sm"><label>Branch</label><select id="shbr" onchange="shBranch=this.value;shiftsRun()"><option value="">All branches</option>${list
           .map(
             (b) =>
@@ -80,17 +81,19 @@ async function shiftsRun() {
   const day = shDay || today(),
     branch = shBranch;
   const found = await call("cashierShifts", { day, business: bizF, branch: branch || undefined });
-  const rows = found && (await shiftAccounts(found, branch));
+  const rows = found && (await shiftAccounts(found.people, branch));
   const out = document.getElementById("shout");
   if (!rows || !out || day !== (shDay || today()) || branch !== shBranch) return;
   shAccounts = rows;
-  out.innerHTML = rows.length
-    ? `<div class="shgrid" id="shgrid">${rows
-        .map(
-          (
-            x,
-            i,
-          ) => `<button type="button" class="shcard${x.worked ? "" : " off"}" onclick="openShiftCard(${i})">
+  out.innerHTML =
+    shClosings(found.closings, day) +
+    (rows.length
+      ? `<div class="shgrid" id="shgrid">${rows
+          .map(
+            (
+              x,
+              i,
+            ) => `<button type="button" class="shcard${x.worked || x.dayClose ? "" : " off"}" onclick="openShiftCard(${i})">
             <span class="shname">${icon("person-circle")} <b>${escapeHtml(x.name)}</b> <span class="chip">${escapeHtml(x.type)}</span></span>
             <span class="muted">${x.username ? `ID: ${escapeHtml(x.username)} · ` : ""}${escapeHtml(x.srcName)}${x.worked ? ` · ${shTime(x)}` : ""}</span>
             ${
@@ -98,10 +101,93 @@ async function shiftsRun() {
                 ? `<span class="shfig"><span>Sale<b>${stMoney(shSales(x))}</b></span><span>Cash<b>${stMoney(x.received.Cash || 0)}</b></span><span>Online<b>${stMoney(shOnline(x))}</b></span><span>Returns<b${x.returned ? ' class="neg"' : ""}>${stMoney(x.returned)}</b></span></span>`
                 : `<span class="muted">${x.isNew ? "Has not signed in yet" : "No entries this day"}</span>`
             }
+            ${x.dayClose ? `<span class="shclose">${shCloseChips(x.dayClose)}</span>` : ""}
           </button>`,
-        )
-        .join("")}</div>`
-    : '<div class="empty">No accounts here yet. Add them in User management → Users & roles.</div>';
+          )
+          .join("")}</div>`
+      : '<div class="empty">No accounts here yet. Add them in User management → Users & roles.</div>');
+}
+
+// "2026-12-23 21:40:05.123" → "21:40", with the date when it was not the day itself
+const shAt = (at, day) =>
+  (at.slice(0, 10) === day ? "" : `${formatDate(at.slice(0, 10))} `) + at.slice(11, 16);
+const shDiff = (n) =>
+  Math.abs(n) < 1
+    ? '<span class="chip ok">Count matches</span>'
+    : `<span class="chip danger">${stMoney(Math.abs(n))} ${n > 0 ? "over" : "short"}</span>`;
+/** What this person did at closing: "Closed the day 21:40", and how the count came out. */
+function shCloseChips(c, day = shDay || today()) {
+  return [
+    ...c.events.map((e) =>
+      e.action === "close"
+        ? `<span class="chip ok">${icon("lock")} Closed the day ${shAt(e.at, day)}</span>`
+        : `<span class="chip warn">${icon("unlock")} Opened it again ${shAt(e.at, day)}</span>`,
+    ),
+    c.counts.length ? shDiff(c.difference) : "",
+  ].join(" ");
+}
+/** Who closed or reopened the day, and when: one line per branch; nothing while it is still open. */
+function shClosings(list, day) {
+  return (list || [])
+    .filter((x) => x.last)
+    .map(({ srcName, last }) => {
+      const closed = last.action === "close",
+        who = last.user_id ? last.name || "?" : "";
+      const text = closed
+        ? who
+          ? `Day closed by ${who} at ${shAt(last.at, day)}`
+          : last.note || "Closed automatically"
+        : `Opened again by ${who || "?"} at ${shAt(last.at, day)}${last.note ? `: ${last.note}` : ""}`;
+      return `<div class="shday"><span class="chip ${closed && who ? "ok" : "warn"}">${icon(closed ? "lock" : "unlock")}</span> <b>${escapeHtml(srcName)}</b> <span>${escapeHtml(text)}</span></div>`;
+    })
+    .join("");
+}
+/** The same as rows of the shift's Excel and PDF. */
+const shCloseRows = (d) =>
+  !d.dayClose
+    ? []
+    : [
+        ...d.dayClose.events.map((e) => [
+          shAt(e.at, d.day),
+          e.action === "close" ? "Closed the day" : "Opened the day again",
+          "",
+          "",
+          "",
+          e.note || "",
+          "",
+        ]),
+        ...d.dayClose.counts.map((c) => [
+          c.time,
+          "Money counted",
+          "",
+          `Should be ${stNumber(c.expected)}, difference ${stNumber(c.difference)}`,
+          c.method,
+          c.note,
+          stNumber(c.counted),
+        ]),
+      ];
+
+/** The count and the closing in the person's panel. */
+function shCloseHtml(d) {
+  const c = d.dayClose;
+  if (!c) return "";
+  return `<div class="u-mt8" id="shcloseout">
+      <div class="sb"><h4 class="u-m0">Day close</h4><span>${shCloseChips(c, d.day)}</span></div>
+      ${
+        c.counts.length
+          ? `<table class="u-mt6"><thead><tr><th>Counted</th><th>Time</th><th class="n">Should be</th><th class="n">Counted amount</th><th class="n">Difference</th><th>Note</th></tr></thead><tbody>${c.counts
+              .map(
+                (x) =>
+                  `<tr><td><b>${escapeHtml(x.method)}</b></td><td>${x.time}</td><td class="n">${stNumber(x.expected)}</td><td class="n">${stNumber(x.counted)}</td><td class="n${x.difference < 0 ? " neg" : ""}">${stNumber(x.difference)}</td><td>${escapeHtml(x.note)}</td></tr>`,
+              )
+              .join("")}</tbody></table>`
+          : '<p class="muted u-m0">The money was counted by someone else.</p>'
+      }
+      ${c.events
+        .filter((e) => e.note)
+        .map((e) => `<p class="muted u-m0">${escapeHtml(e.note)}</p>`)
+        .join("")}
+    </div>`;
 }
 
 let shCard = null; // the account whose panel is open
@@ -155,25 +241,30 @@ async function openShift(src, userId, day = shDay || today()) {
   stReport(
     `Shift ${safeName(d.name)} ${day}`,
     ["Time", "Entry", "Customer", "Item", "Pay", "Note", "Amount"],
-    d.entries.map((e) => [
-      e.time,
-      `${e.kind} #${e.id}${e.state ? ` (${e.state})` : ""}`,
-      e.who || (e.kind === "Sale" || e.kind === "Return" ? "Walk-in" : ""),
-      what(e),
-      pay(e),
-      e.note || "",
-      stNumber(e.amount),
-    ]),
+    [
+      ...shCloseRows(d),
+      ...d.entries.map((e) => [
+        e.time,
+        `${e.kind} ${e.no}${e.state ? ` (${e.state})` : ""}`,
+        e.who || (e.kind === "Sale" || e.kind === "Return" ? "Walk-in" : ""),
+        what(e),
+        pay(e),
+        e.note || "",
+        stNumber(e.amount),
+      ]),
+    ],
     `${d.name} · ${d.srcName} · ${formatDate(day)} ${shTime(t)} · Sale ${stNumber(shSales(t))} · Returns ${stNumber(t.returned)} · Cash ${stNumber(t.cash)}`,
   );
   openModal(`<h3>${icon("person-circle")} ${escapeHtml(d.name)} <span class="chip">${escapeHtml(d.type)}</span></h3>
     <div class="muted">${d.username ? `ID: ${escapeHtml(d.username)} · ` : ""}${escapeHtml(d.srcName)}${t.start ? ` · shift ${shTime(t)}` : ""}</div>
     <div class="shdate u-mt8" id="shdate">
       <button class="btn sm sec" aria-label="Day before" onclick="${go(addDays(day, -1))}">${icon("chevron-left")}</button>
-      <input type="date" id="shpday" aria-label="Day" value="${day}" max="${today()}" onchange="if(this.value)openShift('${escapeHtml(src)}',${+userId},this.value)">
+      <input type="date" id="shpday" aria-label="Day" value="${day}" max="${today()}">
+      ${searchBtn(`openShift('${escapeHtml(src)}',${+userId},document.getElementById('shpday').value||undefined)`)}
       <button class="btn sm sec" aria-label="Next day" ${day >= today() ? "disabled" : ""} onclick="${go(addDays(day, 1))}">${icon("chevron-right")}</button>
       <button class="btn sm sec" onclick="${go(today())}">Today</button>
       <button class="btn sm sec shxls" onclick='window.__x("Shift ${escapeHtml(safeName(d.name))} ${day}")'>${icon("download")} Excel</button>
+      <button class="btn sm sec" onclick='window.__p("Shift ${escapeHtml(safeName(d.name))} ${day}")'>${icon("filetype-pdf")} PDF</button>
     </div>
     <div class="kpi-row shfigs u-mt8" id="shfigs">
       ${tile("Total sale", stMoney(shSales(t)), [plural(t.bills, "bill"), t.visits ? plural(t.visits, "OPD visit") : ""].filter(Boolean).join(" · "))}
@@ -185,6 +276,7 @@ async function openShift(src, userId, day = shDay || today()) {
       ${tile("Other cash paid out", stMoney(Math.round((cashIn - t.returnedCash - t.cash) * 100) / 100), `expenses ${stNumber(t.expenses)}`)}
       ${tile("Cash to hand over", stMoney(t.cash), "received − returns − paid out")}
     </div>
+    ${shCloseHtml(d)}
     <div class="sb u-mt8"><h4 class="u-m0">Products sold</h4>${d.items.length ? `<div class="flex"><span class="muted" id="shcount"></span><button class="iconbtn" id="shfull" title="Full screen: every product of this shift" aria-label="Full screen" onclick="shiftProducts()">${icon("arrows-fullscreen")}</button></div>` : ""}</div>
     ${
       d.items.length
@@ -215,7 +307,9 @@ function fitShift() {
   let shown = rows.length;
   while (shown > 5 && !room()) rows[--shown].hidden = true;
   document.getElementById("shcount").textContent =
-    shown < rows.length ? `${shown} of ${rows.length} products` : `${rows.length} products`;
+    shown < rows.length
+      ? `${shown} of ${rows.length} products`
+      : `${rows.length} ${rows.length === 1 ? "product" : "products"}`;
 }
 window.addEventListener("resize", () => setTimeout(fitShift, 60));
 
@@ -359,7 +453,7 @@ function toggleShiftBills(button, productId) {
       `<table><tbody><tr class="spbills"><td colspan="12">${x.bills
         .map(
           ({ e, l }) =>
-            `<div><span class="muted">${e.time}</span><span>${escapeHtml(e.kind)} #${e.id}</span><span>${escapeHtml(e.who || "Walk-in")}</span><span>${formatQty(l.qty)} × ${stNumber(l.qty ? l.amount / l.qty : 0)}</span><b${e.kind === "Return" ? ' class="neg"' : ""}>${e.kind === "Return" ? "−" : ""}${stNumber(l.amount)}</b><span class="muted">${escapeHtml(e.method || "")}</span></div>`,
+            `<div><span class="muted">${e.time}</span><span>${escapeHtml(e.kind)} ${escapeHtml(e.no)}</span><span>${escapeHtml(e.who || "Walk-in")}</span><span>${formatQty(l.qty)} × ${stNumber(l.qty ? l.amount / l.qty : 0)}</span><b${e.kind === "Return" ? ' class="neg"' : ""}>${e.kind === "Return" ? "−" : ""}${stNumber(l.amount)}</b><span class="muted">${escapeHtml(e.method || "")}</span></div>`,
         )
         .join("")}</td></tr></tbody></table>`,
     ).querySelector("tr"),

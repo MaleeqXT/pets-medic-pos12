@@ -1,4 +1,5 @@
 'use strict';
+const { makeSignInCache } = require('./signin-cache');
 
 const origin = new URL(process.env.POS_LARAVEL_URL || 'http://127.0.0.1:8000');
 if (
@@ -18,17 +19,17 @@ function loginUrl(host, practice, relogin = false, publicOrigin = null) {
   return url.href;
 }
 
-async function readIdentity(cookies) {
-  const session = cookies[sessionCookieName];
-  if (!session) return null;
+// Who the browser with this Laravel session belongs to: the identity, null when Laravel says it is
+// not signed in, undefined when Laravel gives no answer (signin-cache.js then keeps the last one).
+async function askLaravel(session) {
   const headers = { Accept: 'application/json', Cookie: `${sessionCookieName}=${session}` };
   try {
     const response = await fetch(new URL('/pos/session', origin), {
       headers,
       redirect: 'error',
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(15000),
     });
-    if (!response.ok) return null;
+    if (!response.ok) return response.status >= 500 ? undefined : null;
     const { posUserId, posKey, name, username, role, permissions, branches, business, csrfToken } =
       await response.json();
     const linked = Number.isSafeInteger(posUserId) && posUserId > 0;
@@ -47,12 +48,20 @@ async function readIdentity(cookies) {
         }
       : null;
   } catch {
-    return null;
+    return undefined;
   }
+}
+const signedIn = makeSignInCache(askLaravel);
+setInterval(signedIn.tidy, 10 * 60 * 1000).unref();
+
+async function readIdentity(cookies) {
+  const session = cookies[sessionCookieName];
+  return session ? signedIn.read(session) : null;
 }
 
 // User management, as the person signed in. Laravel decides what they may do.
 async function request(identity, method, path, body) {
+  const access = !path.startsWith('/pos/whatsapp/');
   let response;
   try {
     response = await fetch(new URL(path, origin), {
@@ -64,16 +73,18 @@ async function request(identity, method, path, body) {
       },
       body: method === 'GET' ? undefined : JSON.stringify(body || {}),
       redirect: 'error',
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(access ? 10000 : 30000), // Meta can be slow
     });
   } catch {
     throw new Error('The sign-in service did not answer. Try again.');
+  } finally {
+    if (method !== 'GET' && access) signedIn.forget(); // a role, an account or a password changed: ask again
   }
   const data = await response.json().catch(() => null);
   if (response.ok && data) return data;
   if (response.status === 401 || response.status === 419)
     throw new Error('Your sign-in has ended. Sign in again.');
-  if (response.status === 404) throw new Error('That user or role no longer exists.');
+  if (response.status === 404 && access) throw new Error('That user or role no longer exists.');
   if (response.status === 429) throw new Error('Too many attempts. Wait a minute and try again.');
   if ([403, 422].includes(response.status) && data?.message) throw new Error(data.message);
   throw new Error('The sign-in service could not do this. Try again.');
@@ -85,8 +96,9 @@ async function signOut(identity) {
       method: 'POST',
       headers: { ...identity.headers, 'X-CSRF-TOKEN': identity.csrfToken },
       redirect: 'error',
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(15000),
     });
+    signedIn.forget();
     return response.ok || response.status === 401;
   } catch {
     return false;

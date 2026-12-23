@@ -151,7 +151,7 @@ async function xpDraw() {
           .join(" › ")
       : "";
   const body = document.getElementById("xpBody");
-  body.innerHTML = `<div class="xp-wait">${icon("hourglass-split")} Reading the books…</div>`;
+  body.innerHTML = `<div class="xp-wait waiting">${icon("hourglass-split")} Reading the books…</div>`;
   let html;
   try {
     const view = { ...v, download: null };
@@ -200,7 +200,10 @@ const xpPeriod = (s) =>
     : s.to
       ? `up to ${formatDate(s.to)}`
       : "all dates";
-const xpBranch = (code) => (appData.meta.branches || []).find((b) => b.code === code)?.name || code;
+const xpBranch = (code) =>
+  code && code === xpSelf()
+    ? placeName()
+    : (appData.meta.branches || []).find((b) => b.code === code)?.name || code;
 const xpSelf = () =>
   (appData.meta.branches || []).find((b) => b.id === appData.meta.branchId)?.code;
 // Links for the other owner screens: one record of this PC, or one day.
@@ -209,7 +212,8 @@ const xpDay = (day, text) => explainLink(xpDayView(day, bizF), text);
 const xpEntryView = (r) => ({
   kind: "entry",
   financial: oTab === "DayBook",
-  title: `${r.table ? { sales: "Sale", opd: "OPD visit", expenses: "Expense", payments: "Payment", purchases: "Purchase", vouchers: "Voucher", opening_entries: "Opening", sale_returns: "Sale return", purchase_returns: "Purchase return", adjustments: "Stock adjustment", stock_transfers: "Stock transfer", cash_counts: "Cash count", staff_advances: "Salary advance", salary_payments: "Salary paid" }[r.table] || r.table : "Record"} #${r.id}`,
+  title:
+    `${r.table ? { sales: "Sale", opd: "OPD visit", expenses: "Expense", payments: "Payment", purchases: "Purchase order", vouchers: "Voucher", opening_entries: "Opening", sale_returns: "Sale return", purchase_returns: "Purchase return", adjustments: "Stock adjustment", stock_transfers: "Stock transfer", cash_counts: "Cash count", staff_advances: "Salary advance", salary_payments: "Salary paid", orders: "Order", stock_receipts: "Stock received" }[r.table] || r.table : "Record"} ${r.no || (r.src === xpSelf() ? recNo(r.table, r.id) : "")}`.trim(),
   spec: { source: r.src, table: r.table, id: r.id },
 });
 const xpDayView = (day, business) => ({
@@ -300,7 +304,7 @@ const XP_VIEWS = {
       rows: r.rows.map((x) => [
         formatDate(x.datetime.slice(0, 10)),
         ...(multi ? [x.srcName] : []),
-        `${x.table === "sale_returns" ? "Return" : x.table === "opd" ? "OPD" : "Sale"} #${x.id}`,
+        x.no,
         x.customer,
         x.product,
         x.qty,
@@ -318,7 +322,7 @@ const XP_VIEWS = {
       <tbody class="xp-rows">${r.rows
         .map(
           (x) =>
-            `<tr class="${x.amount < 0 || x.reversal ? "xp-red" : ""}${!x.cost && x.amount > 0 ? " xp-amber" : ""}"><td class="nw">${explainLink(xpDayView(x.datetime.slice(0, 10)), formatDate(x.datetime.slice(0, 10)))}</td>${multi ? `<td>${escapeHtml(x.srcName)}</td>` : ""}<td>${explainLink(xpEntryView(x), escapeHtml(x.product))}<div class="xp-mut">${escapeHtml(x.customer)} · ${x.table === "sale_returns" ? "Return" : x.table === "opd" ? "OPD" : "Sale"} #${x.id}</div></td><td class="n">${explainQty(x.qty)}</td><td class="n">${explainNumber(x.price)}</td><td class="n">${explainNumber(x.amount)}</td><td class="n">${x.cost ? explainNumber(Math.round(x.cost)) : '<span class="xp-neg">0</span>'}</td></tr>`,
+            `<tr class="${x.amount < 0 || x.reversal ? "xp-red" : ""}${!x.cost && x.amount > 0 ? " xp-amber" : ""}"><td class="nw">${explainLink(xpDayView(x.datetime.slice(0, 10)), formatDate(x.datetime.slice(0, 10)))}</td>${multi ? `<td>${escapeHtml(x.srcName)}</td>` : ""}<td>${explainLink(xpEntryView(x), escapeHtml(x.product))}<div class="xp-mut">${escapeHtml(x.customer)} · ${escapeHtml(x.no)}</div></td><td class="n">${explainQty(x.qty)}</td><td class="n">${explainNumber(x.price)}</td><td class="n">${explainNumber(x.amount)}</td><td class="n">${x.cost ? explainNumber(Math.round(x.cost)) : '<span class="xp-neg">0</span>'}</td></tr>`,
         )
         .join("")}</tbody>
       <tfoot><tr><td colspan="${multi ? 3 : 2}">Total</td><td class="n">${explainQty(r.qty)}</td><td></td><td class="n">${explainNumber(r.total)}</td><td class="n">${explainNumber(Math.round(r.cost))}</td></tr></tfoot></table>`;
@@ -458,8 +462,8 @@ const XP_VIEWS = {
         };
     return `<p class="xp-lead"><b>${escapeHtml(r.what)}</b></p>
       <div class="xp-kv"><span>${escapeHtml(r.srcName)}</span><span>${escapeHtml(xpWhen(x.datetime || x.created_at))}</span>${r.user ? `<span>by <b>${escapeHtml(r.user)}</b></span>` : ""}${x.business ? `<span>${escapeHtml(bizName(x.business))}</span>` : ""}${r.party ? `<span>${explainLink({ kind: "statement", title: r.party.name, spec: { source: r.src, party_id: r.party.id } }, escapeHtml(r.party.name))}</span>` : ""}</div>
-      ${x.reversed_of ? `<div class="xp-note red">This entry <b>reverses</b> ${explainLink(xpEntryView({ src: r.src, table: r.table, id: x.reversed_of }), `${escapeHtml(r.title)} #${x.reversed_of}`)}${x.note ? ` · reason: ${escapeHtml(x.note)}` : ""}</div>` : ""}
-      ${r.reversedBy ? `<div class="xp-note red">Reversed on ${escapeHtml(xpWhen(r.reversedBy.datetime))} by ${explainLink(xpEntryView({ src: r.src, table: r.table, id: r.reversedBy.id }), `${escapeHtml(r.title)} #${r.reversedBy.id}`)}${r.reversedBy.note ? ` · reason: ${escapeHtml(r.reversedBy.note)}` : ""}</div>` : ""}
+      ${x.reversed_of ? `<div class="xp-note red">This entry <b>reverses</b> ${explainLink(xpEntryView({ src: r.src, table: r.table, id: x.reversed_of }), escapeHtml(r.reversesNo))}${x.note ? ` · reason: ${escapeHtml(x.note)}` : ""}</div>` : ""}
+      ${r.reversedBy ? `<div class="xp-note red">Reversed on ${escapeHtml(xpWhen(r.reversedBy.datetime))} by ${explainLink(xpEntryView({ src: r.src, table: r.table, id: r.reversedBy.id }), escapeHtml(r.reversedBy.no))}${r.reversedBy.note ? ` · reason: ${escapeHtml(r.reversedBy.note)}` : ""}</div>` : ""}
       ${r.items.length ? `<h4>Lines</h4><table class="xp-t"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Rs</th><th class="n">Cost each</th></tr></thead><tbody>${r.items.map((i) => `<tr><td>${escapeHtml(i.product)}${i.discount ? `<div class="xp-mut">discount ${explainNumber(i.discount)}</div>` : ""}</td><td class="n">${explainQty(i.qty)} <span class="xp-mut">${escapeHtml(i.unit || "")}</span></td><td class="n">${explainNumber(i.price)}</td><td class="n">${explainNumber(i.amount)}</td><td class="n">${i.cost != null ? explainNumber(i.cost) : ""}</td></tr>`).join("")}</tbody></table>` : ""}
       <h4>Postings in the books (double entry)</h4>
       ${
@@ -473,7 +477,7 @@ const XP_VIEWS = {
   },
 
   async day(v) {
-    const r = await call("dayBook", v.spec);
+    const r = await call("dayBook", { business: bizF, ...v.spec });
     if (!r) throw new Error("Could not read the books.");
     const d = v.spec.day;
     const nav = (n) => {
@@ -614,7 +618,10 @@ async function dbRefresh(btn) {
 }
 function dbPick(day) {
   dbDay = !day ? dbDay : day > today() ? today() : day;
-  render();
+  const box = document.getElementById("dbDate");
+  if (!box) return render();
+  box.value = dbDay;
+  return dbLoadDay(renderSeq); // only the figures and the list change
 }
 let dbView = "day"; // day = every entry of one day · cash = cash book (money only, any dates)
 ownerPages.DayBook = async (v) => {
@@ -627,7 +634,6 @@ ownerPages.DayBook = async (v) => {
         ["day", "Every entry"],
         ["cash", "Cash book"],
         ["dayend", "Day-end"],
-        ["vouchers", "Vouchers"],
         ["exc", "Exceptions"],
       ];
   if (!tabs.some((t) => t[0] === dbView)) dbView = "day";
@@ -652,7 +658,7 @@ ownerPages.DayBook = async (v) => {
   }
   if (!dbDay) {
     // no entries yet: call() gives true, not a day
-    const d = await call("ownerLatestDay");
+    const d = await call("ownerLatestDay", bizF);
     if (seq !== renderSeq) return;
     dbDay = typeof d === "string" && d <= today() ? d : today();
   }
@@ -660,7 +666,7 @@ ownerPages.DayBook = async (v) => {
   v.innerHTML =
     views +
     `<div id="ntd"></div><div class="card daynav">
-      ${dateStepper(`id="dbDate" required value="${dbDay}" onchange="dbPick(this.value)"`, (n) => (n === null ? "dbPick(today())" : `dbPick(addDays(dbDay,${n}))`))}
+      ${dateStepper(`id="dbDate" required value="${dbDay}"`, (n) => (n === null ? "dbPick(today())" : n ? `dbPick(addDays(dbDay,${n}))` : "dbPick(document.getElementById('dbDate').value)"))}
       <div class="dfilt" id="dbFilters" hidden>
         <input id="dbFind" type="search" placeholder="Search" aria-label="Search entries" oninput="dbFilter()">
         <select id="dbBranch" aria-label="Branch" onchange="dbFilter()"${hasBranches() ? "" : " hidden"}></select>
@@ -672,7 +678,7 @@ ownerPages.DayBook = async (v) => {
         <button class="btn sec sm" disabled onclick="dbExport('p')">${icon("download")} PDF</button>
       </div>
     </div>
-    <div id="dbBody"><div class="card muted">Loading…</div></div>`;
+    <div id="dbBody"><div class="card muted waiting">Loading…</div></div>`;
   if (!document.getElementById("xpcss"))
     document.head.appendChild(makeElement(`<style id="xpcss">${XP_CSS}</style>`));
   await dbLoadDay(seq);
@@ -684,7 +690,7 @@ async function dbLoadDay(seq) {
   const exports = document.querySelectorAll(".daynav .dexp button");
   exports.forEach((b) => (b.disabled = true));
   window.__dbData = null;
-  el("dbBody").innerHTML = '<div class="card muted">Loading…</div>';
+  waitText(el("dbBody"), '<div class="card muted waiting">Loading…</div>');
   const r = await call("dayBook", { day: dbDay, business: bizF });
   if (seq !== renderSeq || el("dbBody")?.request !== request) return;
   if (!r) {
@@ -729,9 +735,17 @@ function dbFilter(clear = false) {
   const filtered = !!(type || q);
   el("dbClear").hidden = !(filtered || branch);
   el("dbBody").innerHTML =
-    `${filtered ? `<p class="muted u-m-0-0-6">${n ? `${n} found` : "Nothing found"} · totals are for the full day</p>` : ""}<div class="xp-page">${dayBookHtml(data)}</div>`;
+    `${filtered ? `<p class="muted u-m-0-0-6">${n ? `${n} found` : "Nothing found"} · totals are for the full day</p>` : ""}<div class="xp-page">${dayBookHtml(data)}</div>
+    <div class="card" id="dbsold">${soldHtml(dbSold(data), stNumber)}</div>`;
   el("dbBody").filtered = data;
 }
+// The products sold that day, at the end of the day book (the branches shown, the whole day).
+const dbSold = (data) =>
+  soldRows(
+    data.flatMap((s) =>
+      (s.products || []).map((x) => ({ ...x, branch: data.length > 1 ? s.srcName : "" })),
+    ),
+  );
 function dbExport(k) {
   const data = document.getElementById("dbBody")?.filtered;
   if (!data || !window.__dbData) return;
@@ -776,13 +790,20 @@ function dbExport(k) {
   ]
     .filter(Boolean)
     .join(" · ");
-  if (k === "x") xlsxDownload(title, [head, ...rows], { financial: true, subtitle: extra });
+  if (k === "x")
+    xlsxDownload(title, [head, ...rows], {
+      financial: true,
+      subtitle: extra,
+      first: [soldSheet(dbSold(data), formatDate(dbDay))],
+    });
   else
     pdfDownload(
       title,
       head,
       rows.map((row) => row.map((v) => (typeof v === "number" ? stNumber(v) : v))),
       extra,
+      null,
+      dbSold(data),
     );
 }
 
@@ -791,13 +812,13 @@ const XP_CSS = `
 .xp.on{transform:none}
 .xp-shade{position:fixed;inset:0;background:rgba(15,20,30,.2);z-index:4999;display:none}
 .xp-shade.on{display:block}
-.xp-bar{display:flex;align-items:center;gap:5px;padding:6px 10px;background:#16325c;color:#fff}
+.xp-bar{display:flex;align-items:center;gap:5px;padding:6px 10px;background:var(--acc);color:#fff}
 .xp-t{flex:1;font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .xp-b{border:1px solid rgba(255,255,255,.3);background:transparent;color:#fff;border-radius:6px;padding:3px 8px;font:600 11px/1.3 inherit;cursor:pointer;white-space:nowrap}
 .xp-b:hover{background:rgba(255,255,255,.14)}
 .xp-crumbs{padding:5px 12px 0;font-size:11px;color:#5b6270}
 .xp-crumbs:empty{display:none}
-.xp-crumbs a{color:#257de0;text-decoration:none}
+.xp-crumbs a{color:var(--acc);text-decoration:none}
 .xp-body{flex:1;overflow:auto;padding:8px 12px 24px}
 .xp-wait,.xp-err{padding:16px 0;color:#5b6270}.xp-err{color:#b3261e}
 .xp-lead{color:#3b4350;margin:2px 0 6px}
@@ -814,14 +835,14 @@ table.xp-t .n{text-align:right;white-space:nowrap}table.xp-t .nw{white-space:now
 table.xp-t tfoot td{font-weight:600;border-top:1px solid #c9ced6}
 table.xp-t tr.xp-red td{color:#b3261e}table.xp-t tr.xp-amber td{background:#fff6e6}table.xp-t tr.xp-mutrow td{color:#8a8f98}
 .xp-facts td:first-child{color:#5b6270;width:120px}
-.xp h4,.xp-page h4{font-size:12px;margin:10px 0 4px;color:#16325c}
+.xp h4,.xp-page h4{font-size:12px;margin:10px 0 4px;color:var(--acc)}
 .xp-f{border-collapse:collapse;font-size:12.5px;min-width:min(380px,100%);font-variant-numeric:tabular-nums}
 .xp-f td{padding:4px 8px;border-bottom:1px solid #eef0f3;font-weight:400}
 .xp-f .op{width:18px;color:#8a8f98;font-weight:700;text-align:center}
 .xp-f .n{text-align:right;white-space:nowrap}
-.xp-f tr.res td{font-weight:700;border-top:2px solid #16325c;border-bottom:0}
-a.xp-a{color:inherit;text-decoration:underline dotted #8fb3e0;text-underline-offset:2px;cursor:pointer}
-a.xp-a:hover{color:#1d64b5;text-decoration:underline solid}
+.xp-f tr.res td{font-weight:700;border-top:2px solid var(--acc);border-bottom:0}
+a.xp-a{color:inherit;text-decoration:underline dotted var(--acc);text-underline-offset:2px;cursor:pointer}
+a.xp-a:hover{color:var(--acc);text-decoration:underline solid}
 .xp-more{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}
 a.xp-pill{display:inline-flex;gap:4px;align-items:center;border:1px solid #d5d9e0;border-radius:12px;padding:2px 9px;text-decoration:none;font-size:11.5px;background:#fff}
 a.xp-pill:hover{background:#eef4fc}

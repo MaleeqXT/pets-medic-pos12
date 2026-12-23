@@ -18,6 +18,7 @@ const {
   nowLocal,
 } = require('./ledger');
 const { hashPin } = require('./migrations');
+const { docNumbers } = require('../docnumbers');
 
 const ROLES = ['owner', 'manager', 'cashier', 'staff'];
 const ROLE_TEXT = {
@@ -556,6 +557,7 @@ const REF_TEXT = {
 };
 /** { from, to, user_id? } → newest first. */
 function activity(db, { from, to, user_id } = {}) {
+  const noOf = docNumbers(db);
   const f = from || '0000-00-00',
     t = (to || '9999-12-31') + ' 23:59:59';
   const who = user_id ? ' AND user_id = @u' : '';
@@ -580,7 +582,7 @@ function activity(db, { from, to, user_id } = {}) {
         at: r.at,
         user_id: r.user_id,
         kind: 'entry',
-        action: `${r.rev ? 'REVERSAL: ' : ''}${REF_TEXT[r.ref_table] || r.ref_table} #${r.ref_id}`,
+        action: `${r.rev ? 'REVERSAL: ' : ''}${REF_TEXT[r.ref_table] || r.ref_table} ${noOf(r.ref_table, r.ref_id)}`,
         detail: [
           r.money ? (r.money > 0 ? 'money in ' : 'money out ') + Math.abs(r.money) : '',
           r.note || '',

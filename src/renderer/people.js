@@ -18,6 +18,43 @@ function profileGaps(p) {
 const phoneOk = (s) => !s || s.replace(/\D/g, "").length >= 10;
 const SPECIES = ["Dog", "Cat", "Bird", "Rabbit", "Other"];
 
+/* ---- the same customer in another branch's books (owner, 2026-12-23) ----
+   Satellite Town's customers and suppliers have an account on this PC too, but what they owed before stays in that
+   branch's books: it is shown beside the name, never added to the balance here. */
+let awayRows = [],
+  awayFor = "";
+const sameName = (n) =>
+  String(n)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+async function loadAway(then) {
+  const biz = shownBusiness();
+  const r = await window.db.branchAccounts(biz);
+  awayRows = r.ok && Array.isArray(r.data) ? r.data : [];
+  awayFor = biz;
+  then?.();
+}
+const awayOf = (p) =>
+  p && awayFor === p.business
+    ? awayRows.filter(
+        (r) =>
+          sameName(r.name) === sameName(p.name) && (r.side === "ap") === (p.type === "supplier"),
+      )
+    : [];
+const awayText = (p) =>
+  awayOf(p)
+    .filter((r) => Math.abs(r.balance) >= 0.5)
+    .map(
+      (r) =>
+        `${r.side === "ap" ? (r.balance > 0 ? "we owe" : "we paid ahead") : r.balance > 0 ? "owes" : "has an advance of"} ${stMoney(Math.abs(r.balance))} in ${r.srcName}'s books`,
+    )
+    .join(", ");
+const awayChip = (p) => {
+  const t = awayText(p);
+  return t ? ` <span class="chip warn" data-away>${escapeHtml(t)}</span>` : "";
+};
+
 /* ---- profile form ---- */
 let prof = null; // the form being edited: { id, type, business, contacts: [...], onSaved }
 function profileModal(id, init = {}) {
@@ -218,8 +255,7 @@ function drawProfilePets(partyId) {
         : ""
     }`;
 }
-// Opened from the profile (back = profile) or from the OPD visit (back = the visit screen).
-function petModal(petId, partyId, back = "profile") {
+function petModal(petId, partyId) {
   const x = petId
     ? appData.pets.find((p) => p.id == petId)
     : {
@@ -255,16 +291,12 @@ function petModal(petId, partyId, back = "profile") {
         : ""
     }
     <div class="sb u-mt12"><span></span>
-      <div class="flex"><button class="btn sec" onclick="petBack('${back}',${partyId})">Back</button><button class="btn" onclick="savePetForm(${petId || 0},${partyId},'${back}')">Save</button>
+      <div class="flex"><button class="btn sec" onclick="profileModal(${partyId})">Back</button><button class="btn" onclick="savePetForm(${petId || 0},${partyId})">Save</button>
       </div>
     </div>`);
   setTimeout(() => document.getElementById("pt_name")?.focus(), 50);
 }
-function petBack(back, partyId) {
-  if (back === "profile") profileModal(partyId);
-  else closeModal();
-}
-async function savePetForm(petId, partyId, back) {
+async function savePetForm(petId, partyId) {
   const g = (x) => (document.getElementById(x)?.value || "").trim();
   if (!g("pt_name")) {
     toast("Pet's name required");
@@ -285,12 +317,7 @@ async function savePetForm(petId, partyId, back) {
   if (!id) return;
   toast("✓ Pet saved");
   await refresh();
-  if (back === "visit" && visit) {
-    visit.petId = String(id);
-    visit.patientName = g("pt_name");
-    closeModal();
-    render();
-  } else profileModal(partyId);
+  profileModal(partyId);
 }
 /* ---- pet medical history and vaccination card ---- */
 const VACCINES = [
@@ -448,7 +475,7 @@ function reminderModal(kind, id) {
     };
   } else {
     p = party(id);
-    vals = { balance: money(p.balance) };
+    vals = p && { balance: money(owedAll(p)) }; // with what stands in another branch's books
   }
   if (!p) {
     toast("This pet has no owner account");
@@ -458,7 +485,7 @@ function reminderModal(kind, id) {
     ...vals,
     name: p.name,
     business: p.business === "khosa_traders" ? "Khosa Traders" : "The Pets Medic",
-    branch: appData.meta.branch,
+    branch: placeName(),
     date: prettyDate(today()),
   };
   const phone = p.whatsapp || p.phone || "";

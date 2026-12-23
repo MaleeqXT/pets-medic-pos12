@@ -22,7 +22,17 @@ function crPresets() {
 }
 
 /** Every figure of the report for shownBusiness() between from and to (dates as yyyy-mm-dd, inclusive). */
-function counterPeriod(from, to) {
+function counterPeriod(from, to, books) {
+  // the dashboard: the entries of every branch stand in for this PC's while the report is added up
+  if (books) {
+    const mine = appData;
+    appData = { ...mine, ...books };
+    try {
+      return { ...counterPeriod(from, to), branch: books.branch };
+    } finally {
+      appData = mine;
+    }
+  }
   const inP = (x) => x.date >= from && x.date <= to && x.business === shownBusiness();
   const sales = appData.sales.filter(inP),
     opd = appData.opd.filter(inP),
@@ -126,6 +136,7 @@ function counterPeriod(from, to) {
       ...e,
       date: e.x.date,
       time: e.x.time || "",
+      no: (e.x.isReversal ? e.x.refNo : e.x.no) || "",
       reversal: !!e.x.isReversal,
       note: e.x.isReversal ? e.x.note || "" : "",
     }))
@@ -134,10 +145,11 @@ function counterPeriod(from, to) {
     from,
     to,
     business: shownBusiness(),
-    branch: appData.meta.branch,
+    branch: placeName(),
     total: figures(sales, opd, exp, rec, sup, adv),
     advances: entries.filter((e) => e.type === "Staff advance"),
     days,
+    sold: soldFrom(sales, opd),
     heads: Object.values(heads).sort((a, b) => b.amount - a.amount),
     recoveries: entries.filter((e) => e.type === "Recovery"),
     supplier: entries.filter((e) => e.type === "Supplier pay"),
@@ -182,33 +194,31 @@ function counterReportDoc(r, opts = { entries: true }) {
   const share = (v) => (t.collected ? Math.round((v / t.collected) * 100) + "%" : "");
   const list = (rows, empty) =>
     rows.length
-      ? `<table class="cr-t"><thead><tr><th>Date</th><th>Name</th><th>Paid by</th><th class="n">Amount</th></tr></thead><tbody>${rows
+      ? `<table class="cr-t"><thead><tr><th>Date</th><th>Number</th><th>Name</th><th>Paid by</th><th class="n">Amount</th></tr></thead><tbody>${rows
           .map(
             (e) =>
-              `<tr${e.reversal ? ' class="rev"' : ""}><td>${escapeHtml(formatDate(e.date))} <span class="tm">${escapeHtml(e.time)}</span></td><td>${escapeHtml(e.detail)}${e.reversal ? " — reversed: " + escapeHtml(e.note) : ""}</td><td>${escapeHtml(e.pay)}</td><td class="n">${formatNumber(Math.abs(e.amount) * (e.reversal ? -1 : 1))}</td></tr>`,
+              `<tr${e.reversal ? ' class="rev"' : ""}><td>${escapeHtml(formatDate(e.date))} <span class="tm">${escapeHtml(e.time)}</span></td><td class="tm">${escapeHtml(e.no)}</td><td>${escapeHtml(e.detail)}${e.reversal ? " — reversed: " + escapeHtml(e.note) : ""}</td><td>${escapeHtml(e.pay)}</td><td class="n">${formatNumber(Math.abs(e.amount) * (e.reversal ? -1 : 1))}</td></tr>`,
           )
           .join(
             "",
-          )}<tr class="tot"><td colspan="3">Total</td><td class="n">${formatNumber(rows.reduce((a, e) => a + Math.abs(e.amount) * (e.reversal ? -1 : 1), 0))}</td></tr></tbody></table>`
+          )}<tr class="tot"><td colspan="4">Total</td><td class="n">${formatNumber(rows.reduce((a, e) => a + Math.abs(e.amount) * (e.reversal ? -1 : 1), 0))}</td></tr></tbody></table>`
       : `<div class="cr-none">${empty}</div>`;
   return `<style>
     .cr-k-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 10px 0 4px; }
-    .cr-k { border: 1px solid #e3e6e4; border-left: 3px solid ${docAccent()}; border-radius: 6px; padding: 6px 9px; background: #fafbfa; }
+    .cr-k { border: 1px solid #e3e6e4; border-left: 3px solid var(--acc, ${docAccent()}); border-radius: 6px; padding: 6px 9px; background: #fafbfa; }
     .cr-k span { display: block; color: #6b6f76; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
     .cr-k b { font-size: 14.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .cr-k.neg b { color: #b42318; } .cr-k.main { background: #f1f3fa; }
+    .cr-k.neg b { color: #b42318; } .cr-k.main { background: #f2f5f3; }
     table.cr-t { font-size: 11px; } table.cr-t th { font-size: 9.5px; padding: 5px 6px; } table.cr-t td { padding: 4px 6px; }
     table.cr-t th.n { text-align: right; }
     .cr-none { color: #6b6f76; font-size: 12px; padding: 4px 0 2px; }
     .cr-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     .cr-two h4 { margin-top: 10px; }
   </style>
-  ${docHeader("Counter report", period)}
+  ${docHeader(r.from === r.to ? "Day report" : "Counter report", period)}
   <div class="doc-meta">
     <div><span>Period</span><b>${escapeHtml(period)}</b></div>
-    <div><span>Days</span><b>${r.days.length}</b></div>
     <div><span>Branch</span><b>${escapeHtml(r.branch)}</b></div>
-    <div><span>Business</span><b>${escapeHtml(bizName(r.business))}</b></div>
     <div><span>Entries</span><b>${r.entries.length}</b></div>
     <div><span>Made</span><b>${escapeHtml(formatDate(today()))} ${escapeHtml(now.toTimeString().slice(0, 5))}</b></div>
   </div>
@@ -217,6 +227,7 @@ function counterReportDoc(r, opts = { entries: true }) {
     ${t.advances ? tile("Staff advances", t.advances) : ""}${tile("Recoveries", t.recoveries)}${tile("Supplier paid", t.supplier)}${tile("Credit given", t.credit, "neg")}
     <div class="cr-k"><span>Bills</span><b>${t.bills}</b></div>
   </div>
+  ${soldHtml(r.sold)}
   <div class="cr-two">
     <div>
       <h4>Money collected by method</h4>
@@ -237,9 +248,13 @@ function counterReportDoc(r, opts = { entries: true }) {
       }
     </div>
   </div>
-  <h4>Day by day</h4>
+  ${
+    r.days.length > 1
+      ? `<h4>Day by day</h4>
   <table class="cr-t"><thead><tr><th>Date</th>${cols.map(([h]) => `<th class="n">${h}</th>`).join("")}</tr></thead>
-    <tbody>${dayRows}<tr class="tot"><td>Total</td>${cols.map(([, f, c]) => `<td class="n">${cell(f(t), c)}</td>`).join("")}</tr></tbody></table>
+    <tbody>${dayRows}<tr class="tot"><td>Total</td>${cols.map(([, f, c]) => `<td class="n">${cell(f(t), c)}</td>`).join("")}</tr></tbody></table>`
+      : ""
+  }
   <h4>Recoveries from customers</h4>
   ${list(r.recoveries, "No recoveries in this period.")}
   <h4>Payments to suppliers</h4>
@@ -249,7 +264,7 @@ function counterReportDoc(r, opts = { entries: true }) {
     r.corrections.length
       ? `<h4>Corrections (reversed entries)</h4>
   <table class="cr-t"><thead><tr><th>Date</th><th>Type</th><th>Detail</th><th>Reason</th><th class="n">Amount</th></tr></thead><tbody>
-    ${r.corrections.map((e) => `<tr class="rev"><td>${escapeHtml(formatDate(e.date))} <span class="tm">${escapeHtml(e.time)}</span></td><td>${escapeHtml(e.type)}</td><td>${escapeHtml(e.detail)}</td><td>${escapeHtml(e.note)}</td><td class="n">${formatNumber(e.amount)}</td></tr>`).join("")}
+    ${r.corrections.map((e) => `<tr class="rev"><td>${escapeHtml(formatDate(e.date))} <span class="tm">${escapeHtml(e.time)}</span></td><td>${escapeHtml(e.type)}</td><td>${escapeHtml(e.no)} ${escapeHtml(e.detail)}</td><td>${escapeHtml(e.note)}</td><td class="n">${formatNumber(e.amount)}</td></tr>`).join("")}
   </tbody></table>`
       : ""
   }
@@ -263,11 +278,12 @@ function counterReportDoc(r, opts = { entries: true }) {
     !opts.entries
       ? ""
       : r.entries.length
-        ? `<table class="cr-t"><thead><tr><th>Date</th><th>Time</th><th>Type</th><th>Detail</th><th>Pay</th><th class="n">Amount</th></tr></thead><tbody>
-    ${r.entries.map((e) => `<tr${e.reversal ? ' class="rev"' : ""}><td>${escapeHtml(formatDate(e.date))}</td><td>${escapeHtml(e.time)}</td><td>${escapeHtml(e.type)}</td><td>${escapeHtml(e.detail)}${e.reversal ? " — " + escapeHtml(e.note) : ""}</td><td>${escapeHtml(e.pay)}</td><td class="n">${formatNumber(e.amount)}</td></tr>`).join("")}
+        ? `<table class="cr-t"><thead><tr><th>Date</th><th>Time</th><th>Type</th><th>Number</th><th>Detail</th><th>Pay</th><th class="n">Amount</th></tr></thead><tbody>
+    ${r.entries.map((e) => `<tr${e.reversal ? ' class="rev"' : ""}><td>${escapeHtml(formatDate(e.date))}</td><td>${escapeHtml(e.time)}</td><td>${escapeHtml(e.type)}</td><td class="tm">${escapeHtml(e.no)}</td><td>${escapeHtml(e.detail)}${e.reversal ? " — " + escapeHtml(e.note) : ""}</td><td>${escapeHtml(e.pay)}</td><td class="n">${formatNumber(e.amount)}</td></tr>`).join("")}
   </tbody></table>`
         : '<div class="cr-none">No entries in this period.</div>'
   }
+  ${r.credit ? creditTopHtml(r.credit) : ""}
   <div class="doc-sign"><div>Prepared by (counter)</div><div>Checked by (Admin)</div></div>
   ${docFooter()}`;
 }
@@ -285,7 +301,7 @@ function counterReportXlsx(r) {
   const sheet = (name, blocks, landscape = false) => ({
     name,
     title,
-    subtitle: name === "Summary" ? subtitle : `${name} · ${r.branch} · ${period}`,
+    subtitle: name === "Money summary" ? subtitle : `${name} · ${r.branch} · ${period}`,
     blocks,
     landscape,
     footer,
@@ -306,6 +322,7 @@ function counterReportXlsx(r) {
     { h: "Date", w: 12, t: "date" },
     { h: "Time", w: 7 },
     { h: "Type", w: 13 },
+    { h: "Number", w: 17 },
     { h: "Detail", w: 42 },
     { h: "Pay", w: 22 },
     { h: "Amount", w: 14, t: "money" },
@@ -317,6 +334,7 @@ function counterReportXlsx(r) {
         e.date,
         e.time,
         e.type,
+        e.no,
         e.detail,
         e.pay,
         e.amount,
@@ -328,13 +346,14 @@ function counterReportXlsx(r) {
     "Total",
     "",
     "",
+    "",
     `${list.length} entr${list.length === 1 ? "y" : "ies"}`,
     "",
     list.reduce((a, e) => a + e.amount, 0),
     "",
   ];
   const sheets = [
-    sheet("Summary", [
+    sheet("Money summary", [
       {
         heading: "Report",
         cols: [
@@ -436,16 +455,37 @@ function counterReportXlsx(r) {
       true,
     ),
   ];
-  return XLSX_STYLED.build({ accent: docAccent(), sheets });
+  sheets.unshift({ ...soldSheet(r.sold, `${r.branch} · ${period}`), footer });
+  if (r.credit) sheets.push(creditSheet(r.credit));
+  return reportExcel({ sheets });
 }
 
 function crName(r) {
-  return `Counter report ${r.branch} ${formatDate(r.from).replace(/\//g, "-")} to ${formatDate(r.to).replace(/\//g, "-")}`;
+  // this PC's branch can be the other business's shop, so the business is named too
+  const where = [...new Set([bizName(r.business), r.branch])].join(" ");
+  if (r.from === r.to) return `Day report ${where} ${formatDate(r.from).replace(/\//g, "-")}`;
+  return `Counter report ${where} ${formatDate(r.from).replace(/\//g, "-")} to ${formatDate(r.to).replace(/\//g, "-")}`;
 }
 
-/** The Period report window: pick the dates, see the report, save it as PDF / Excel or print. */
+/** Today screen: today saved as a PDF in one click. */
+async function dayReportPdf(button) {
+  const day = today();
+  button.disabled = true;
+  toast("Making the PDF…", 6000);
+  try {
+    const r = counterPeriod(day, day);
+    r.credit = await loadCredit(day);
+    await saveDocPdf(counterReportDoc(r), crName(r), r.business);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/** The Period report window (dashboard, Day-end; every branch or one): pick the dates, see the report, save it as PDF / Excel or print. */
 function counterReportModal() {
   const t = today();
+  const office = mode === "office";
+  let branch = office && hasBranches() ? deBranch : "";
   if (!crFrom || !crTo) [crFrom, crTo] = [t.slice(0, 8) + "01", t];
   openModal(`<div class="sb" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
       <h3 class="u-m0">${icon("file-earmark-bar-graph")} Period report</h3>
@@ -459,11 +499,13 @@ function counterReportModal() {
     <div class="flex" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
       <label class="flex" style="gap:4px">From <input type="date" id="crF" value="${crFrom}" max="${t}" class="u-w-auto"></label>
       <label class="flex" style="gap:4px">To <input type="date" id="crT" value="${crTo}" max="${t}" class="u-w-auto"></label>
+      ${office && hasBranches() ? '<label class="flex" style="gap:4px">Branch <select id="crBr" class="u-w-auto"><option value="">All branches</option></select></label>' : ""}
+      ${searchBtn("", "crGo")}
       ${crPresets()
         .map(([l, f, to], i) => `<button class="btn sm sec" data-cr="${i}">${l}</button>`)
         .join("")}
-      <label class="flex" style="gap:4px;margin-left:6px" title="A month can have a thousand entries: the PDF then runs to many pages. Excel always has every entry.">
-        <input type="checkbox" id="crAll"> List every entry</label>
+      <label class="flex u-nowrap" style="gap:4px;margin-left:6px" title="A month can have a thousand entries: the PDF then runs to many pages. Excel always has every entry.">
+        <input type="checkbox" id="crAll" class="u-w-auto"> List every entry</label>
     </div>
     <div class="stmtdoc" id="crDoc"></div>`);
   document.getElementById("modal").classList.add("wide");
@@ -471,18 +513,51 @@ function counterReportModal() {
     picked = false; // once the cashier ticks/unticks the box, the period no longer decides it
   const all = document.getElementById("crAll");
   const opts = () => ({ entries: all.checked });
-  const draw = () => {
+  let loading = null; // the credit customers come from the books, a moment after the rest
+  const draw = () => (loading = load());
+  let asked = 0; // only the newest question is drawn
+  const load = async () => {
+    const question = ++asked;
     let f = document.getElementById("crF").value || t,
       to = document.getElementById("crT").value || t;
     if (to > t) to = t;
     if (f > to) [f, to] = [to, f];
     [crFrom, crTo] = [f, to];
-    r = counterPeriod(f, to);
+    const books =
+      office && (await call("periodBooks", { business: shownBusiness(), from: f, to, branch }));
+    const box = document.getElementById("crBr");
+    if (question !== asked || !document.getElementById("crDoc") || (office && !books)) return;
+    if (box)
+      box.replaceChildren(
+        new Option("All branches", ""),
+        ...books.places.map((b) => new Option(b.name, b.code, false, b.code === branch)),
+      );
+    const report = counterPeriod(f, to, books);
+    r = report;
     if (!picked) all.checked = r.days.length <= 7; // short periods list every entry
     showDoc(document.getElementById("crDoc"), counterReportDoc(r, opts()));
+    const credit = await loadCredit(to, office);
+    if (credit && branch) credit.rows = credit.rows.filter((x) => x.src === branch);
+    report.credit = credit;
+    const host = document.getElementById("crDoc");
+    if (r === report && host) showDoc(host, counterReportDoc(r, opts()));
   };
-  document.getElementById("crF").onchange = draw;
-  document.getElementById("crT").onchange = draw;
+  const go = document.getElementById("crGo");
+  go.onclick = draw;
+  const box = document.getElementById("crBr");
+  if (box)
+    box.onchange = () => {
+      branch = box.value;
+      draw();
+    };
+  // dates typed but not searched yet: the file must hold the dates in the boxes
+  const ready = () => {
+    if (go.classList.contains("due")) {
+      go.classList.remove("due");
+      draw();
+    }
+    return loading;
+  };
   all.onchange = () => {
     picked = true;
     draw();
@@ -495,11 +570,17 @@ function counterReportModal() {
       draw();
     };
   });
-  document.getElementById("crPdf").onclick = () =>
-    saveDocPdf(counterReportDoc(r, opts()), crName(r), r.business);
-  document.getElementById("crXls").onclick = () =>
-    saveFile(crName(r).replace(/\s+/g, "_") + ".xlsx", counterReportXlsx(r));
-  document.getElementById("crPrint").onclick = () =>
-    call("printDoc", docPrintPage(counterReportDoc(r, opts()), crName(r), r.business));
+  document.getElementById("crPdf").onclick = async () => {
+    await ready();
+    if (r) saveDocPdf(counterReportDoc(r, opts()), crName(r), r.business);
+  };
+  document.getElementById("crXls").onclick = async () => {
+    await ready();
+    if (r) saveFile(crName(r).replace(/\s+/g, "_") + ".xlsx", counterReportXlsx(r));
+  };
+  document.getElementById("crPrint").onclick = async () => {
+    await ready();
+    if (r) call("printDoc", docPrintPage(counterReportDoc(r, opts()), crName(r), r.business));
+  };
   draw();
 }

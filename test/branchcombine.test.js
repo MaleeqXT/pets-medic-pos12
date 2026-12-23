@@ -138,11 +138,13 @@ test('the day Excel file has the sales and money but no cost or profit', () => {
     branch: branches.thisBranch(qr.db),
   });
   assert.deepEqual(Object.keys(sheets), [
-    'Summary',
+    'Sales summary', // by category, then by item (2026-12-23)
+    'Money summary',
     'Sales',
     'Expenses',
     'Recoveries',
     'Stock on hand',
+    'Credit customers', // who owes, oldest first (2026-12-22)
   ]);
   assert.equal(sheets.Sales.length, 2);
   const [head, row] = sheets.Sales;

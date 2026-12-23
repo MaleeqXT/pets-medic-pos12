@@ -55,7 +55,7 @@ class AccountLedger extends PosTool
             $entries[] = [
                 'date_time' => $r['datetime'],
                 'what' => self::kind($r['ref_table']).($r['reversed_of'] ? ' (correction / reversal)' : ''),
-                'ref' => $r['ref_table'].' #'.$r['ref_id'],
+                'ref' => self::number($pos, $db, $r['ref_table'], (int) $r['ref_id']),
                 'details' => self::details($pos, $db, $r['ref_table'], (int) $r['ref_id']),
                 'note' => $r['note'],
                 'debit' => PosReader::money($r['debit']),
@@ -78,6 +78,34 @@ class AccountLedger extends PosTool
         ];
     }
 
+    /** The document's number as the POS prints it (src/docnumbers.js): INV-B4-000123. */
+    public static function number(PosReader $pos, PDO $db, string $table, int $id): string
+    {
+        $tell = ['payments' => 'direction', 'orders' => 'kind', 'vouchers' => 'kind'][$table] ?? "''";
+        try {
+            $r = $pos->rows($db, "SELECT branch_id, {$tell} AS tell FROM {$table} WHERE id = ?", [$id])[0] ?? null;
+        } catch (\PDOException) {
+            $r = null; // a branch on an older app may lack a table
+        }
+        $prefix = match ($table) {
+            'sales' => 'INV',
+            'payments' => ($r['tell'] ?? '') === 'out' ? 'PAY' : 'REC',
+            'orders' => ($r['tell'] ?? '') === 'purchase' ? 'ORD' : 'SO',
+            'vouchers' => ($r['tell'] ?? '') === 'journal' ? 'JV' : 'VCH',
+            'purchases' => 'PO',
+            'sale_returns' => 'SR',
+            'purchase_returns' => 'PR',
+            'opd' => 'OPD',
+            'expenses' => 'EXP',
+            'opening_entries' => 'OB',
+            'staff_advances' => 'ADV',
+            'salary_payments' => 'SAL',
+            default => strtoupper($table),
+        };
+
+        return $prefix.($r ? '-B'.$r['branch_id'] : '').'-'.str_pad((string) $id, 6, '0', STR_PAD_LEFT);
+    }
+
     public static function kind(?string $t): string
     {
         return match ($t) {
@@ -85,7 +113,7 @@ class AccountLedger extends PosTool
             'opd' => 'Clinic visit',
             'payments' => 'Payment',
             'sale_returns' => 'Sale return',
-            'purchases' => 'Purchase',
+            'purchases' => 'Purchase order',
             'purchase_returns' => 'Purchase return',
             'opening_entries' => 'Opening balance',
             'vouchers' => 'Journal voucher',

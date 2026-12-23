@@ -7,14 +7,14 @@ const path = require('node:path');
 const { app, BrowserWindow, dialog } = require('electron');
 const { loadHtml, printPrefs } = require('./htmlfile');
 
-async function makePdf(html) {
+async function makePdf(html, minutes = 1) {
   const win = new BrowserWindow({
     show: false,
     width: 900,
     height: 1200,
     webPreferences: printPrefs(html),
   });
-  const guard = setTimeout(() => !win.isDestroyed() && win.destroy(), 60 * 1000);
+  const guard = setTimeout(() => !win.isDestroyed() && win.destroy(), minutes * 60 * 1000);
   try {
     await loadHtml(win, html);
     return await win.webContents.printToPDF({
@@ -30,8 +30,8 @@ async function makePdf(html) {
 }
 
 /** html: a whole page; opts: { name: file name without .pdf } → saved path, or null */
-async function savePdf(html, { name = 'Pets Medic' } = {}) {
-  const pdf = await makePdf(html);
+async function savePdf(html, { name = 'Pets Medic', minutes } = {}) {
+  const pdf = await makePdf(html, minutes);
   const folder = path.join(app.getPath('documents'), 'Pets Medic POS');
   fs.mkdirSync(folder, { recursive: true });
   const safe =

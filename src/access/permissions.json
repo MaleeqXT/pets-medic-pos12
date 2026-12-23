@@ -54,7 +54,7 @@
       "permissions": [
         {
           "name": "admin.daybook",
-          "label": "Day book, vouchers and exceptions"
+          "label": "Day book and exceptions"
         },
         {
           "name": "admin.ownerreport",
@@ -83,6 +83,22 @@
         {
           "name": "admin.group",
           "label": "Branches & group"
+        },
+        {
+          "name": "admin.whatsapp",
+          "label": "WhatsApp autobot",
+          "hint": "Sends payment reminders to credit customers"
+        }
+      ]
+    },
+    {
+      "key": "delivery",
+      "label": "Delivery boy",
+      "hint": "Tick this alone: the account then opens its own deliveries and nothing else",
+      "permissions": [
+        {
+          "name": "delivery.work",
+          "label": "Receives deliveries, presses Packed and Delivered"
         }
       ]
     },
@@ -168,6 +184,10 @@
     "Khosa Traders Cashier": {
       "business": "khosa_traders",
       "permissions": ["counter.sale", "counter.expense", "counter.recovery", "counter.today"]
+    },
+    "Delivery boy": {
+      "business": "khosa_traders",
+      "permissions": ["delivery.work"]
     }
   }
 }

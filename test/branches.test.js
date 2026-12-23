@@ -279,3 +279,37 @@ test('the branch is locked once the PC has entries: a change needs the PIN and a
   const txt = JSON.stringify(receiptPreview(db, 'sales', s.ref_id));
   assert.match(txt, /INV-B2-0+1/);
 });
+
+test('a Khosa Traders PC that also sells for The Pets Medic: its clinic, names and pages', () => {
+  const { limitTo, withSources, setClinic, placeName, clinicSetting } = branches;
+  const kt = pc(4),
+    st = pc(1);
+  const dir = path.join(tmp, 'clinic');
+  fs.mkdirSync(dir);
+  const file = path.join(tmp, 'st-clinic.sqlite');
+  branches.exportBranchFile(st.db, file);
+  branches.importBranchFile(kt.db, { user_id: 1 }, file, dir);
+  const names = (business) =>
+    withSources(kt.db, limitTo(dir, null, null, business), (all) => all.map((s) => s.info.name));
+  assert.equal(clinicSetting(kt.db), null, 'never chosen');
+  assert.ok(!names(PM).includes('Khosa Traders'));
+  assert.deepEqual(names('khosa_traders'), ['Khosa Traders'], 'the clinic holds nothing of it');
+  assert.throws(() => setClinic(kt.db, 'KT'), /branch of The Pets Medic/);
+  setClinic(kt.db, 'QR');
+  assert.equal(branches.thisBranch(kt.db).code, 'KT', 'the PC, and so its document numbers, stay');
+  assert.equal(placeName(kt.db, PM), 'Queens Road');
+  assert.equal(placeName(kt.db, 'khosa_traders'), 'Khosa Traders');
+  assert.deepEqual(names(PM).sort(), ['Queens Road', 'Satellite Town']);
+  // locked: a change needs the PIN and a reason
+  assert.throws(() => setClinic(kt.db, 'ST'), /Admin PIN/);
+  assert.throws(() => setClinic(kt.db, 'ST', { pinOk: true }), /Say why/);
+  setClinic(kt.db, 'ST', { pinOk: true, reason: 'moved' });
+  assert.deepEqual(names(PM).sort(), ['Satellite Town', 'Satellite Town (this PC)']);
+  setClinic(kt.db, '*', { pinOk: true, reason: 'all' });
+  assert.equal(placeName(kt.db, PM), 'All branches');
+  // a clinic's own PC: choosing the clinic is choosing the PC's branch
+  setClinic(st.db, 'BH', { pinOk: true, reason: 'moved' });
+  assert.equal(branches.thisBranch(st.db).code, 'BH');
+  kt.db.close();
+  st.db.close();
+});

@@ -246,7 +246,7 @@ app.whenReady().then(async () => {
   await step(
     'return 1 of 3 for cash',
     `const q0 = appData.products.find(p=>p.code==="F1").qty; rtn.lines[0].back = 1; document.getElementById("rmeth").value = "Cash"; document.getElementById("rwhy").value = "bag torn"; await saveReturn();
-    const r = appData.sales.find(s => s.isReturn); return [r && r.total, appData.products.find(p=>p.code==="F1").qty - q0, document.getElementById("view").innerText.includes("Return from #${retBill}")];`,
+    const r = appData.sales.find(s => s.isReturn); return [r && r.total, appData.products.find(p=>p.code==="F1").qty - q0, document.getElementById("view").innerText.includes("return of INV-")];`,
   ).then((r) =>
     expect(
       r && r[0] === -1500 && r[1] === 1 && r[2],
@@ -267,7 +267,7 @@ app.whenReady().then(async () => {
         (() => {
           const h = require('../src/main/receipt').receiptHtml(db, 'sale_returns', 1);
           expect(
-            h.includes('RETURN #1') && h.includes('bag torn') && !/cost/i.test(h),
+            h.includes('SR-B1-000001') && h.includes('bag torn') && !/cost/i.test(h),
             'receipt shows the return and no cost',
           );
           return h.length;

@@ -111,15 +111,45 @@ class BooksCopy
                 ->each(fn (Collection $gone) => $mine()->whereIn($id, $gone->values()->all())->delete());
         }
 
-        $rows->select($names)->cursor()->chunk(500)->each(fn ($part) => $mysql
-            ->table(self::RENAMED[$table] ?? $table)
-            ->upsert(
-                $part->map(fn (object $row): array => [self::PC => $branch] + (array) $row)->values()->all(),
+        // Only rows that differ are written: reading is many times faster than writing, and the sign-in
+        // server answers nobody while a copy runs (the compare at each start took a minute).
+        $keyOf = fn (object $row): string => json_encode(array_map(fn (string $name): string => (string) $row->{$name}, $key));
+        // whole numbers are read as a range, which is quicker than a list of 500
+        $these = fn ($query, Collection $ids) => is_int($ids->first()) && is_int($ids->last())
+            ? $query->whereBetween($id, [$ids->first(), $ids->last()])
+            : $query->whereIn($id, $ids->values()->all());
+        collect(array_unique($rows->pluck($id)->all()))->chunk(500)->each(function (Collection $ids) use ($books, $mysql, $mine, $these, $table, $branch, $names, $key, $id, $keyOf, $last): void {
+            $part = $these($books->table($table), $ids)->get($names);
+            if ($last === null) {
+                $there = $these($mine(), $ids)->get($names)->keyBy($keyOf);
+                $part = $part->reject(fn (object $row): bool => $there->has($keyOf($row)) && $this->sameRow($row, $there->get($keyOf($row)), $names));
+            }
+            $part->chunk(500)->each(fn (Collection $changed) => $mysql->table(self::RENAMED[$table] ?? $table)->upsert(
+                $changed->map(fn (object $row): array => [self::PC => $branch] + (array) $row)->values()->all(),
                 [self::PC, ...$key],
                 array_values(array_diff($names, $key)) ?: [$id],
             ));
+        });
 
         return $count;
+    }
+
+    /** Text must match letter for letter; numbers by value (5 and 5.0). In doubt: not the same. */
+    private function sameRow(object $books, object $copy, array $names): bool
+    {
+        if ((array) $books === (array) $copy) {
+            return true;
+        }
+        foreach ($names as $name) {
+            $a = $books->{$name};
+            $b = $copy->{$name};
+            $numbers = (is_int($a) || is_float($a)) && (is_int($b) || is_float($b));
+            if ($a !== $b && ! ($numbers && (float) $a === (float) $b)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Append-only: a trigger refuses every UPDATE (no WHEN condition). */

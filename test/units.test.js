@@ -20,6 +20,19 @@ test('unit spellings: KG, PCS and VIAL; anything else is kept', () => {
   for (const s of ['pcs', 'pc', 'Piece', 'PIECES', '']) assert.equal(units.normUnit(s), 'PCS');
   for (const s of ['vial', 'Vials', 'VAILS']) assert.equal(units.normUnit(s), 'VIAL');
   assert.equal(units.normUnit('LTR'), 'LTR');
+  for (const [typed, unit] of [
+    ['boxes', 'BOX'],
+    ['gm', 'GRAM'],
+    ['pkt', 'PACKET'],
+    ['Litre', 'LTR'],
+    ['Tin', 'Tin'],
+  ])
+    assert.equal(units.normUnit(typed), unit);
+  assert.equal(units.label('PCS'), 'Pieces (PCS)');
+  assert.deepEqual(
+    [units.say(5, 'PCS'), units.say(1, 'BOX'), units.say(12.5, 'KG'), units.say(3, 'Tin')],
+    ['5 pieces', '1 box', '12.5 kg', '3 Tin'],
+  );
   assert.equal(units.normUnit('1 KG'), '1 KG', 'a pack size is not the unit KG');
   assert.equal(units.byWeight('kgs'), true);
   assert.equal(units.byWeight('1 KG'), false);

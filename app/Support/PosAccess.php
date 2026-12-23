@@ -19,6 +19,9 @@ class PosAccess
     /** Khosa Traders and The Pets Medic each have their own roles (owner, 2026-12-19). */
     public const BUSINESSES = ['pets_medic', 'khosa_traders'];
 
+    /** Opens a delivery boy's own page (Khosa Traders). */
+    public const DELIVERY = 'delivery.work';
+
     /** @return array{groups: list<array<string, mixed>>, defaultRoles: array<string, array{business: string, permissions: list<string>}>} */
     public static function catalog(): array
     {

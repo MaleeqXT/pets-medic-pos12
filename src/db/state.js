@@ -3,6 +3,7 @@
 // counter screen never even receives that data.
 
 const reports = require('./reports');
+const { docNo, docNumbers } = require('../docnumbers');
 const staffDb = require('./staff');
 
 const { closedNow } = require('./periods');
@@ -30,6 +31,8 @@ const BUSINESS_NAMES = { pets_medic: 'The Pets Medic', khosa_traders: 'Khosa Tra
 // id → id of the row that reversed it
 function reversedByMap(db, table) {
   const m = new Map();
+  m.table = table;
+  m.noOf = docNumbers(db);
   for (const r of db
     .prepare(`SELECT id, reversed_of FROM ${table} WHERE reversed_of IS NOT NULL`)
     .all())
@@ -44,7 +47,10 @@ function linesBy(db, table, fk) {
   }
   return m;
 }
+// no = the document's number (src/docnumbers.js); refNo = the number of the entry it reverses
 const revFields = (row, revBy) => ({
+  no: docNo(revBy.table, row),
+  refNo: row.reversed_of != null ? revBy.noOf(revBy.table, row.reversed_of) : undefined,
   isReversal: row.reversed_of != null,
   refId: row.reversed_of,
   reversedBy: revBy.get(row.id) || null,
@@ -161,6 +167,7 @@ function loadState(db, { office, role = null, person = null }) {
       table: 'sale_returns',
       isReturn: true,
       returnOf: r.sale_id,
+      returnNo: srRev.noOf('sales', r.sale_id),
       date: date(r.datetime),
       time: time(r.datetime),
       customerId: r.customer_id,
@@ -252,6 +259,7 @@ function loadState(db, { office, role = null, person = null }) {
       table: 'purchase_returns',
       isReturn: true,
       returnOf: r.purchase_id,
+      returnNo: prRev.noOf('purchases', r.purchase_id),
       date: date(r.datetime),
       supplierId: r.supplier_id,
       business: r.business,
@@ -425,6 +433,7 @@ function loadState(db, { office, role = null, person = null }) {
     .all()
     .map((o) => ({
       id: o.id,
+      no: docNo('orders', o),
       date: date(o.datetime),
       time: time(o.datetime),
       kind: o.kind,

@@ -70,7 +70,7 @@ test('a closed month takes nothing new and cannot be reversed into', () => {
   assert.throws(() => expense(db, '2026-11-20 10:00:00'), /closed/);
   assert.throws(
     () => transactions.reverse(db, at('2026-12-02 10:00:00'), 'expenses', id, 'oops'),
-    /journal/,
+    /reopen that month/,
   );
   assert.throws(() => periods.reopenDay(db, at(), '2026-11-10', 'x'), /not closed|month/);
   expense(db, '2026-12-02 10:00:00');

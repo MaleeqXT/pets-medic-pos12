@@ -56,12 +56,18 @@ ownerPages.Branches = (v) => branchesPage(v, bizF, false);
 async function branchesPage(v, biz, group) {
   branchPageBusiness = biz;
   const seq = renderSeq;
+  const request = (v.branchRequest = Symbol());
   const { from, to } = brDates(brPeriod);
   const [files, r] = await Promise.all([
     call("branchFiles"),
     call("combined", { from, to, business: branchPageBusiness }),
   ]);
-  if (seq !== renderSeq || !files || !r) return;
+  if (seq !== renderSeq || v.branchRequest !== request || !files || !r) return;
+  let box = v.querySelector("#brbox");
+  if (!box) v.appendChild((box = makeElement('<div id="brbox"></div>')));
+  const oldProducts = box.querySelector("#gpgroup"); // stays on screen until its new figures are in
+  box.replaceChildren();
+  v = box;
   brData = r;
   const registered = appData.meta.branches.filter((b) => b.business === biz && seesBranch(b.code));
   // A branch with nothing for this business in the books (e.g. Bhalwal in Khosa Traders mode)
@@ -101,7 +107,7 @@ async function branchesPage(v, biz, group) {
   v.appendChild(branchTopSellers(shown));
   if (group) {
     // month-end view of every product across the branches (follows the period switch above)
-    const gp = makeElement('<div id="gpgroup"></div>');
+    const gp = oldProducts || makeElement('<div id="gpgroup"></div>');
     v.appendChild(gp);
     productsAcrossCard(gp, {
       from,
@@ -286,7 +292,7 @@ async function bringBranchFiles() {
   render();
 }
 function branchExcelModal() {
-  openModal(`<h3>${icon("file-earmark-spreadsheet")} ${escapeHtml(appData.meta.branch)} in Excel</h3>
+  openModal(`<h3>${icon("file-earmark-spreadsheet")} ${escapeHtml(placeName())} in Excel</h3>
     <p class="muted u-fs12 help">Sales, ${isKT() ? "" : "OPD, "}expenses, recoveries, money by method and stock on hand of ${escapeHtml(bizName(bizF))}, one sheet each.</p>
     <div class="row">
       <div class="fld sm"><label for="bxf">From</label><input id="bxf" type="date" value="${today()}" required></div>
@@ -325,22 +331,29 @@ function showBranchRange() {
   const range = readBranchRange("brf", "brt");
   if (!range) return;
   brRange = range;
-  render();
+  brReload();
+}
+// Another period: read first, then swap the figures. The page above them does not move.
+function brReload() {
+  const box = document.getElementById("brbox");
+  if (!box) return render();
+  return branchesPage(box.parentElement, branchPageBusiness, oTab === "Group");
 }
 
 // ---- period ----
 function branchPeriodBar(r) {
   const custom = brPeriod === "custom";
   return makeElement(`<div class="card brperiod">
-      <div class="seg">${BR_PERIODS.map(([k, l]) => `<button class="${k === brPeriod ? "on" : ""}" onclick="brPeriod='${k}';render()">${l}</button>`).join("")}</div>
+      <div class="seg">${BR_PERIODS.map(([k, l]) => `<button class="${k === brPeriod ? "on" : ""}" onclick="brPeriod='${k}';brReload()">${l}</button>`).join("")}</div>
       ${
         custom
-          ? `<input id="brf" aria-label="From" type="date" value="${r.from}" required><input id="brt" aria-label="To" type="date" value="${r.to}" required><button class="btn sm" onclick="showBranchRange()">Show</button>`
+          ? `<input id="brf" aria-label="From" type="date" value="${r.from}" required><input id="brt" aria-label="To" type="date" value="${r.to}" required>${searchBtn("showBranchRange()")}`
           : ""
       }
       <span class="muted">${escapeHtml(formatDate(r.from))} – ${escapeHtml(formatDate(r.to))}${r.previous ? `, compared with ${escapeHtml(formatDate(r.previous.from))} – ${escapeHtml(formatDate(r.previous.to))}` : ""}</span>
       <span class="sp"></span>
       <button class="btn sm sec" onclick="branchWorkbook()">${icon("download")} Excel</button>
+      <button class="btn sm sec" onclick="branchWorkbook('pdf')">${icon("filetype-pdf")} PDF</button>
     </div>`);
 }
 
@@ -627,7 +640,7 @@ function branchFullTable(list, r) {
 }
 
 // ---- the whole page in one Excel file, a sheet per view ----
-function branchWorkbook() {
+function branchWorkbook(as = "xlsx") {
   const r = brData;
   if (!r) return;
   const list = branchesShown(r);
@@ -680,9 +693,12 @@ function branchWorkbook() {
     ["Check", "Text"],
     ...r.checks.map((c) => [c.level, c.text]),
   ]);
-  const buf = XLSX_STYLED.build({ accent: docAccent(), sheets });
+  const buf = (as === "pdf" ? reportPdf : reportExcel)({
+    sheets,
+    letter: REPORT_HEAD[branchPageBusiness],
+  });
   saveFile(
-    `All_branches_${bizName(branchPageBusiness).replace(/\s+/g, "_")}_${r.from}_to_${r.to}.xlsx`,
+    `All_branches_${bizName(branchPageBusiness).replace(/\s+/g, "_")}_${r.from}_to_${r.to}.${as}`,
     buf,
   );
 }

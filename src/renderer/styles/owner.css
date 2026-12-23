@@ -81,7 +81,7 @@
   flex: 0 0 8px;
   height: 8px;
   border-radius: 50%;
-  background: #1d4ed8;
+  background: var(--acc);
 }
 
 .dot.warn {
@@ -213,7 +213,7 @@
 
 /* ---- business mode: Khosa Traders gets its blue on the owner side too ---- */
 body.office.kt #side {
-  background: #0f2557;
+  background: var(--acc);
 }
 body.office.kt #side .brn {
   color: #b7c8ef;
@@ -222,8 +222,8 @@ body.office.kt #side button {
   color: #dbe5fb;
 }
 body.office.kt #side button.on {
-  color: #0f2557;
-  box-shadow: 0 2px 10px rgba(59, 108, 230, 0.55);
+  color: var(--acc);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
 body.office.kt #side .sback {
   border-color: #33508f;
@@ -232,7 +232,7 @@ body.office.kt #side .sback {
   margin-right: 5px;
 }
 body.kt .bizseg button.on {
-  color: #1d4ed8;
+  color: #0f2557;
 }
 
 /* ---- All branches ---- */
@@ -1014,14 +1014,28 @@ body.office:not(.showhelp) .sb > .help:first-child + * {
   }
 }
 
-/* Branches & group → Cashier shifts */
+/* Branches & group → Human Resources */
 .shgrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 12px;
 }
+.shday {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+}
+.shclose {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .shcard {
   display: grid;
+  align-content: start;
   gap: 6px;
   padding: 12px 14px;
   font: inherit;
@@ -1192,4 +1206,172 @@ body.office:not(.showhelp) .sb > .help:first-child + * {
     border: 0;
     background: none;
   }
+}
+
+/* List and ledgers: the print / PDF / Excel sets above the table */
+.ldbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+
+.ldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8faf9;
+}
+
+/* Customer history: who the customer is, above what they bought */
+.chcard {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 8px 0;
+}
+.chinfo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  margin-top: 6px;
+}
+
+/* The full statement of an account: a bill's line, then its products under it */
+.ldstmt {
+  overflow: auto;
+}
+#altable .lde td {
+  border-top: 1px solid var(--line);
+}
+#altable .ldg td {
+  border: 0;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+#altable .ldg td:nth-child(2) {
+  padding-left: 22px;
+}
+
+/* Customers & suppliers: another branch's accounts, folded until the arrow is pressed */
+.ptfold {
+  margin-top: 12px;
+}
+.ptfold > summary {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
+}
+.ptfold > summary::-webkit-details-marker {
+  display: none;
+}
+.ptfold > summary .bi-chevron-down {
+  float: right;
+  transition: transform 0.15s;
+}
+.ptfold[open] > summary {
+  margin-bottom: 8px;
+}
+.ptfold[open] > summary .bi-chevron-down {
+  transform: rotate(180deg);
+}
+
+/* WhatsApp autobot */
+.wawarn {
+  margin-bottom: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #faeeda;
+  color: var(--warn);
+}
+.wacols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+.wacols > div {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.waswitch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wabubble {
+  max-width: 420px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 4px 12px 12px;
+  background: #e7f6dc;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#wabody .btn:disabled,
+#watable .btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+#waduebar {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 90px);
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #e7f6dc;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 18%);
+  transform: translateX(-50%);
+}
+
+/* Sales & insights → Customers: Add customer at the right; dates only for a chosen customer */
+.chadd {
+  margin-left: auto;
+}
+.chdates[hidden] {
+  display: none;
+}
+
+/* balances list: the columns stay beside the name, the buttons stand at the end */
+#agtable th:last-child {
+  width: 100%;
+}
+#agtable td:not(:first-child):not([colspan]) {
+  white-space: nowrap;
+}
+#agtable .agdo {
+  text-align: right;
+}
+@media (min-width: 900px) {
+  #agtable td:first-child:not([colspan]) {
+    min-width: 230px;
+  }
+}
+
+#agtable th {
+  white-space: nowrap;
+}
+@media (min-width: 900px) {
+  #agtable th,
+  #agtable td {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+}
+.rtop .pills[hidden] {
+  display: none;
 }

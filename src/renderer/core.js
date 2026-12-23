@@ -58,10 +58,15 @@
 let appData = null;
 
 async function refresh() {
-  const r = await window.db.state();
+  const r = await window.db.state(appData?.meta?.stamp);
   if (!r.ok) {
     if (r.code === "AUTH_REQUIRED") return startApp();
     alert("Could not load data: " + r.error);
+    return;
+  }
+  if (r.data.same) {
+    // nothing was saved since: the figures on this screen are the newest
+    if (mode !== "office" || !bizF || onlyBusiness()) bizF = posBiz() || counterBusiness();
     return;
   }
   // the admin changed this account's role meanwhile: draw the menus again for what it may do now
@@ -73,6 +78,7 @@ async function refresh() {
     return startApp();
   appData = r.data;
   appData.productFields ||= []; // a server not yet restarted after an update does not send them
+  if (typeof awayFor !== "undefined") awayFor = ""; // read again when a customer is next shown
   if (typeof ktAlerts !== "undefined") {
     ktAlerts = null; // figures may have changed
     if (ktAlertsBusy) ktAlertsAgain = true; // a load already running would bring the old figures
@@ -82,8 +88,15 @@ async function refresh() {
 }
 
 // Calls window.db.<fn>; shows the error and returns null on failure, else the data (or true).
+let callsWaiting = 0; // answers still to come (the screen keeps the old figures until then)
 async function call(fn, ...args) {
-  const r = await window.db[fn](...args);
+  callsWaiting++;
+  let r;
+  try {
+    r = await window.db[fn](...args);
+  } finally {
+    callsWaiting--;
+  }
   if (!r.ok) {
     if (r.code === "AUTH_REQUIRED") {
       await startApp();
@@ -410,6 +423,35 @@ function payLabel(method, unpaid = 0) {
 }
 
 // A Bootstrap icon (the font is in vendor/bootstrap-icons, so it works offline).
+/* ---- Dates and the Search button (owner, 2026-12-23) ----
+   Typing a date changes nothing by itself: Search (or Enter) brings the figures. The old figures stay
+   on the screen until the new ones are ready, so nothing flashes "Loading". Until Search is pressed
+   the button is amber, so nobody reads the old figures as the new day's. */
+const searchBtn = (onclick, id = "") =>
+  `<button type="button" class="btn sm searchbtn"${id ? ` id="${id}"` : ""} onclick="${onclick}">${icon("search")} Search</button>`;
+/** "Loading…" only where there is nothing to look at yet; class "waiting" keeps it unseen unless the
+    answer takes longer than a second and a half (owner, 2026-12-23: no loading screens). */
+function waitText(box, html) {
+  if (!box.childNodes.length) box.innerHTML = html;
+}
+// the Search button that belongs to a date box: the nearest one, never outside its own card
+function searchBtnOf(input) {
+  if (!input.matches?.('input[type="date"], input[type="month"]')) return null;
+  for (let box = input.parentElement; box; box = box.parentElement) {
+    const button = box.querySelector(".searchbtn");
+    if (button) return button;
+    if (box.matches(".card, .scr, .modal, .or-head, #view")) return null;
+  }
+  return null;
+}
+document.addEventListener("input", (e) => searchBtnOf(e.target)?.classList.add("due"));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") searchBtnOf(e.target)?.click();
+});
+document.addEventListener("click", (e) => {
+  const bar = e.target.closest?.(".pbar, .row, .daynav, .or-head, .shdate, .flex, .sb");
+  if (e.target.closest?.("button")) bar?.querySelector(".searchbtn.due")?.classList.remove("due");
+});
 function icon(name) {
   return `<i class="bi bi-${name}" aria-hidden="true"></i>`;
 }
@@ -435,9 +477,8 @@ function toast(message, ms = 1500) {
 let shownDay = null;
 setInterval(async () => {
   const t = today();
-  if (shownDay && t !== shownDay && typeof appData !== "undefined" && appData.meta) {
+  if (shownDay && t !== shownDay && typeof appData !== "undefined" && appData?.meta) {
     shownDay = t;
-    if (typeof sumDay !== "undefined") sumDay = null;
     await refresh();
     render();
     toast(`New day: ${formatDate(t)}. Yesterday was closed.`, 4000);
@@ -467,6 +508,7 @@ function setMode(b) {
   if (comparing) oTab = "DayBook";
   bizF = b;
   render();
+  waDueBar();
   toast(
     authInfo?.required
       ? `Showing ${bizName(b)}. Your POS opens for ${bizName(b)} too.`
@@ -507,11 +549,23 @@ function saveFile(filename, data) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+// The heading of a report: the business on screen, or both on the side-by-side page.
+const reportHead = (both) =>
+  both
+    ? {
+        ...REPORT_HEAD.pets_medic,
+        name: "THE PETS MEDIC & KHOSA TRADERS",
+        lines: ["Both businesses side by side", "", ""],
+      }
+    : REPORT_HEAD[shownBusiness()];
+// A report as an Excel file: the owner's template (logo, name, phones), locked against typing.
+const reportExcel = (book) => XLSX_STYLED.build({ letter: reportHead(), ...book });
 // Every Excel download is formatted (src/xlsxstyled.js): title, letterhead-colour header, banded
 // rows, totals, whole-rupee amounts, real dates. opts.plain = an import template: column names
 // stay in row 1 so the file can be uploaded back unchanged.
+const dayMonthYear = (text) => String(text || "").replace(/\b(\d{4})-(\d\d)-(\d\d)\b/g, "$3/$2/$1"); // dates inside a sentence
 function xlsxSubtitle() {
-  return `${bizName(shownBusiness())} · ${appData.meta.branch} · made ${formatDate(today())} ${new Date().toTimeString().slice(0, 5)}`;
+  return `${bizName(shownBusiness())} · ${placeName()} · made ${formatDate(today())} ${new Date().toTimeString().slice(0, 5)}`;
 }
 function xlsxDownload(name, aoa, opts = {}) {
   const title = String(name).replace(/_/g, " ");
@@ -527,88 +581,14 @@ function xlsxDownload(name, aoa, opts = {}) {
         ? ownSub
           ? {}
           : { subtitle: xlsxSubtitle() }
-        : { title, subtitle: opts.subtitle || xlsxSubtitle() },
+        : { title, subtitle: dayMonthYear(opts.subtitle) || xlsxSubtitle() },
   );
-  const buf = XLSX_STYLED.build({
-    accent: docAccent(),
-    sheets: [sheet],
+  const buf = (opts.plain ? XLSX_STYLED.build : reportExcel)({
+    sheets: [...(opts.first || []), sheet, ...(opts.more || [])],
     financial: opts.financial,
+    ...(opts.letter ? { letter: opts.letter } : {}),
   });
   saveFile(name.replace(/\s+/g, "_") + "_" + today() + ".xlsx", buf);
-}
-// The PDF's built-in fonts have no minus sign, dashes, dots or arrows: swap them for plain ones.
-const pdfText = (v) =>
-  typeof v === "string"
-    ? v
-        .replace(/[−–—]/g, "-")
-        .replace(/·/g, "|")
-        .replace(/…/g, "...")
-        .replace(/▲/g, "+")
-        .replace(/▼/g, "-")
-        .replace(/[‘’]/g, "'")
-        .replace(/[“”]/g, '"')
-    : v;
-function pdfDownload(title, head, body, extra) {
-  title = pdfText(title);
-  head = head.map(pdfText);
-  body = body.map((r) => r.map(pdfText));
-  extra = extra && pdfText(extra);
-  const J = window.jspdf && window.jspdf.jsPDF;
-  if (!J) {
-    toast("PDF engine not loaded");
-    return;
-  }
-  // Wide tables print across the page; every page carries the title and its number.
-  const doc = new J({ orientation: head.length > 6 ? "landscape" : "portrait" });
-  const W = doc.internal.pageSize.getWidth(),
-    H = doc.internal.pageSize.getHeight();
-  const heading = (bizF ? bizName(bizF) : "Pets Medic & Khosa Traders") + " — " + title;
-  doc.setFontSize(13);
-  doc.text(heading, 14, 14);
-  doc.setFontSize(9);
-  doc.setTextColor(120);
-  doc.text(
-    `${appData.meta.branch}   made ${formatDate(today())} ${new Date().toTimeString().slice(0, 5)}`,
-    14,
-    20,
-  );
-  let y = 24;
-  if (extra) {
-    doc.setTextColor(40);
-    doc.setFontSize(10);
-    const ls = doc.splitTextToSize(String(extra), W - 28);
-    doc.text(ls, 14, 27);
-    y = 27 + ls.length * 4.5;
-  }
-  const isNumberColumn = head.map(
-    (_, i) =>
-      body.length &&
-      body.every(
-        (r) =>
-          r[i] === "" ||
-          r[i] == null ||
-          typeof r[i] === "number" ||
-          /^-?[\d,]+(\.\d+)?%?$/.test(String(r[i])),
-      ),
-  );
-  doc.autoTable({
-    head: [head],
-    ...(head.length > 12 ? { horizontalPageBreak: true, horizontalPageBreakRepeat: 0 } : {}),
-    body: body.map((r) => r.map((v) => (typeof v === "number" ? Math.round(v * 100) / 100 : v))),
-    startY: y,
-    styles: { fontSize: 8, cellPadding: 1.8 },
-    headStyles: { fillColor: [15, 110, 86] },
-    columnStyles: Object.fromEntries(
-      isNumberColumn.map((n, i) => [i, n ? { halign: "right" } : {}]),
-    ),
-    didDrawPage: () => {
-      doc.setFontSize(8);
-      doc.setTextColor(140);
-      doc.text(heading, 14, H - 7);
-      doc.text(`Page ${doc.internal.getNumberOfPages()}`, W - 14, H - 7, { align: "right" });
-    },
-  });
-  saveFile(title.replace(/[^\w-]+/g, "_") + "_" + today() + ".pdf", doc.output("blob"));
 }
 function expBar(name) {
   return `<div class="exp"><button class="btn sm sec" onclick='window.__x("${name}")'>${icon("download")} Excel</button><button class="btn sm sec" onclick='window.__p("${name}")'>${icon("download")} PDF</button>
@@ -630,11 +610,15 @@ window.__x = (name) => {
   if (r.financial) {
     xlsxDownload(name, [r.head, ...r.rows], {
       financial: true,
-      subtitle: r.extra + " · " + appData.meta.branch,
+      subtitle: r.extra + " · " + placeName(),
+      first: r.sold ? [soldSheet(r.sold, r.period)] : [],
+      more: [...(r.credit ? [creditSheet(r.credit)] : [])],
     });
     return;
   }
-  xlsxDownload(name, [r.head, ...r.rows.map((row) => row.map(asNumber))]);
+  xlsxDownload(name, [r.head, ...r.rows.map((row) => row.map(asNumber))], {
+    letter: reportHead(r.both),
+  });
 };
 window.__p = (name) => {
   const r = _reportData[name];
@@ -648,7 +632,7 @@ window.__p = (name) => {
           : formatNumber(v),
     ),
   );
-  pdfDownload(name, r.head, shown, r.extra);
+  pdfDownload(name, r.head, shown, r.extra, r.credit, r.sold, reportHead(r.both));
 };
 
 /* ===== record helpers (the accounting itself is in the main process ledger) ===== */
@@ -695,11 +679,9 @@ function canReverse(x) {
 const isDayClosed = (d) => (appData.meta.closed?.days || []).includes(d);
 
 // What a sales-list (or purchases-list) row is, in words.
-function entryTag(x, kind = "Sale") {
-  if (x.isReturn)
-    return x.isReversal ? `Return #${x.refId} reversed` : `Return from #${x.returnOf}`;
-  if (x.isReversal) return `${kind} #${x.refId} reversed`;
-  return `${kind} #${x.id}`;
+function entryTag(x) {
+  if (x.isReversal) return `${x.refNo} reversed`;
+  return x.isReturn ? `${x.no} (return of ${x.returnNo})` : x.no;
 }
 // Quantity still returnable per line of an original sale / purchase (net of returns and their reversals).
 function returnableLines(orig, list, lineKey, qtyKey) {
@@ -746,7 +728,7 @@ async function previewReceipt(table, id) {
   setTimeout(() => document.getElementById("rpprint")?.focus(), 50);
 }
 function reverseModal(table, id, label) {
-  openModal(`<h3>Reverse ${escapeHtml(label || table)} #${id}</h3>
+  openModal(`<h3>Reverse ${escapeHtml(label || table)} ${escapeHtml(recNo(table, id))}</h3>
     <p class="muted u-fs12">Posts a cancelling <b class="u-danger">minus entry</b> (the original stays)${["sales", "opd", "sale_returns", "purchases", "purchase_returns"].includes(table) ? " and puts the stock back as it was" : ""}.</p>
     <div class="row">
       <div class="fld"><label>Comment / reason (required)</label><input id="rvr" placeholder="why reversing" onkeydown="if(event.key==='Enter')doReverse('${table}',${id})"></div>
@@ -836,13 +818,10 @@ function stmtCards(L, itemsOf, inc, dec, o = {}) {
   }<div class="scard bf"><span>Brought forward</span><b>${stNumber(L.broughtForward)}</b></div></div>`;
 }
 const safeName = (s) => String(s || "").replace(/[^\w .-]/g, "");
-async function partyLedgerModal(id, from = "", to = "") {
-  if (from && to && from > to) [from, to] = [to, from];
-  const L = await call("partyLedger", id, { from: from || undefined, to: to || undefined });
-  if (!L) return;
-  const sup = L.party.type === "supplier",
-    inc = sup ? "We owe more" : "On credit",
-    dec = "Paid";
+// The statement as an Excel table; returns the name the download buttons use.
+function statementReport(L, from = "", to = "") {
+  const name = "Statement " + safeName(L.party.name);
+  const sup = L.party.type === "supplier";
   const T = stmtTotals(L);
   // Excel: one row for each item, the bill's own amounts on its first row
   const rows = L.rows.flatMap((r) => {
@@ -863,11 +842,39 @@ async function partyLedgerModal(id, from = "", to = "") {
     ]);
   });
   stReport(
-    "Statement " + safeName(L.party.name),
-    ["Date", "Time", "Entry", "Item", "Barcode", "Qty", "Price", "Amount", inc, dec, "Balance"],
+    name,
+    [
+      "Date",
+      "Time",
+      "Entry",
+      "Item",
+      "Barcode",
+      "Qty",
+      "Price",
+      "Amount",
+      sup ? "We owe more" : "On credit",
+      "Paid",
+      "Balance",
+    ],
     [["", "", "Brought forward", "", "", "", "", "", "", "", L.broughtForward], ...rows],
     `${bizName(L.party.business)}   ${from || "start"} to ${to || today()}   ${sup ? "Total purchases on credit" : "Total credit"} ${stNumber(T.credit)}   Paid ${stNumber(T.paid)}   Balance ${stNumber(L.balance)}${sup ? " (we owe)" : " (owes us)"}   Unpaid by days: ${L.slabs.columns.map((c) => `${c.label} ${stNumber(c.amount)}`).join(", ")}`,
   );
+  return name;
+}
+// Straight to Excel, from any screen that shows an account.
+async function statementExcel(id, from, to) {
+  const L = await call("partyLedger", +id, { from: from || undefined, to: to || undefined });
+  if (L) window.__x(statementReport(L, from, to));
+}
+async function partyLedgerModal(id, from = "", to = "") {
+  if (from && to && from > to) [from, to] = [to, from];
+  const L = await call("partyLedger", id, { from: from || undefined, to: to || undefined });
+  if (!L) return;
+  const sup = L.party.type === "supplier",
+    inc = sup ? "We owe more" : "On credit",
+    dec = "Paid";
+  const T = stmtTotals(L);
+  statementReport(L, from, to);
   window.__plDoc = { id, from, to };
   openModal(`<h3>Statement — ${escapeHtml(L.party.name)}</h3>
     <p class="muted u-fs12">${escapeHtml(bizName(L.party.business))} · ${sup ? "supplier: balance = what we owe them" : "customer: balance = what they owe us"} · negative = advance${L.party.phone ? " · " + escapeHtml(L.party.phone) : ""}</p>
@@ -875,10 +882,10 @@ async function partyLedgerModal(id, from = "", to = "") {
     <div class="row">
       <div class="fld sm"><label>From</label><input id="plf" type="date" value="${from}"></div>
       <div class="fld sm"><label>To</label><input id="plt" type="date" value="${to}"></div>
-      <div class="fld xs u-self-end"><button class="btn sm" id="plshow" onclick="partyLedgerModal(${id},document.getElementById('plf').value,document.getElementById('plt').value)">Show</button>
+      <div class="fld xs u-self-end">${searchBtn(`partyLedgerModal(${id},document.getElementById('plf').value,document.getElementById('plt').value)`, "plshow")}
       </div>
       <div class="fld" style="align-self:flex-end;flex:0 0 auto"><div class="seg" id="plquick"><button onclick="partyLedgerModal(${id},today().slice(0,8)+'01',today())">This month</button><button onclick="partyLedgerModal(${id},addDays(today(),-89),today())">Last 90 days</button><button onclick="partyLedgerModal(${id},today().slice(0,4)+'-01-01',today())">This year</button><button onclick="partyLedgerModal(${id})">All</button></div></div>
-      <div class="fld u-self-end"><div class="exp"><button class="btn sm sec" onclick='window.__x("Statement ${escapeHtml(safeName(L.party.name))}")'>${icon("download")} Excel</button><button class="btn sm sec" onclick="statementPdf()" title="The statement on the ${escapeHtml(bizName(L.party.business))} letterhead, A4">${icon("filetype-pdf")} PDF</button></div></div>
+      <div class="fld u-self-end"><div class="exp"><button class="btn sm sec" onclick='window.__x("Statement ${escapeHtml(safeName(L.party.name))}")'>${icon("download")} Excel</button><button class="btn sm sec" onclick="statementPdf()" title="The ledger as an A4 page">${icon("filetype-pdf")} PDF</button></div></div>
     </div>
     <div class="kpi-row u-mt6" id="plfigs">
       <div class="kpi"><div class="l">${sup ? "Total on credit" : "Total credit given"}</div><div class="v s">${stMoney(T.credit)}</div></div>
@@ -913,61 +920,29 @@ async function partyLedgerModal(id, from = "", to = "") {
     </div>`);
   document.getElementById("modal").classList.add("wide");
 }
-// The statement as a document on the business letterhead: the same page is printed or saved as PDF.
-async function statementPage(id, from, to) {
-  const L = await call("partyLedger", +id, { from: from || undefined, to: to || undefined });
-  if (!L) return null;
-  return {
-    body: statementDoc(L),
-    biz: L.party.business,
-    name: `Statement ${L.party.name} ${formatDate(today()).replace(/\//g, "-")}`,
-  };
-}
-// Khosa Traders accounts print as its own ledger page (logo, QR; built in the main process);
-// Pets Medic accounts print this statement on the clinic letterhead.
-const ktAccount = (id) => party(+id)?.business === "khosa_traders";
+// The ledger page (owner's template, both businesses; src/main/rpformat.js): the same page is
+// printed, saved as PDF or saved as a picture.
 async function printStatement(id, from, to) {
-  if (ktAccount(id)) {
-    if (await call("printStatement", +id, { from: from || undefined, to: to || undefined }))
-      toast("🖨 Sent to printer");
-    return;
-  }
-  const d = await statementPage(id, from, to);
-  if (d && (await call("printDoc", docPrintPage(d.body, d.name, d.biz))))
+  if (await call("printStatement", +id, { from: from || undefined, to: to || undefined }))
     toast("🖨 Sent to printer");
+}
+async function saveLedger(action, id, from, to) {
+  const p = party(+id);
+  const name = `${p?.type === "supplier" ? "Supplier" : "Customer"} Ledger ${p?.name || ""} ${formatDate(today()).replace(/\//g, "-")}`;
+  const opts = { from: from || undefined, to: to || undefined, name };
+  const file = await call(action, +id, opts);
+  if (file && file !== true)
+    toast(`✓ ${action === "ledgerPdf" ? "PDF" : "Picture"} saved: ${file}`, 4000);
 }
 async function statementPdf(
   id = window.__plDoc?.id,
   from = window.__plDoc?.from,
   to = window.__plDoc?.to,
 ) {
-  if (ktAccount(id)) {
-    const name = `Customer Ledger ${party(+id)?.name || ""} ${formatDate(today()).replace(/\//g, "-")}`;
-    const file = await call("ledgerPdf", +id, {
-      from: from || undefined,
-      to: to || undefined,
-      name,
-    });
-    if (file && file !== true) toast("✓ PDF saved: " + file, 4000);
-    return;
-  }
-  const d = await statementPage(id, from, to);
-  if (d) saveDocPdf(d.body, d.name, d.biz);
+  await saveLedger("ledgerPdf", id, from, to);
 }
-// The statement as a picture: exactly the page the PDF button saves (owner, 2026-12-06).
 async function statementPicture(id, from, to) {
-  if (ktAccount(id)) {
-    const name = `Customer Ledger ${party(+id)?.name || ""} ${formatDate(today()).replace(/\//g, "-")}`;
-    const file = await call("ledgerPicture", +id, {
-      from: from || undefined,
-      to: to || undefined,
-      name,
-    });
-    if (file && file !== true) toast("✓ Picture saved: " + file, 4000);
-    return;
-  }
-  const d = await statementPage(id, from, to);
-  if (d) saveDocPicture(d.body, d.name, d.biz);
+  await saveLedger("ledgerPicture", id, from, to);
 }
 
 /* ===== MODE ===== */
@@ -984,6 +959,9 @@ const shownBusiness = () => (mode === "office" && bizF ? bizF : posBiz() || coun
 const isKT = () => shownBusiness() === "khosa_traders";
 // Khosa Traders is one company with no branches (owner, 2026-12-19): its admin pages offer no
 // branch choice, no "Send to branch" and no Branches & group page.
+// This PC's name on the pages of the business shown: The Pets Medic never says Khosa Traders.
+const placeName = (business = shownBusiness()) =>
+  appData.meta.places?.[business] || appData.meta.branch;
 const hasBranches = () => bizF !== "khosa_traders";
 // The owner sets it in Settings → Branches; the counter cannot change it.
 // Counter menus per business. Khosa Traders is a distributor: no OPD, orders come first.
@@ -1039,6 +1017,7 @@ const COUNTER_NEEDS = {
   orders: ["counter.stock", "counter.accounts"],
   reminders: ["counter.reminders"],
   transfers: ["counter.transfers"],
+  vouchers: ["counter.vouchers"],
 };
 const canScreen = (id) =>
   can(...(COUNTER_NEEDS[id] || [])) ||
@@ -1099,7 +1078,7 @@ const ONAV = [
     "",
     [
       // order chosen by the owner (2026-12-15)
-      ["Reports", "OwnerReport"],
+      ["Owner report", "OwnerReport"],
       ["Day book", "DayBook"],
       ["Sales & insights", "Reports", "sales"],
       ["Stock management", "Stock"],
@@ -1205,7 +1184,7 @@ function openOwnerPage(tab, grp) {
     oTab = "DayBook";
     dbView = "dayend";
   } else if (tab === "Reports" && grp === "owed") {
-    rTab = "ageing";
+    rTab = "custhist"; // the customers' balances
   } else if (grp) {
     const g = REPORT_GROUPS.find((x) => x[0] === grp);
     if (g && !g[2].some((t) => t[0] === rTab)) rTab = g[2][0][0];
@@ -1501,7 +1480,7 @@ function render() {
         <div class="cbrand"><img class="lg" src="${LETTERHEAD.brand(shownBusiness()).logo}" alt="">
           <div>
             <div class="bn" id="bizName">${escapeHtml(bizName(shownBusiness()))}</div>
-            <div class="brn" id="branchLabel">${escapeHtml(appData.meta.branch)}</div>
+            <div class="brn" id="branchLabel">${escapeHtml(placeName())}</div>
           </div>
         </div>
       <nav class="ctabs" aria-label="Counter screens">${acts
@@ -1512,7 +1491,7 @@ function render() {
         )
         .join("")}
         ${acts.some((a) => !a[3]) ? `<button class="${extra ? "on" : ""}" onclick="event.stopPropagation();moreMenu(this)">${extra ? extra[1] : "More"} ▾</button>` : ""}</nav>
-      <span class="sp"></span><span id="clock" class="clock">${clockNow()}</span>${sessionButtons}</header>`),
+      <span class="sp"></span><button type="button" class="obtn findbtn" id="findBtn" title="Find an invoice, order or payment by its number (Ctrl+K)" aria-label="Find by number" onclick="findDocModal()">${icon("search")}</button><span id="clock" class="clock">${clockNow()}</span>${sessionButtons}</header>`),
     );
     // staff logins on and nobody chosen yet: ask who is working first (staff.js)
     if (needLogin()) {
@@ -1581,7 +1560,7 @@ function render() {
     side.innerHTML = `<div class="sbrand"><img class="lg" src="${LETTERHEAD.brand(shownBusiness()).logo}" alt="">
         <div>
           <div class="bn">${escapeHtml(bizName(bizF))}</div>
-          <div class="brn">${headOffice() ? "Online dashboard · all branches" : `Admin · ${escapeHtml(appData.meta.branch)}`}${appData.meta.person && appData.meta.logins ? " · " + escapeHtml(appData.meta.person.name) : ""}</div>
+          <div class="brn">${headOffice() ? "Online dashboard · all branches" : `Admin · ${escapeHtml(placeName())}`}${appData.meta.person && appData.meta.logins ? " · " + escapeHtml(appData.meta.person.name) : ""}</div>
         </div>
       </div>
       <div class="szone biz${comparing ? " dim" : ""}" id="zoneBiz">
@@ -1596,7 +1575,7 @@ function render() {
     bar.appendChild(
       makeElement(`<header class="ohead">
         <button type="button" class="hamb" aria-label="Menu" title="Menu" onclick="toggleSide()">${icon("list")}</button>
-        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz"${oTab === "Users" ? " hidden" : ""}>${comparing ? "Both businesses" : escapeHtml(bizName(bizF))}</span><span class="sp"></span><label class="gsbox"${appData.meta.office ? "" : " hidden"} title="Find a customer, supplier, product or record number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search customer, product, bill # …" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><button type="button" class="helpbtn" id="helpBtn" title="Show or hide the help texts" aria-label="Help" aria-pressed="${document.body.classList.contains("showhelp")}" onclick="toggleHelp()">?</button><span id="clock" class="clock">${clockNow()}</span>${authInfo?.required ? `<span class="oacts">${authInfo.canCounter && !headOffice() ? `<button type="button" id="modeBtn" class="btn pos-shortcut" onclick="openPos()">${icon("cart3")} POS</button>` : ""}${accountButton()}<button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button></span>` : ""}</header>`),
+        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz"${oTab === "Users" ? " hidden" : ""}>${comparing ? "Both businesses" : escapeHtml(bizName(bizF))}</span><span class="sp"></span><label class="gsbox"${appData.meta.office ? "" : " hidden"} title="Find a customer, supplier, product, invoice, order or payment number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search name, product or number…" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><button type="button" class="helpbtn" id="helpBtn" title="Show or hide the help texts" aria-label="Help" aria-pressed="${document.body.classList.contains("showhelp")}" onclick="toggleHelp()">?</button><span id="clock" class="clock">${clockNow()}</span>${authInfo?.required ? `<span class="oacts">${authInfo.canCounter && !headOffice() ? `<button type="button" id="modeBtn" class="btn pos-shortcut" onclick="openPos()">${icon("cart3")} POS</button>` : ""}${accountButton()}<button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button></span>` : ""}</header>`),
     );
     office(v);
   }

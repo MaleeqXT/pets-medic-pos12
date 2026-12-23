@@ -1,11 +1,11 @@
-// Owner's request 2026-12-06: neither counter has a Vouchers button (cash-outs and journals are recorded by the admin).
+// Owner, 2026-12-23: no Vouchers page anywhere, neither on a counter nor in the dashboard.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-test('no counter menu offers Vouchers; admin Vouchers report stays', () => {
+test('no counter and no dashboard menu has Vouchers', () => {
   const core = fs.readFileSync(path.join(__dirname, '../src/renderer/core.js'), 'utf8');
   const start = core.indexOf('const COUNTER_ACTS = {');
   const end = core.indexOf('\n};', start);
@@ -21,8 +21,7 @@ test('no counter menu offers Vouchers; admin Vouchers report stays', () => {
     assert.ok(!acts[biz].some((a) => a[0] === 'vouchers'), biz + ' has no Vouchers');
   }
   const reports = fs.readFileSync(path.join(__dirname, '../src/renderer/owner-reports.js'), 'utf8');
-  assert.match(reports, /reportPages\.vouchers = /);
-  assert.match(reports, /journalModal\(\)/);
+  assert.ok(!reports.includes('["vouchers", "Vouchers"]'));
 });
 
 test('Supplier pay has no menu entry: it opens from Accounts → Suppliers → Pay', () => {
@@ -118,12 +117,13 @@ test('clearing an invoice draft leaves its order open and resets the sale form',
   let renders = 0;
   const state = {
     bill: draft,
+    recNo: () => 'SO-B4-000014',
     saving: false,
     saleInProgress: false,
     sel: 1,
     resHi: 2,
     askConfirm: async (message) => {
-      assert.match(message, /Order #14 will stay open/);
+      assert.match(message, /Order SO-B4-000014 will stay open/);
       return confirmed;
     },
     render: () => {

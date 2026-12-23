@@ -54,8 +54,10 @@ const RULES = {
   signIn: ANY,
   signOut: ANY,
   setWorkspace: ANY,
-  state: ANY,
+  // everybody but a delivery boy: it holds the customers, products and sales
+  state: ALL.filter((p) => !p.startsWith('delivery.')),
   clockCheck: ANY,
+  warm: ANY, // answers nothing; does nothing without admin.ownerreport
   appVersion: ANY,
   syncStatus: ANY,
   unlock: ANY,
@@ -81,6 +83,7 @@ const RULES = {
   // customers, suppliers and pets
   saveParty: [...c('sale', 'opd', 'recovery', 'accounts', 'reminders'), ...a('settings', 'sales')],
   deleteParty: a('settings'),
+  whatsapp: a('whatsapp'),
   savePet: [...c('opd', 'accounts', 'reminders'), ...a('settings')],
   partyLedger: customers,
   ledgerPdf: customers,
@@ -89,6 +92,8 @@ const RULES = {
   partyEvaluation: customers,
   accountAlerts: customers,
   ageing: customers,
+  branchAccounts: customers, // only the branches this person may see
+  creditCustomers: [...c('today'), ...customers],
   followUps: customers,
   addFollowUp: customers,
   logMessage: customers,
@@ -106,6 +111,15 @@ const RULES = {
   closeDay: [...c('today'), ...a('daybook')],
   reopenDay: [...c('today'), ...a('daybook')],
   periods: [...c('today'), ...a('daybook', 'settings')],
+
+  // deliveries (Khosa Traders, src/db/deliveries.js)
+  deliveryRiders: [...c('sale'), ...a('settings')],
+  sendDelivery: [...c('sale'), ...a('settings')],
+  deliveryNews: [...c('sale'), ...a('settings', 'ownerreport')],
+  deliveries: a('settings', 'ownerreport'),
+  cancelDelivery: a('settings'),
+  myDeliveries: ['delivery.work'],
+  deliveryStep: ['delivery.work'],
 
   // stock
   saveStockReceipt: c('stock'),
@@ -130,10 +144,13 @@ const RULES = {
   // admin reports
   dayBook: trail,
   dayEnd: trail,
+  soldBetween: a('ownerreport'),
+  periodBooks: trail,
   returnsList: trail,
   cashierShifts: a('group'),
   cashierShift: a('group'),
   trace: trail,
+  findDocument: trail,
   traceLines: trail,
   traceParties: trail,
   statementOf: trail,
@@ -149,6 +166,8 @@ const RULES = {
   bankReceipts: a('sales'),
   balancesAsOf: a('sales'),
   allStatements: a('sales'),
+  accountLedgers: a('sales'),
+  accountLedgersDoc: a('sales'),
   customerPurchases: a('sales'),
   historyQuery: trail,
   cashFlow: a('statements'),
@@ -176,6 +195,7 @@ const RULES = {
   setCutoff: a('settings'),
   setCounterBusiness: a('settings'),
   setThisBranch: a('settings'),
+  setClinic: a('settings'),
   importParties: a('settings'),
   historyImport: a('settings'),
   retailPlusRead: a('settings'),
@@ -207,6 +227,8 @@ const RULES = {
 const CHANNEL_NAMES = { latestDay: 'ownerLatestDay' };
 
 const isCounter = (p) => p.startsWith('counter.');
+// A delivery boy's own page: neither the counter nor the dashboard.
+const isDelivery = (p) => p.startsWith('delivery.');
 
 const actionOf = (channel) => {
   const action = channel.replace(/^db:/, '');
@@ -221,7 +243,9 @@ function profile(permissions) {
   const has = (p) => permissions.includes(p);
   return {
     canCounter: permissions.some(isCounter),
-    canOffice: permissions.some((p) => !isCounter(p)),
+    canOffice: permissions.some((p) => !isCounter(p) && !isDelivery(p)),
+    // the delivery page and nothing else
+    rider: permissions.length > 0 && permissions.every(isDelivery),
     seesBooks: BOOKS.some(has),
     // "owner" in the back end = may see salaries and change the staff
     staffRole: has('admin.staff') ? 'owner' : BOOKS.some(has) ? 'manager' : 'cashier',
@@ -235,7 +259,7 @@ function allowed(channel, args, { permissions, office }) {
   let rule = Object.hasOwn(RULES, name) ? RULES[name] : [];
   if (typeof rule === 'function') rule = rule(...args);
   if (rule === ANY) return true;
-  return rule.some((p) => isCounter(p) !== office && permissions.includes(p));
+  return rule.some((p) => (isDelivery(p) || isCounter(p) !== office) && permissions.includes(p));
 }
 
 module.exports = { ALL, RULES, CHANNEL_NAMES, actionOf, clean, profile, allowed };

@@ -16,7 +16,9 @@ function stRefresh() {
   pbGo(bar);
 }
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !document.querySelector("#modalbg.show, #xp.on")) stRefresh();
+  // not while dates are typed but not searched yet
+  if (!document.hidden && !document.querySelector("#modalbg.show, #xp.on, .searchbtn.due"))
+    stRefresh();
 });
 const stNumber = (v, digits = 2) =>
   Number(v).toLocaleString("en-PK", { maximumFractionDigits: digits });
@@ -52,12 +54,6 @@ function stTrace(title, accounts, to, from, sign = "dr", branch = "") {
 async function stRead(id, method, opts) {
   const target = document.getElementById(id);
   target.dataset.statement = method;
-  const controls = target.parentElement.querySelector(".pbar, .row");
-  if (id !== "deo" && !controls.querySelector(".st-refresh") && controls.classList.contains("day"))
-    controls.insertAdjacentHTML(
-      "beforeend",
-      '<button class="btn sm sec st-refresh" onclick="stRefresh()">Refresh</button>',
-    );
   const token = Symbol();
   target.request = token;
   const business = bizF;
@@ -65,10 +61,6 @@ async function stRead(id, method, opts) {
   for (const field of fields) {
     field.required = true;
     if (field.type === "date") field.max = today();
-    field.oninput = () => {
-      target.request = null;
-      target.innerHTML = '<p class="muted">Apply the new filters to update this statement.</p>';
-    };
     if (!field.checkValidity()) {
       target.innerHTML = '<p class="neg">Check the dates and number of months.</p>';
       field.reportValidity();
@@ -76,7 +68,7 @@ async function stRead(id, method, opts) {
     }
   }
   if (["bso", "tbo", "svo"].includes(id)) stDay = opts.to;
-  target.innerHTML = '<p class="muted" role="status">Loading statement…</p>';
+  waitText(target, '<p class="muted waiting" role="status">Loading statement…</p>');
   let result;
   try {
     result = await call(method, { ...opts, business: business || undefined });
@@ -293,10 +285,10 @@ let exmMonths = 12;
 reportPages.expmonth = (box) => {
   box.innerHTML = `<div class="card">
       <div class="row">
-        <div class="fld sm"><label>Up to</label><input id="ext" type="date" value="${stDay || today()}" max="${today()}" onchange="exmRun()"></div>
+        <div class="fld sm"><label>Up to</label><input id="ext" type="date" value="${stDay || today()}" max="${today()}"></div>
         <div class="fld xs"><label>Months</label><input id="exn" type="number" value="${exmMonths}" onkeydown="if(event.key==='Enter')exmRun()" min="1" max="36"></div>
         <div class="fld sm"${hasBranches() ? "" : " hidden"}><label>Branch</label><select id="exb" onchange="exmRun()"><option value="">All</option></select></div>
-        <div class="fld xs u-self-end"><button class="btn sm" onclick="exmRun()">Show</button></div>
+        <div class="fld xs u-self-end">${searchBtn("exmRun()")}</div>
       </div>
       <div id="exo"></div></div>`;
   exmRun();

@@ -17,27 +17,46 @@ const chMonth = (m) =>
   " " +
   m.slice(0, 4);
 const chWhere = (s) => (s === "rp" ? "Retail Plus" : "This app");
-const chBillNo = (b) =>
-  (b.source === "rp" ? "RP " : b.kind === "return" ? "Return " : "Bill ") + "#" + b.bill;
+const chBillNo = (b) => (b.source === "rp" ? "RP-" + b.bill : b.no);
 const chPeriod = (d) =>
   d.from || d.to
     ? `${d.from ? formatDate(d.from) : "start"} to ${d.to ? formatDate(d.to) : "today"}`
     : "All dates";
-const chCustomers = () =>
-  appData.parties
-    .filter((p) => p.type !== "supplier" && (!bizF || p.business === bizF))
-    .sort((a, b) => a.name.localeCompare(b.name));
+/* Every customer of the business shown: this PC's own and those in the other branches' books
+   (owner, 2026-12-23: the old credit customers were missing here). chCust = the id for one of this
+   PC's customers, "ST:12" for number 12 in Satellite Town's books. */
+let chRows = [];
+const chKey = (r) => (r.self ? "" : r.src + ":") + r.party_id;
+const chChosen = () => chRows.find((r) => chKey(r) === String(chCust));
+async function chLoad() {
+  const R = await call("balancesAsOf", {
+    side: "ar",
+    business: bizF || undefined,
+    asOf: today(),
+  });
+  const rows = R?.rows || [];
+  // an account opened here for a branch's customer, not used yet: the branch's own line is enough
+  const away = new Set(rows.filter((r) => !r.self).map((r) => sameName(r.name)));
+  const unused = (r) => r.self && !r.balance && !r.lastBill && !r.lastPaid;
+  return rows.filter((r) => !(unused(r) && away.has(sameName(r.name))));
+}
 
-reportPages.custhist = (box) => {
-  const list = chCustomers();
-  if (chCust && !list.some((p) => String(p.id) === String(chCust))) chCust = "";
+reportPages.custhist = async (box) => {
+  const seq = renderSeq;
+  ageSide = "ar";
+  const list = await chLoad();
+  if (seq !== renderSeq || rTab !== "custhist") return;
+  chRows = list;
+  if (chCust && !chChosen()) chCust = "";
+  const branchesHere = new Set(list.map((r) => r.src)).size > 1;
   box.innerHTML = `<div class="card">
       <div class="hint help">Everything one customer bought: each product with quantity and amount, month by month, and every bill. Old Retail Plus bills and the bills made in this app are shown together. Nothing here changes the books.</div>
       <div class="row">
-        <div class="fld"><label>Customer</label><select id="chc" data-search><option value="">— choose a customer —</option>${list.map((p) => `<option value="${p.id}" ${String(p.id) === String(chCust) ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}</select></div>
-        <div class="fld sm"><label>From (empty = start)</label><input id="chf" type="date" value="${escapeHtml(chFrom)}"></div>
-        <div class="fld sm"><label>To (empty = today)</label><input id="cht" type="date" value="${escapeHtml(chTo)}"></div>
-        <div class="fld xs u-self-end"><button class="btn sm" id="chgo">Show</button></div>
+        <div class="fld"><label>Customer</label><select id="chc" data-search><option value="">— all customers —</option>${list.map((r) => `<option value="${escapeHtml(chKey(r))}" ${chKey(r) === String(chCust) ? "selected" : ""}>${escapeHtml(r.name + (branchesHere ? " · " + r.srcName : ""))}</option>`).join("")}</select></div>
+        <div class="fld sm chdates"><label>From (empty = start)</label><input id="chf" type="date" value="${escapeHtml(chFrom)}"></div>
+        <div class="fld sm chdates"><label>To (empty = today)</label><input id="cht" type="date" value="${escapeHtml(chTo)}"></div>
+        <div class="fld xs u-self-end chdates">${searchBtn("", "chgo")}</div>
+        <div class="chadd u-self-end">${agAddButton()}</div>
       </div>
       <div id="cho"></div>
     </div>`;
@@ -56,16 +75,6 @@ reportPages.custhist = (box) => {
     chRun();
   };
   sel.onchange = run;
-  for (const field of box.querySelectorAll('input[type="date"]')) {
-    field.onkeydown = (e) => {
-      if (e.key === "Enter") run();
-    };
-    field.oninput = () => {
-      const out = document.getElementById("cho");
-      out.request = null;
-      out.textContent = "Press Show to apply these dates.";
-    };
-  }
   document.getElementById("chgo").onclick = run;
   chRun();
 };
@@ -75,25 +84,78 @@ async function chRun() {
   if (!out) return;
   const request = Symbol();
   out.request = request;
+  // the dates belong to one customer's purchases
+  document.querySelectorAll(".chdates").forEach((x) => (x.hidden = !chCust));
   if (!chCust) {
     chData = null;
-    out.innerHTML = '<div class="empty">Choose a customer to see what they bought.</div>';
-    return;
+    return chList(out);
   }
-  out.textContent = "Loading customer history…";
+  if (out.querySelector("#agbar")) out.replaceChildren();
+  waitText(out, '<span class="waiting">Loading customer history…</span>');
+  const who = chChosen();
   const d = await call("customerPurchases", {
-    party_id: Number(chCust),
+    party_id: who.party_id,
+    src: who.self ? undefined : who.src,
     from: chFrom,
     to: chTo,
     rp_id: chRp,
   });
   if (!out.isConnected || out.request !== request) return;
   if (!d || d === true) {
-    out.textContent = "Could not load the history. Press Show to retry.";
+    out.textContent = "Could not load the history. Press Search to retry.";
     return;
   }
+  d.who = who;
   chData = d;
   chDraw();
+}
+
+/** Nobody chosen: the balances of every customer as on any date, with Excel, PDF and every
+    statement, as under Suppliers (owner, 2026-12-23); a name opens all about them. */
+function chList(out) {
+  ageSide = "ar";
+  if (!out.querySelector("#agbar")) out.innerHTML = agBar();
+  return agRun();
+}
+/** Everything about one customer, from any screen: src = the branch whose books hold them. */
+function customerDetail(src, id) {
+  closeModal();
+  const own = src === xpSelf();
+  chCust = (own ? "" : src + ":") + id;
+  chFrom = chTo = chRp = "";
+  rTab = "custhist";
+  openOwnerPage("Reports", "sales");
+}
+function chOpen(key) {
+  chCust = key;
+  chRp = "";
+  render();
+}
+/** Who the customer is, what they owe, and the way to their ledger. */
+function chCard(r) {
+  const line = (l, v) =>
+    v ? `<div><span class="muted">${l}</span> <b>${escapeHtml(v)}</b></div>` : "";
+  return `<div class="chcard" id="chcard">
+      <div class="sb">
+        <h3 class="u-m0">${escapeHtml(r.name)}</h3>
+        <div class="flex wrap">
+          <button class="btn sm" onclick="accountLedger('${escapeHtml(r.src)}',${r.party_id})">${icon("journal-text")} Ledger</button>
+          ${r.self ? `<button class="btn sm sec" onclick="profileModal(${r.party_id})">${icon("pencil")} Edit</button>` : ""}
+          <button class="btn sm sec" onclick="chOpen('')">${icon("people")} All customers</button>
+        </div>
+      </div>
+      <div class="chinfo">
+        ${line(r.balance < 0 ? "Paid ahead" : "Owes", stMoney(Math.abs(r.balance)))}
+        ${line("Phone", r.phone)}
+        ${line("WhatsApp", r.whatsapp === r.phone ? "" : r.whatsapp)}
+        ${line("Farm", r.farm)}
+        ${line("Address", r.address)}
+        ${line("Branch", r.srcName)}
+        ${line("Credit limit", r.credit_limit == null ? "" : stMoney(r.credit_limit))}
+        ${line("Last bill", r.lastBill && formatDate(r.lastBill))}
+        ${line("Last paid", r.lastPaid && formatDate(r.lastPaid))}
+      </div>
+    </div>`;
 }
 window.chPickRp = (id) => {
   chRp = id;
@@ -105,6 +167,8 @@ window.chSetView = (v) => {
 };
 
 function chRpLine(d) {
+  if (!d.who.self)
+    return `<div class="muted u-fs12 u-m-6-0">From the books of ${escapeHtml(d.who.srcName)}. Changes and payments are entered on that branch's PC.</div>`;
   if (!d.rp.loaded)
     return `<div class="muted u-fs12 u-m-6-0">No Retail Plus history is loaded on this PC, so only bills made in this app are shown.</div>`;
   if (d.rp.id)
@@ -132,7 +196,7 @@ function chDraw() {
     ["lines", `Every line (${d.lines.length})`],
   ];
   const name = "Purchase history " + safeName(d.party.name);
-  out.innerHTML = `${chRpLine(d)}
+  out.innerHTML = `${chCard(d.who)}${chRpLine(d)}
     ${
       d.lines.length
         ? `<div class="kpi-row">
@@ -222,7 +286,12 @@ function chTable(d) {
 const chBillLink = (b) =>
   b.source === "rp"
     ? `<a href="#" onclick="histBill('${escapeHtml(String(b.bill))}');return false" title="Open this Retail Plus bill">${escapeHtml(chBillNo(b))}</a>`
-    : xpRec(b.table, b.bill, escapeHtml(chBillNo(b)));
+    : chData.who.self
+      ? xpRec(b.table, b.bill, escapeHtml(chBillNo(b)))
+      : explainLink(
+          xpEntryView({ src: chData.who.src, table: b.table, id: b.bill }),
+          escapeHtml(chBillNo(b)),
+        );
 const chBillRow = (b) =>
   `<tr${b.total < 0 ? ' style="color:var(--danger)"' : ""}><td>${escapeHtml(formatDate(b.date))}</td><td>${chBillLink(b)}</td><td class="muted">${chWhere(b.source)}</td><td>${escapeHtml(b.method)}</td><td class="muted">${escapeHtml(b.taken_by)}</td><td class="n">${b.items}</td><td class="n b">${stNumber(b.total)}</td></tr>`;
 
@@ -410,8 +479,8 @@ function chXlsx(d) {
       },
     ]),
   ];
-  return XLSX_STYLED.build({
-    accent: d.party.business === "khosa_traders" ? "#1f4f9e" : "#26206b",
+  return reportExcel({
+    letter: REPORT_HEAD[d.party.business],
     sheets,
   });
 }
@@ -459,52 +528,6 @@ function chDoc(d) {
   </tbody></table>`;
 }
 
-/* ---- One account in full: click a name under Who owes or Customers & suppliers ---- */
-// Every bill, visit, payment and return with its date, time and items, newest first. The balance
-// is the ledger's. A bill paid in full leaves no mark in the ledger, so those are put in between.
-function accountEntries(L) {
-  const id = L.party.id,
-    supplier = L.party.type === "supplier";
-  const docs = new Map();
-  const add = (list, table, word, mine) =>
-    list.filter(mine).forEach((x) => {
-      const kind = x.table || table;
-      docs.set(kind + ":" + x.id, { ...x, kind, word: x.isReturn ? word + " return" : word });
-    });
-  if (supplier) add(appData.purchases, "purchases", "Purchase", (x) => x.supplierId === id);
-  else {
-    add(appData.sales, "sales", "Sale", (x) => x.customerId === id);
-    add(appData.opd, "opd", "OPD", (x) => x.customerId === id);
-  }
-  const rows = L.rows.map((r) => {
-    const key = r.refTable + ":" + r.refId,
-      doc = docs.get(key);
-    docs.delete(key);
-    const e = { ...r, when: stmtWhen(r), bill: r.increase, paid: r.decrease };
-    // the ledger holds only the unpaid part of a bill: show the bill and what was paid on it
-    if (doc && Math.abs(doc.total - doc.paid - (r.increase - r.decrease)) < 0.01)
-      Object.assign(e, { bill: doc.total, paid: doc.paid, mop: doc.paid ? doc.mop : "" });
-    return e;
-  });
-  for (const x of docs.values()) {
-    const when = x.date + (x.time ? " " + x.time : "");
-    let at = rows.length;
-    while (at && rows[at - 1].when > when) at--;
-    rows.splice(at, 0, {
-      when,
-      ref: `${x.word} #${x.id}`,
-      refTable: x.kind,
-      refId: x.id,
-      note: x.note,
-      reversal: x.isReversal,
-      bill: x.total,
-      paid: x.paid,
-      mop: x.mop,
-      balance: at ? rows[at - 1].balance : L.broughtForward,
-    });
-  }
-  return rows;
-}
 // The products of an entry; a purchase lists them at cost (the admin only).
 function accountItems(r) {
   if (r.refTable !== "purchases" && r.refTable !== "purchase_returns") return entryItems(r);
@@ -520,52 +543,4 @@ function accountItems(r) {
       )
       .join("") + (p.note ? `<div class="it-note">${escapeHtml(p.note)}</div>` : "")
   );
-}
-async function partyAccount(id) {
-  const L = await call("partyLedger", id, {});
-  if (!L) return;
-  const p = { ...L.party, ...(party(id) || {}) },
-    supplier = p.type === "supplier";
-  const rows = accountEntries(L);
-  // old Retail Plus rows that were never carried into these books stay out of the totals
-  const counted = L.history && !L.history.chained ? rows.filter((r) => !r.old) : rows;
-  const sum = (k) => counted.reduce((a, r) => a + (r[k] || 0), 0);
-  const last = (k) => rows.filter((r) => r[k] > 0 && !r.reversal).pop()?.when;
-  const figure = (l, v, cls = "") =>
-    `<div class="kpi ${cls}"><div class="l">${l}</div><div class="v s">${v}</div></div>`;
-  const day = (d) => (d ? formatDate(d.slice(0, 10)) : "—");
-  const amount = (n, cls = "") =>
-    `<td class="n ${n < 0 ? "neg" : cls}">${n ? stNumber(n) : '<span class="muted">–</span>'}</td>`;
-  openModal(`<h3>${escapeHtml(p.name)}</h3>
-    <p class="muted u-m-0-0-6">${[p.farmName, p.phone, p.address].filter(Boolean).map(escapeHtml).join(" · ")}</p>
-    <div class="kpi-row" id="pafigs">
-      ${figure(L.balance < 0 ? "Paid ahead" : supplier ? "We owe" : "Owes us", stMoney(Math.abs(L.balance)), L.balance > 0 ? "d" : "")}
-      ${figure(supplier ? "Total purchases" : "Total billed", stMoney(sum("bill")))}
-      ${figure("Total paid", stMoney(sum("paid")))}
-      ${figure("Last bill", day(last("bill")))}
-      ${figure("Last payment", day(last("paid")))}
-    </div>
-    ${stmtCards(L, accountItems, supplier ? "Purchase" : "Bill", "Paid", {
-      rows,
-      up: (r) => r.bill,
-      down: (r) => r.paid,
-      when: (r) => xpWhen(r.when),
-      tag: (r) => (r.mop ? ` <span class="chip">${escapeHtml(r.mop)}</span>` : ""),
-    })}
-    <div class="tablewrap patable pconly"><table id="patable"><thead><tr><th>Date &amp; time</th><th>Details</th><th class="n">Bill</th><th class="n">Paid</th><th class="n">Balance</th></tr></thead>
-      <tbody>${
-        [...rows]
-          .reverse()
-          .map(
-            (r) =>
-              `<tr${r.reversal ? ' class="neg"' : ""}><td class="u-nowrap">${escapeHtml(xpWhen(r.when))}</td><td><b>${escapeHtml(r.ref)}</b>${r.mop ? ` <span class="chip">${escapeHtml(r.mop)}</span>` : ""}${accountItems(r)}${r.user ? `<div class="muted u-fs11">by ${escapeHtml(r.user)}</div>` : ""}</td>${amount(r.bill)}${amount(r.paid, "pagot")}<td class="n b">${stNumber(r.balance)}</td></tr>`,
-          )
-          .join("") || '<tr><td colspan="5" class="empty">No entries yet.</td></tr>'
-      }</tbody></table></div>
-    <div class="sb u-mt10"><div class="flex wrap">
-        <button class="btn" onclick="payParty(${id})">${icon("cash")} ${supplier ? "Pay" : "Receive payment"}</button>
-        <button class="btn sec" onclick="profileModal(${id})">${icon("pencil")} Edit</button>
-        <button class="btn sec" onclick="partyLedgerModal(${id})">${icon("printer")} Statement: print, PDF, Excel</button>
-      </div><button class="btn sec" onclick="closeModal()">Close</button></div>`);
-  document.getElementById("modal").classList.add("wide");
 }

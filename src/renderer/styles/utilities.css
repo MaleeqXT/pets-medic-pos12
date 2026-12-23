@@ -63,3 +63,12 @@
 .u-ox {
   overflow-x: auto !important;
 }
+/* "Loading…" texts: seen only when an answer takes longer than 1.5 seconds (waitText, core.js) */
+.waiting {
+  animation: waiting-seen 0s 1.5s both;
+}
+@keyframes waiting-seen {
+  from {
+    visibility: hidden;
+  }
+}

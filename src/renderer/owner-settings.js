@@ -13,7 +13,9 @@ const SETTINGS_TABS = [
 ];
 ownerPages.Settings = (v) => {
   // the online head office keeps no books: only its online sync and backups are set here
-  const tabs = headOffice() ? [["pc", "Online server"]] : SETTINGS_TABS;
+  const tabs = headOffice()
+    ? [["pc", "Online server"]]
+    : [...SETTINGS_TABS, ...(deliveriesOn() ? [["delivery", "Delivery status"]] : [])];
   if (!tabs.some((t) => t[0] === sTab)) sTab = tabs[0][0];
   v.appendChild(
     makeElement(
@@ -73,6 +75,8 @@ ownerPages.Settings = (v) => {
   } else if (sTab === "pc") {
     if (headOffice()) later(syncCard(), backupCard());
     else later(branchesCard(), syncCard(), backupCard(), updateCard());
+  } else if (sTab === "delivery") {
+    v.appendChild(deliveryCard());
   } else if (sTab === "books") {
     v.appendChild(openingsCard());
     later(closingCard());
@@ -442,7 +446,7 @@ async function historyImport() {
 }
 
 /* ---- Settings: closing days and months ---- */
-// Closing a month locks it for everyone. Corrections after that are journals in the open month.
+// Closing a month locks it for everyone; the owner can reopen it to correct something.
 const closedMonthSet = () => new Set(appData.meta.closed.months);
 const activeDaysIn = (m) =>
   new Set(
@@ -495,7 +499,7 @@ async function closingCard() {
     .slice(0, 8);
   return makeElement(`<div class="card">
       <h3>Closing days and months</h3>
-      <div class="hint help">The counter closes each day after counting the cash. Close a month once its figures are final: nothing can then be entered or reversed in it. A mistake found later is corrected with a journal voucher in the open month.</div>
+      <div class="hint help">The counter closes each day after counting the cash. Close a month once its figures are final: nothing can then be entered or reversed in it. To correct a mistake found later, reopen the month here.</div>
       <table>
         <thead>
           <tr><th>Month</th><th>Status</th><th class="n">Days with entries</th><th>Days</th><th></th>
@@ -597,34 +601,48 @@ async function setBackupFolder(clear) {
   render();
 }
 
-/* ---- Settings: which branch this PC is: chosen once and locked (owner, 2026-12-15) ---- */
+/* ---- Settings: the branch, one business at a time (owner, 2026-12-23): The Pets Medic chooses one of
+   its clinics or all of them, Khosa Traders is one company. Saved once, then locked: a change needs the
+   Admin PIN and a reason. ---- */
 async function branchesCard() {
   const r = await call("branchFiles");
   if (!r) return makeElement("<div></div>");
-  const me = r.thisBranch;
+  const me = appData.meta.branches.find((b) => b.id === r.thisBranch.id) || r.thisBranch;
+  const kt = bizF === "khosa_traders",
+    home = me.business === bizF;
+  const chosen = kt ? (home ? me.code : "") : r.clinic || (home && r.locked ? me.code : "");
+  const locked = !!chosen && (r.locked || !!r.clinic);
+  const choices = [
+    ...appData.meta.branches.filter((b) => b.business === bizF),
+    ...(kt ? [] : [{ code: "*", name: "All branches" }]),
+  ];
+  const name = choices.find((b) => b.code === chosen)?.name || "";
+  const fixed = kt && (locked || r.locked); // one company: nothing to choose
+  const state = locked
+    ? kt
+      ? "This PC is <b>Khosa Traders</b>."
+      : chosen === "*"
+        ? "Locked to <b>All branches</b>: the pages show every clinic."
+        : `Locked to <b>${escapeHtml(name)}</b>: the pages show only ${escapeHtml(name)}. The Owner report still shows every branch.`
+    : fixed
+      ? "Khosa Traders is one company. Its entries are kept apart from The Pets Medic."
+      : "<b>Not locked yet.</b> Choose the branch and press <b>Save &amp; lock</b>.";
+  const sells = counterBusiness() === bizF;
   return makeElement(`<div class="card">
-      <h3>This PC</h3>
-      ${
-        r.locked
-          ? `<div class="brlock on">${icon("lock-fill")} This PC is locked to <b>${escapeHtml(me.name)}</b>. Every sale, OPD visit and expense made here is saved under ${escapeHtml(me.name)}.</div>`
-          : `<div class="brlock">${icon("unlock")} <b>Not locked yet.</b> Choose the branch where this PC is installed and press <b>Save &amp; lock</b>. After that, changing it needs the Admin PIN and a reason.</div>`
-      }
+      <h3>${kt ? "Company" : "Branch"}</h3>
+      <div class="brlock${locked || fixed ? " on" : ""}">${icon(locked || fixed ? "lock-fill" : "unlock")} ${state}</div>
       <div class="row">
-        <div class="fld" style="max-width:220px"><label>${r.locked ? `Branch <span id="thisbr-lock" title="Locked: changing it needs the Admin PIN">${icon("lock-fill")} locked</span>` : "Branch of this PC (not locked yet)"}</label><select id="thisbr">${appData.meta.branches.map((b) => `<option value="${b.id}" ${b.id === me.id ? "selected" : ""}>${escapeHtml(b.name)}</option>`).join("")}</select>
+        <div class="fld" style="max-width:220px"><label>${kt ? "Khosa Traders" : "Branch of The Pets Medic"}</label><select id="thisbr" ${fixed ? "disabled" : ""}>${choices.map((b) => `<option value="${escapeHtml(b.code)}" ${b.code === chosen ? "selected" : ""}>${escapeHtml(b.name)}</option>`).join("")}</select>
         </div>
-        <div class="fld xs u-self-end"><button class="btn sm" id="thisbr-save" onclick="setThisBranch()">${r.locked ? "Change branch…" : `${icon("lock-fill")} Save &amp; lock`}</button></div>
-        <div class="fld" style="max-width:220px"><label>This PC's counter works for</label><select id="pcbiz">${Object.entries(
-          appData.meta.businessNames,
-        )
-          .map(
-            ([k, n]) =>
-              `<option value="${k}" ${k === counterBusiness() ? "selected" : ""}>${escapeHtml(n)}</option>`,
-          )
-          .join("")}</select></div>
-        <div class="fld xs u-self-end"><button class="btn sm sec" onclick="saveCounterBusiness()">Save</button></div>
+        ${fixed ? "" : `<div class="fld xs u-self-end"><button class="btn sm" id="thisbr-save" data-locked="${locked ? escapeHtml(name) : ""}" onclick="lockBranch()">${locked ? "Change branch…" : `${icon("lock-fill")} Save &amp; lock`}</button></div>`}
       </div>
+      <div class="flex wrap u-mt8" id="pcbiz">${
+        sells
+          ? `<span class="chip ok">This PC's counter sells for ${escapeHtml(bizName(bizF))}</span>`
+          : `<button class="btn sm sec" onclick="saveCounterBusiness('${bizF}')">Use this PC's counter for ${escapeHtml(bizName(bizF))}</button>`
+      }</div>
       ${
-        (r.branchChanges || []).length
+        home && (r.branchChanges || []).length
           ? `<div class="muted u-fs11 u-mt6" id="brlog">Branch changes on this PC: ${r.branchChanges
               .slice(0, 5)
               .map(
@@ -634,12 +652,9 @@ async function branchesCard() {
               .join("; ")}</div>`
           : ""
       }
-      <p class="muted u-fs11 u-m-6-0-0 help">${r.locked ? "To move this PC to another branch, pick it and press Change branch…; it asks for the Admin PIN and a reason, and the change is listed above. Entries already made keep their own branch." : "Do this once, when the software is installed, before the first entry."} The switch at the top of the owner screens only changes what you are looking at; the counter keeps the business chosen here. Register branches and exchange branch files in <a href="#" onclick="openOwnerPage('Branches');return false">Branches &amp; group</a>.</p>
     </div>`);
 }
-async function saveCounterBusiness() {
-  const b = document.getElementById("pcbiz").value;
-  if (b === counterBusiness()) return toast("No change");
+async function saveCounterBusiness(b) {
   if (
     !(await askConfirm(
       `The counter on this PC will sell for ${bizName(b)} from now on (its products, customers and menus). Continue?`,
@@ -654,20 +669,16 @@ async function saveCounterBusiness() {
   render();
   toast(`✓ This PC's counter now works for ${bizName(b)}`);
 }
-// Picks this PC's branch. On a new PC it is a plain choice; once the PC has entries the branch is
-// locked, and a change asks for the Admin PIN again and a reason (owner, 2026-12-06).
-async function setThisBranch() {
-  const id = +document.getElementById("thisbr").value,
-    b = appData.meta.branches.find((x) => x.id === id);
-  const r = await call("branchFiles");
-  if (!r) return;
-  if (id === r.thisBranch.id && r.locked) return toast(`This PC is already ${b.name}`);
+async function lockBranch() {
+  const code = document.getElementById("thisbr").value,
+    was = document.getElementById("thisbr-save").dataset.locked;
+  const b = appData.meta.branches.find((x) => x.code === code) || { name: "All branches" };
+  if (was === b.name) return toast(`Already locked to ${b.name}`);
   let opts = {};
-  if (r.locked) {
+  if (was) {
     const v = await askDialog(
-      `<h3>${icon("lock-fill")} Change this PC's branch</h3>
-      <p class="u-m-6-0">From <b>${escapeHtml(r.thisBranch.name)}</b> to <b>${escapeHtml(b.name)}</b>.</p>
-      <div class="hint">This PC is locked to its branch. Entries already made stay under the branch they were made at (their bill numbers do not change); new entries go to ${escapeHtml(b.name)}. The database is backed up first.</div>
+      `<h3>${icon("lock-fill")} Change the branch</h3>
+      <p class="u-m-6-0">From <b>${escapeHtml(was)}</b> to <b>${escapeHtml(b.name)}</b>.</p>
       <label style="margin-top:8px;display:block">Admin PIN</label><input id="brPin" type="password" inputmode="numeric" autocomplete="off" maxlength="8">
       <label style="margin-top:6px;display:block">Reason</label><input id="brWhy" maxlength="200" placeholder="e.g. this PC moved to ${escapeHtml(b.name)}">
       ${askButtons("Change branch", "Cancel")}`,
@@ -683,16 +694,20 @@ async function setThisBranch() {
     opts = v;
   } else if (
     !(await askConfirm(
-      `Lock this PC to ${b.name}?\n\nEverything entered on this PC will be saved under ${b.name}. After this, changing the branch needs the Admin PIN and a reason.`,
-      { title: "Lock this PC to its branch", ok: "Save & lock" },
+      `Lock to ${b.name}?\n\nAfter this, changing the branch needs the Admin PIN and a reason.`,
+      { title: "Save & lock the branch", ok: "Save & lock" },
     ))
   )
     return;
-  if (await call("setThisBranch", id, opts)) {
-    toast(`✓ This PC is locked to ${b.name}`);
+  const saved =
+    bizF === "khosa_traders"
+      ? await call("setThisBranch", b.id, opts)
+      : await call("setClinic", code, opts);
+  if (saved) {
+    toast(`✓ Locked to ${b.name}`);
     await refresh();
-    render();
-  } else render(); // refused (wrong PIN): show the branch it still is
+  }
+  render(); // refused (wrong PIN): show the branch it still is
 }
 
 /* ---- Settings: update the app from a USB file ---- */

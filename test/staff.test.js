@@ -245,7 +245,7 @@ test('activity: who did what, newest first; salary values are not shown', () => 
     payment_method: 'Cash',
   });
   const a = staff.activity(db, { from: '2026-12-01', to: '2026-12-31' });
-  const adv = a.find((r) => /Staff advance #1/.test(r.action));
+  const adv = a.find((r) => /Staff advance ADV-B1-000001/.test(r.action));
   assert.equal(adv.who, 'Owner');
   assert.match(adv.detail, /money out 2000/);
   assert.ok(!a.some((r) => /25000/.test(r.detail || '')), 'salary amounts are not listed');

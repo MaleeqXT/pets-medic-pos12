@@ -6,7 +6,8 @@ const { getSetting, getUi } = require('../db/state');
 const { loadHtml, printPrefs } = require('./htmlfile');
 const letterhead = require('../letterhead');
 const rpFormat = require('./rpformat');
-const { fullLedger } = require('../db/fullledger');
+const { placeName } = require('../db/branches');
+const { docNumbers, docNo } = require('../docnumbers');
 
 const BUSINESS_NAMES = { pets_medic: 'The Pets Medic', khosa_traders: 'Khosa Traders' };
 const esc = (s) =>
@@ -20,12 +21,13 @@ const n = (v) => (Math.round(Number(v || 0)) || 0).toLocaleString('en-PK');
 const q = (v) => Number(v || 0).toLocaleString('en-PK', { maximumFractionDigits: 3 });
 
 function receiptData(db, table, id) {
-  const branchId = Number(getSetting(db, 'current_branch_id', '1'));
-  const branch = db.prepare('SELECT name FROM branches WHERE id = ?').get(branchId)?.name || '';
-  // each bill keeps the number of the branch it was made at (the PC's branch can change)
-  const saleBranch = (sid) =>
-    db.prepare('SELECT branch_id FROM sales WHERE id = ?').get(sid)?.branch_id ?? branchId;
-  const invNo = (n) => `INV-B${saleBranch(n)}-${String(n).padStart(6, '0')}`;
+  const of = ['sales', 'opd', 'sale_returns', 'payments', 'vouchers', 'orders'].includes(table)
+    ? db.prepare(`SELECT business FROM ${table} WHERE id = ?`).pluck().get(id)
+    : null;
+  const branch = placeName(db, of, BUSINESS_NAMES[of]);
+  // the number of any document (src/docnumbers.js), as in the ledgers and the search
+  const noOf = docNumbers(db);
+  const invNo = (n) => noOf('sales', n);
   const cashier = (uid) =>
     uid ? db.prepare('SELECT name FROM users WHERE id = ?').get(uid)?.name : null;
   const party = (pid) =>
@@ -93,7 +95,7 @@ function receiptData(db, table, id) {
         amount: l.line_total,
       }));
     return {
-      title: o.reversed_of ? `REVERSAL of OPD #${o.reversed_of}` : `OPD #${o.id}`,
+      title: o.reversed_of ? `REVERSAL of ${noOf('opd', o.reversed_of)}` : noOf('opd', o.id),
       business: o.business,
       branch,
       datetime: o.datetime,
@@ -113,7 +115,7 @@ function receiptData(db, table, id) {
     const r = db.prepare('SELECT * FROM sale_returns WHERE id = ?').get(id);
     if (!r) throw new Error(`Return #${id} not found`);
     return {
-      title: `RETURN #${r.id} (bill #${r.sale_id})`,
+      title: `RETURN ${noOf('sale_returns', r.id)} (bill ${invNo(r.sale_id)})`,
       business: r.business,
       branch,
       datetime: r.datetime,
@@ -152,7 +154,9 @@ function receiptData(db, table, id) {
       )
       .get(p.party_id, isIn ? 'ar' : 'ap', p.datetime, p.datetime, p.id).b;
     return {
-      title: p.reversed_of ? `REVERSAL of voucher #${p.reversed_of}` : `${kind} #${p.id}`,
+      title: p.reversed_of
+        ? `REVERSAL of ${noOf('payments', p.reversed_of)}`
+        : `${kind} ${noOf('payments', p.id)}`,
       business: p.business,
       branch,
       datetime: p.datetime,
@@ -184,7 +188,9 @@ function receiptData(db, table, id) {
       income: 'OTHER INCOME',
     }[v.kind];
     return {
-      title: v.reversed_of ? `REVERSAL of voucher #${v.reversed_of}` : `${title} #${v.id}`,
+      title: v.reversed_of
+        ? `REVERSAL of ${noOf('vouchers', v.reversed_of)}`
+        : `${title} ${noOf('vouchers', v.id)}`,
       business: v.business,
       branch,
       datetime: v.datetime,
@@ -221,7 +227,7 @@ function receiptData(db, table, id) {
       });
     const total = lines.reduce((a, l) => a + l.amount, 0);
     return {
-      title: `${o.kind === 'purchase' ? 'PURCHASE ORDER' : 'SALES ORDER'} #${o.id}${o.status !== 'open' ? ' (' + o.status.toUpperCase() + ')' : ''}`,
+      title: `${o.kind === 'purchase' ? 'ORDER TO SUPPLIER' : 'SALES ORDER'} ${noOf('orders', o.id)}${o.status !== 'open' ? ' (' + o.status.toUpperCase() + ')' : ''}`,
       business: o.business,
       branch,
       datetime: o.datetime,
@@ -325,156 +331,19 @@ function printReceipt(db, table, id, { silent, user_id } = {}) {
   });
 }
 
-/** A customer / supplier statement on A4 (no cost data in it, so the counter may print it too). */
-function statementHtml(db, st, { from, to } = {}) {
-  if (st.party.business === 'khosa_traders')
-    return rpFormat.ledgerHtml(db, st.party.id, { from, to }, st);
-  const ui = getUi(db);
-  const isSup = st.party.type === 'supplier';
-  const slabs = st.slabs || fullLedger(db, st.party.id, { to }).slabs;
-  const css = `body { font: 12px Arial, sans-serif; color: #000; }
-    .stmt table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-    .stmt th, .stmt td { border-bottom: 1px solid #ccc; padding: 4px; text-align: left; }
-    .r { text-align: right; } .red { color: #a00; }`;
-  // On the business's own letterhead (the name and logo are in its top band).
-  return letterhead.a4Page(st.party.business, {
-    title: 'Statement',
-    css,
-    body: `<div class="stmt">
-    <div>${esc(String(ui.receiptHeader || '').replace(/\r?\n/g, ' · '))}</div>
-    <h2 style="font-size:15px;margin:12px 0 2px">Account statement: ${esc(st.party.name)}</h2>
-    <div>${esc(from || 'start')} to ${esc(to || 'today')} · ${isSup ? 'Balance = what we owe' : 'Balance = what is owed to us'}</div>
-    <table>
-      <thead>
-        <tr><th>Date</th><th>Entry</th><th>Note</th><th class="r">${isSup ? 'Billed' : 'Charged'}</th><th class="r">${isSup ? 'Paid' : 'Received'}</th><th class="r">Balance</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr><td colspan="5">Brought forward</td><td class="r">${n(st.broughtForward)}</td>
-        </tr>
-    ${st.rows
-      .map(
-        (
-          r,
-        ) => `<tr class="${r.reversal ? 'red' : ''}"><td>${esc(dmy(r.datetime))}</td><td>${esc(r.ref)}</td><td>${esc(r.note)}</td><td class="r">${r.increase ? n(r.increase) : ''}</td><td class="r">${r.decrease ? n(r.decrease) : ''}</td><td class="r">${n(r.balance)}</td>
-      </tr>`,
-      )
-      .join('')}
-      </tbody>
-    </table>
-    <h3 class="r">Closing balance: ${n(st.balance)}</h3>
-    <table>
-      <thead><tr>${slabs.columns.map((c) => `<th class="r">${esc(c.label)}</th>`).join('')}<th class="r">Slab Total</th></tr></thead>
-      <tbody><tr>${[...slabs.columns.map((c) => c.amount), slabs.total].map((v) => `<td class="r">${n(v)}</td>`).join('')}</tr></tbody>
-    </table></div>`,
-  });
-}
+/** A customer's or supplier's ledger on A4 (src/main/rpformat.js; costs only for the admin). */
+const statementHtml = (db, st, { from, to, costs, place } = {}) =>
+  rpFormat.ledgerHtml(db, st.party.id, { from, to, costs, place }, st);
 
-// ---- A4 copies on the letterhead -------------------------------------------------------
-
-const A4_KIND = {
-  sales: 'Invoice',
-  opd: 'OPD bill',
-  sale_returns: 'Return note',
-  payments: 'Payment receipt',
-  vouchers: 'Voucher',
-  orders: 'Order',
-};
-// Colours of each letterhead: the main ink and a second colour (Pets Medic navy + orange bar,
-// Khosa Traders band blue + logo orange), so the page reads as one with its letterhead.
-const INK = {
-  pets_medic: { main: '#26206b', soft: '#eeedf7', second: '#e8791d' },
-  khosa_traders: { main: '#1f4f9e', soft: '#ebf1fa', second: '#ec6a2c' },
-};
-const a4Css = (biz) => {
-  const c = INK[biz] || INK.pets_medic;
-  return `
-  body { font: 12.5px "Segoe UI", Arial, sans-serif; color: #1b1d22; }
-  .iv-top { display: flex; justify-content: space-between; align-items: stretch; gap: 16px; margin: 1mm 0 5mm; }
-  .iv-kind { font-size: 24px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: ${c.main}; line-height: 1.1; }
-  .iv-kind::after { content: ''; display: block; width: 46px; height: 3px; background: ${c.second}; margin-top: 5px; border-radius: 2px; }
-  .iv-no { font-size: 13.5px; font-weight: 700; margin-top: 7px; color: #333; }
-  .iv-meta { display: grid; grid-template-columns: auto auto; gap: 3px 14px; font-size: 12px; align-content: start;
-    background: ${c.soft}; border-left: 3px solid ${c.main}; border-radius: 6px; padding: 8px 12px; }
-  .iv-meta span { color: #5b6170; }
-  .iv-meta b { color: #111; }
-  .iv-dup { border: 2px solid ${c.second}; color: ${c.second}; padding: 3px 10px; font-weight: 800; letter-spacing: .08em;
-    display: inline-block; margin: 0 0 3mm; border-radius: 4px; }
-  table.iv { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums;
-    border: 1px solid #dfe3ea; border-radius: 6px; overflow: hidden; }
-  table.iv th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em;
-    background: ${c.main}; color: #fff; padding: 7px 8px; font-weight: 700; }
-  table.iv th.r { text-align: right; }
-  table.iv td { border-top: 1px solid #e7eaf0; padding: 7px 8px; vertical-align: top; }
-  table.iv tbody tr:nth-child(even) td { background: #f7f8fb; }
-  table.iv td.no { color: #8a8f99; width: 7mm; }
-  .r { text-align: right; white-space: nowrap; }
-  .iv-sum { margin: 4mm 0 0 auto; width: 48%; }
-  .iv-sum div { display: flex; justify-content: space-between; padding: 4px 10px; }
-  .iv-sum .grand { font-size: 16px; font-weight: 800; background: ${c.main}; color: #fff; border-radius: 6px;
-    padding: 8px 10px; margin: 3px 0; }
-  .iv-note { margin-top: 5mm; font-size: 12px; background: #fafafa; border: 1px dashed #d5d9e0; border-radius: 6px; padding: 7px 10px; }
-  .iv-sign { display: flex; gap: 40px; margin-top: 18mm; }
-  .iv-sign div { flex: 1; border-top: 1px solid #8a8f99; padding-top: 4px; text-align: center; font-size: 11.5px; color: #4b4f56; }
-  .iv-thanks { margin-top: 8mm; text-align: center; font-size: 13px; font-weight: 600; color: ${c.main}; }
-`;
-};
-/** Any saved bill / OPD / return / payment / voucher / order as an A4 page on the letterhead. */
+// ---- A4 copies -------------------------------------------------------------------------
+/** Any saved bill / OPD / return / payment / voucher / order as an A4 page in the owner's ledger
+ *  template with the QR (src/main/rpformat.js); The Pets Medic too since 2026-12-23. */
 function invoiceA4Html(db, table, id, { duplicate = false } = {}) {
   const d = receiptData(db, table, id);
-  const ui = getUi(db);
-  // Khosa Traders: the owner's ledger-style page with the QR (src/main/rpformat.js).
-  if (d.business === 'khosa_traders')
-    return rpFormat.invoiceHtml(db, d, table, id, {
-      duplicate,
-      footer: ui.receiptFooter ?? 'Thank you!',
-    });
-  const totals = d.totals.some((t) => t[2] === 'grand')
-    ? d.totals
-    : d.totals.map((t, i) => (i === 0 ? [t[0], t[1], 'grand'] : t));
-  const who = d.customerHtml ? d.customer : esc(d.customer);
-  const meta = [
-    ['Date', esc(dmy(d.datetime))],
-    ['Branch', esc(d.branch)],
-    ...(d.customer
-      ? [
-          [
-            table === 'orders' || table === 'payments' || table === 'vouchers'
-              ? 'Party'
-              : 'Customer',
-            who,
-          ],
-        ]
-      : []),
-    ...(d.doctor ? [['Doctor', esc(d.doctor)]] : []),
-    ...(d.cashier ? [['Cashier', esc(d.cashier)]] : []),
-  ];
-  const body = `
-    ${duplicate ? '<div class="iv-dup">DUPLICATE COPY</div>' : ''}
-    <div class="iv-top">
-      <div><div class="iv-kind">${esc(A4_KIND[table] || 'Receipt')}</div><div class="iv-no">${esc(d.title)}</div></div>
-      <div class="iv-meta">${meta.map(([k, v]) => `<span>${k}</span><b>${v}</b>`).join('')}</div>
-    </div>
-    ${
-      d.lines.length
-        ? `<table class="iv"><thead><tr><th style="width:7mm">#</th><th>Item</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Discount</th><th class="r">Amount</th></tr></thead><tbody>
-      ${d.lines
-        .map(
-          (l, i) =>
-            `<tr><td class="no">${i + 1}</td><td>${esc(l.name)}</td><td class="r">${q(l.qty)}${l.unit ? ' ' + esc(l.unit) : ''}</td><td class="r">${n(l.price)}</td><td class="r">${l.disc ? n(l.disc) : ''}</td><td class="r">${n(l.amount)}</td></tr>`,
-        )
-        .join('')}
-      </tbody></table>`
-        : ''
-    }
-    <div class="iv-sum">
-      ${totals.map(([k, v, kind]) => `<div class="${kind === 'grand' ? 'grand' : ''}"><span>${esc(k)}</span><span>${n(v)}</span></div>`).join('')}
-      ${d.method ? `<div><span>Paid by</span><span>${esc(d.method)}</span></div>` : ''}
-    </div>
-    ${d.note ? `<div class="iv-note"><b>Note:</b> ${esc(d.note)}</div>` : ''}
-    <div class="iv-sign">${(d.signatures && d.signatures.length ? d.signatures : ['Received by', 'Authorised by']).map((sg) => `<div>${esc(sg)}</div>`).join('')}</div>
-    <div class="iv-thanks">${esc(ui.receiptFooter ?? 'Thank you!')}</div>`;
-  return letterhead.a4Page(d.business, { title: d.title, css: a4Css(d.business), body });
+  return rpFormat.invoiceHtml(db, d, table, id, {
+    duplicate,
+    footer: getUi(db).receiptFooter ?? 'Thank you!',
+  });
 }
 /** Prints the A4 copy (print dialog). Logged like a receipt, so a second copy says DUPLICATE. */
 function printInvoiceA4(db, table, id, { user_id } = {}) {
@@ -503,6 +372,19 @@ const placer = (pad) => (x, y, w, h) =>
   (w ? `width:${((w / pad.w) * 100).toFixed(2)}%;` : '') +
   (h ? `height:${((h / pad.h) * 100).toFixed(2)}%;` : '');
 const ddmmyyyy = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+// "Persian, Female, 2 yr 3 mo, White": the pet as it was on the day of the visit.
+function petAbout(pet, day) {
+  let age = '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(pet.birth_date || '')) {
+    const [y, m, d] = pet.birth_date.split('-').map(Number);
+    const [ty, tm, td] = day.slice(0, 10).split('-').map(Number);
+    const n = Math.max(0, (ty - y) * 12 + tm - m - (td < d ? 1 : 0));
+    age = [n >= 12 ? `${Math.floor(n / 12)} yr` : '', n % 12 || !n ? `${n % 12} mo` : '']
+      .filter(Boolean)
+      .join(' ');
+  }
+  return [pet.breed, pet.sex, age, pet.colour].filter(Boolean).join(', ');
+}
 function prescriptionData(db, id) {
   const o = db.prepare('SELECT * FROM opd WHERE id = ?').get(id);
   if (!o) throw new Error(`OPD #${id} not found`);
@@ -535,6 +417,7 @@ function prescriptionData(db, id) {
     date: ddmmyyyy(o.datetime),
     owner: owner || '',
     pet: pet ? pet.name + (pet.species ? ` (${pet.species})` : '') : o.patient || '',
+    about: pet ? petAbout(pet, o.datetime) : '',
     weight: o.weight_kg ? q(o.weight_kg) + ' kg' : '',
     history: o.note || '',
     services,
@@ -545,7 +428,7 @@ function prescriptionData(db, id) {
       ? ddmmyyyy(o.next_due) + (o.next_due_for ? ' — ' + o.next_due_for : '')
       : '',
     doctor: o.doctor || '',
-    no: o.id,
+    no: docNo('opd', o),
   };
 }
 function prescriptionHtml(db, id) {
@@ -553,6 +436,7 @@ function prescriptionHtml(db, id) {
   const pad = PADS[p.business] || PADS.pets_medic;
   const at = placer(pad);
   const items = [
+    ...(p.about ? [`<div class="about">${esc(p.about)}</div>`] : []),
     ...p.services.map((s) => `<div>• ${esc(s)}</div>`),
     ...p.meds.map((m) => `<div>• ${esc(m.name)} <span class="qty">× ${q(m.qty)}</span></div>`),
     ...(p.vaccines.length
@@ -588,7 +472,7 @@ function prescriptionHtml(db, id) {
   <div class="f box tiny" style="${at(94, 1238, 256, 50)}">${esc(p.nextDue)}</div>
   ${p.doctor ? `<div class="f" style="${at(880, 1262, 380)};text-align:right">${esc(p.doctor)}</div>` : ''}`;
   }
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Prescription OPD #${p.no}</title><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Prescription ${p.no}</title><style>
   @page { size: A4; margin: 0; }
   html, body { margin: 0; background: #fff; }
   .pad { position: relative; width: 210mm; height: ${((210 * pad.h) / pad.w).toFixed(1)}mm; overflow: hidden; }
@@ -596,6 +480,7 @@ function prescriptionHtml(db, id) {
   .f { position: absolute; font: 11pt "Segoe UI", Arial, sans-serif; color: #111; line-height: 1.35;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .box { white-space: normal; overflow: hidden; }
+  .about { font-size: 10pt; color: #444; margin-bottom: 1.5mm; }
   .rx { font-size: 12pt; } .rx .qty { color: #444; } .gap { margin-top: 3mm; } .pre { white-space: pre-wrap; }
   .small { font-size: 9.5pt; } .tiny { font-size: 8.5pt; line-height: 1.2; }
 </style></head><body><div class="pad">

@@ -76,11 +76,23 @@ class PosWebLoginController extends Controller
             return redirect()->to('/src/renderer/index.html');
         }
 
-        $port = config($request->query('desk') === 'live' ? 'pos.live_port' : 'pos.practice_port');
+        // Only the real books are running (Start Pets Medic.cmd): signing in on this address opens them,
+        // not the practice books' empty port.
+        $live = $request->query('desk') === 'live'
+            || (! $this->answers(config('pos.practice_port')) && $this->answers(config('pos.live_port')));
+        $port = config($live ? 'pos.live_port' : 'pos.practice_port');
         $host = $request->getHost();
         abort_unless($host === 'localhost' || filter_var($host, FILTER_VALIDATE_IP), 400);
         $address = str_contains($host, ':') ? "[{$host}]" : $host;
 
         return redirect()->away("{$request->getScheme()}://{$address}:{$port}/");
+    }
+
+    /** Is a POS server listening on this port of this PC? */
+    private function answers(int $port): bool
+    {
+        $socket = @fsockopen('127.0.0.1', $port, $code, $message, 0.3);
+
+        return $socket !== false && fclose($socket);
     }
 }

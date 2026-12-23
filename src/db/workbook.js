@@ -7,6 +7,9 @@
 
 const fs = require('fs');
 const XLSX = require('xlsx');
+const { creditCustomers } = require('./creditcustomers');
+const { soldProducts } = require('./drill');
+const { docNumbers } = require('../docnumbers');
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const endOf = (to) => (to && to.length === 10 ? `${to} 23:59:59.999` : to);
@@ -17,6 +20,8 @@ function branchSheets(db, { from, to, business, branch }) {
   const all = (sql) => db.prepare(sql).all(P);
   const one = (sql) => db.prepare(sql).get(P) || {};
   const when = (col = 'x.datetime') => `${col} BETWEEN @from AND @to AND x.business = @business`;
+  const noOf = docNumbers(db);
+  const reversal = (table, text) => text.replace(/#(\d+)$/, (_, id) => noOf(table, Number(id)));
   const status = (table) =>
     `CASE WHEN x.reversed_of IS NOT NULL THEN 'Reversal of #' || x.reversed_of
           WHEN EXISTS (SELECT 1 FROM ${table} r WHERE r.reversed_of = x.id) THEN 'Reversed'
@@ -92,7 +97,8 @@ function branchSheets(db, { from, to, business, branch }) {
     ...methods.map((m) => [m.method, m.inn, m.out, r2(m.inn - m.out)]),
   ];
   const sheets = {
-    Summary: summary,
+    'Sales summary': salesSummary(soldProducts(db, P)),
+    'Money summary': summary,
     Sales: [
       [
         'Date',
@@ -113,7 +119,7 @@ function branchSheets(db, { from, to, business, branch }) {
       ...sales.map((s) => [
         day(s.datetime),
         time(s.datetime),
-        s.id,
+        noOf('sales', s.id),
         s.customer,
         s.product,
         ...(isPM ? [] : [s.company]),
@@ -124,7 +130,7 @@ function branchSheets(db, { from, to, business, branch }) {
         s.line_total,
         s.payment_method,
         s.is_credit ? 'Credit' : '',
-        s.status,
+        reversal('sales', s.status),
       ]),
     ],
   };
@@ -146,7 +152,7 @@ function branchSheets(db, { from, to, business, branch }) {
       ...opd.map((o) => [
         day(o.datetime),
         time(o.datetime),
-        o.id,
+        noOf('opd', o.id),
         o.customer,
         o.patient,
         o.doctor,
@@ -154,7 +160,7 @@ function branchSheets(db, { from, to, business, branch }) {
         o.amount,
         o.paid,
         o.payment_method,
-        o.status,
+        reversal('opd', o.status),
       ]),
     ];
   sheets.Expenses = [
@@ -162,12 +168,12 @@ function branchSheets(db, { from, to, business, branch }) {
     ...expenses.map((e) => [
       day(e.datetime),
       time(e.datetime),
-      e.id,
+      noOf('expenses', e.id),
       e.category,
       e.amount,
       e.payment_method,
       e.note,
-      e.status,
+      reversal('expenses', e.status),
     ]),
   ];
   sheets.Recoveries = [
@@ -186,21 +192,90 @@ function branchSheets(db, { from, to, business, branch }) {
     ...recoveries.map((p) => [
       day(p.datetime),
       time(p.datetime),
-      p.id,
+      noOf('payments', p.id),
       p.customer,
       p.amount,
       p.discount,
       p.payment_method,
       p.bank_ref,
       p.note,
-      p.status,
+      reversal('payments', p.status),
     ]),
   ];
   sheets['Stock on hand'] = [
     ['Code', 'Product', ...(isPM ? [] : ['Company']), 'Unit', 'Qty'],
     ...stock.map((s) => [s.code, s.name, ...(isPM ? [] : [s.company]), s.unit, s.qty]),
   ];
+  // everyone who owes at the end of the day, the oldest unpaid bill first
+  sheets['Credit customers'] = [
+    [
+      'Customer',
+      'Phone',
+      'Unpaid since',
+      'Days passed',
+      'Received since',
+      'Last bill',
+      'Last bill amount',
+      'Last paid',
+      'Last paid amount',
+      'Balance',
+    ],
+    ...creditCustomers(db, { business, asOf: to }).map((x) => [
+      x.name,
+      x.phone,
+      x.since,
+      x.days,
+      x.received,
+      x.lastBill?.date || '',
+      x.lastBill?.amount ?? '',
+      x.lastPaid,
+      x.lastPayment?.amount ?? '',
+      x.balance,
+    ]),
+  ];
   return sheets;
+}
+
+// The first sheet: what was sold, by category and then by item (owner, 2026-12-23).
+function salesSummary(rows) {
+  const total = r2(rows.reduce((a, x) => a + x.amount, 0));
+  const share = (v) => (total > 0 ? Math.round((v / total) * 1000) / 10 : 0);
+  const cats = new Map();
+  for (const x of rows) {
+    const name = (x.category || '').trim() || 'No category';
+    const c = cats.get(name) || { items: 0, amount: 0, units: {} };
+    c.items += 1;
+    c.amount += x.amount;
+    c.units[x.unit] = (c.units[x.unit] || 0) + x.qty;
+    cats.set(name, c);
+  }
+  return [
+    ['Category', 'Quantity sold', 'Items', 'Amount', 'Share %'],
+    ...[...cats]
+      .sort((a, b) => b[1].amount - a[1].amount)
+      .map(([name, c]) => [
+        name,
+        Object.entries(c.units)
+          .map(([unit, qty]) => `${Math.round(qty * 1000) / 1000} ${unit}`)
+          .join(' · '),
+        c.items,
+        r2(c.amount),
+        share(c.amount),
+      ]),
+    ['Total', '', rows.length, total, ''],
+    [],
+    ['Item', 'Category', 'Quantity sold', 'Unit', 'Amount', 'Share %', 'Returned (taken out)'],
+    ...rows.map((x) => [
+      x.name,
+      x.category,
+      x.qty,
+      x.unit,
+      x.amount,
+      share(x.amount),
+      x.returned || '',
+    ]),
+    ['Total', '', '', '', total, '', ''],
+  ];
 }
 
 // Column widths from the longest value, so the file opens readable.
@@ -217,10 +292,10 @@ function sheetFrom(aoa) {
 
 // Formatted like every other Excel file in the app (src/xlsxstyled.js): title, letterhead-colour
 // header, banded rows, totals, whole rupees, real dates, A4 print setup.
-// opts: { title, subtitle, business } — the business picks the letterhead colour.
-const ACCENT = { pets_medic: '#26206b', khosa_traders: '#1f4f9e' };
+// opts: { title, subtitle, business } — the business picks the heading (logo, address, phones).
 function writeWorkbook(file, sheets, opts = {}) {
   const XS = require('../xlsxstyled');
+  const REPORT_HEAD = require('../reporthead');
   const list = Object.entries(sheets).map(([name, aoa]) =>
     XS.fromAoa(
       name.slice(0, 31),
@@ -238,7 +313,7 @@ function writeWorkbook(file, sheets, opts = {}) {
   fs.writeFileSync(
     file,
     XS.build({
-      accent: ACCENT[opts.business] || ACCENT.pets_medic,
+      letter: REPORT_HEAD[opts.business] || REPORT_HEAD.pets_medic,
       sheets: list,
       hidden: opts.hidden || [],
     }),

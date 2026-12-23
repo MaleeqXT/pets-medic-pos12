@@ -41,6 +41,7 @@ return [
         'web' => [
             'driver' => 'session',
             'provider' => 'users',
+            'remember' => 30 * 24 * 60, // "Remember me": minutes this browser stays signed in
         ],
         // the Claude connector (routes/ai.php): OAuth tokens from Passport
         'api' => [

@@ -13,6 +13,7 @@ const {
 } = require('./ledger');
 const { assertOpen, assertReversible } = require('./periods');
 const { getControls, isMisc } = require('./controls');
+const { docNo } = require('../docnumbers');
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 
 // ---------- lookups & guards ----------
@@ -699,7 +700,8 @@ function setOrderStatus(db, id, status, { note, done_ref } = {}) {
     throw new PostingError('Status must be done or cancelled');
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
   if (!o) throw new PostingError(`Order #${id} not found`);
-  if (o.status !== 'open') throw new PostingError(`Order #${id} is already ${o.status}`);
+  if (o.status !== 'open')
+    throw new PostingError(`Order ${docNo('orders', o)} is already ${o.status}`);
   if (status === 'cancelled' && !String(note || '').trim())
     throw new PostingError('Say why the order is cancelled');
   db.prepare('UPDATE orders SET status = ?, status_note = ?, done_ref = ? WHERE id = ?').run(
@@ -1029,7 +1031,7 @@ function recordSaleReturn(db, ctx, input) {
     if (!sale) throw new PostingError(`Bill #${input.sale_id} not found`);
     if (sale.reversed_of != null) throw new PostingError('That entry is itself a reversal');
     if (db.prepare('SELECT 1 FROM sales WHERE reversed_of = ?').get(sale.id))
-      throw new PostingError(`Bill #${sale.id} was reversed — nothing to return`);
+      throw new PostingError(`${docNo('sales', sale)} was reversed — nothing to return`);
     const reason = reasonOf(input.note);
     const method = input.refund_method;
     if (method === RETURN_REFUND_ACCOUNT) {
@@ -1053,14 +1055,16 @@ function recordSaleReturn(db, ctx, input) {
       .filter((l) => Number(l.qty) > 0)
       .map((l) => {
         const sl = saleLines.get(Number(l.sale_line_id));
-        if (!sl) throw new PostingError(`Line ${l.sale_line_id} is not on bill #${sale.id}`);
+        if (!sl) throw new PostingError(`Line ${l.sale_line_id} is not on ${docNo('sales', sale)}`);
         if (seen.has(sl.id)) throw new PostingError('Combine quantities for the same return line');
         seen.add(sl.id);
         const p = getProduct(db, sl.product_id);
         const qty = positive(l.qty, `Return quantity for "${p.name}"`);
         const left = sl.qty - (done.get(sl.id) || 0);
         if (qty > left + 1e-9)
-          throw new PostingError(`"${p.name}": only ${left} left to return on bill #${sale.id}`);
+          throw new PostingError(
+            `"${p.name}": only ${left} left to return on ${docNo('sales', sale)}`,
+          );
         const paid_each = sl.qty ? (sl.line_total / sl.qty) * billFactor : 0;
         const worth = round2(qty * paid_each);
         if (l.amount == null)
@@ -1138,7 +1142,7 @@ function recordPurchaseReturn(db, ctx, input) {
     if (!pur) throw new PostingError(`Purchase #${input.purchase_id} not found`);
     if (pur.reversed_of != null) throw new PostingError('That entry is itself a reversal');
     if (db.prepare('SELECT 1 FROM purchases WHERE reversed_of = ?').get(pur.id))
-      throw new PostingError(`Purchase #${pur.id} was reversed — nothing to return`);
+      throw new PostingError(`${docNo('purchases', pur)} was reversed — nothing to return`);
     const note = reasonOf(input.note);
     const method = input.refund_method;
     if (method === RETURN_REFUND_ACCOUNT) {
@@ -1157,12 +1161,15 @@ function recordPurchaseReturn(db, ctx, input) {
       .filter((l) => Number(l.qty) > 0)
       .map((l) => {
         const pl = purLines.get(Number(l.purchase_line_id));
-        if (!pl) throw new PostingError(`Line ${l.purchase_line_id} is not on purchase #${pur.id}`);
+        if (!pl)
+          throw new PostingError(`Line ${l.purchase_line_id} is not on ${docNo('purchases', pur)}`);
         const p = getProduct(db, pl.product_id);
         const qty = positive(l.qty, `Return quantity for "${p.name}"`);
         const left = round2(pl.qty - (done.get(pl.id) || 0));
         if (qty > left + 1e-9)
-          throw new PostingError(`"${p.name}": only ${left} left to return on purchase #${pur.id}`);
+          throw new PostingError(
+            `"${p.name}": only ${left} left to return on ${docNo('purchases', pur)}`,
+          );
         const onHand = stockQty(db, p.id, c.branch_id);
         if (qty > onHand + 1e-9)
           throw new PostingError(`"${p.name}": only ${onHand} in stock — cannot send back ${qty}`);
@@ -1530,7 +1537,7 @@ function reverse(db, ctx, table, id, comment) {
     assertReversible(db, c.branch_id, orig.datetime);
     if (spec.check) spec.check(db, orig);
     if (db.prepare(`SELECT 1 FROM ${table} WHERE reversed_of = ?`).get(id))
-      throw new PostingError(`${table} #${id} is already reversed`);
+      throw new PostingError(`${docNo(table, orig)} is already reversed`);
     if (RETURNS_OF[table]) {
       const [rt, fk] = RETURNS_OF[table];
       const open = db
@@ -1541,7 +1548,7 @@ function reverse(db, ctx, table, id, comment) {
         .get(id).n;
       if (open)
         throw new PostingError(
-          `#${id} has ${open} return(s) — reverse those first, or return the remaining items instead`,
+          `${docNo(table, orig)} has ${open} return(s) — reverse those first, or return the remaining items instead`,
         );
     }
 

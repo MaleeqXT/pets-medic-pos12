@@ -93,7 +93,7 @@ ownerPages.Dashboard = async (v) => {
           )
           .join("")}</div>
         <h3 style="margin-top:16px">Quick actions</h3>
-        <div class="qa"><button class="btn sec" onclick="oTab='Stock';skTab='in';render()">Stock-in</button><button class="btn sec" onclick="oTab='Parties';render()">Pay a supplier</button><button class="btn sec" onclick="oTab='Products';render()">New product</button><button class="btn sec" onclick="oTab='Reports';rTab='vouchers';render()">Vouchers & journal</button><button class="btn sec" onclick="backup()">Backup now</button><button class="btn sec" onclick="oTab='Reports';rTab='dayend';render()">Day-end</button>
+        <div class="qa"><button class="btn sec" onclick="oTab='Stock';skTab='in';render()">Stock-in</button><button class="btn sec" onclick="oTab='Parties';render()">Pay a supplier</button><button class="btn sec" onclick="oTab='Products';render()">New product</button><button class="btn sec" onclick="backup()">Backup now</button><button class="btn sec" onclick="oTab='Reports';rTab='dayend';render()">Day-end</button>
         </div>
       </div>`),
   );
@@ -186,7 +186,7 @@ async function monthPaceCard() {
 
 /* ---- Dashboard: what needs the owner's attention ---- */
 async function alertsCard() {
-  const list = await call("alerts");
+  const list = await call("alerts", bizF || undefined);
   if (!list) return makeElement("<div></div>");
   window.__alertCount = list.length;
   const nb = document.getElementById("nbHome");
@@ -223,6 +223,7 @@ async function openAlert(i) {
     oTab = "DayBook"; // the daily checks are views of Day book now
     dbView = o.report;
   } else if (o.report) rTab = o.report;
+  if (o.report === "custhist") chCust = ""; // everyone who owes, not the customer last looked at
   if (o.stock) skTab = o.stock;
   if (o.settings) sTab = o.settings;
   render();
@@ -236,7 +237,7 @@ async function needsToday() {
   if (headOffice()) return; // its alerts are about its own (empty) books
   const seq = renderSeq;
   const [list, al] = await Promise.all([
-    call("alerts"),
+    call("alerts", bizF || undefined),
     window.db.accountAlerts(bizF).then((r) => (r.ok ? r.data : null)),
   ]);
   const box = document.getElementById("ntd");

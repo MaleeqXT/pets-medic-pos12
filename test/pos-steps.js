@@ -127,13 +127,10 @@ module.exports = [
     const old=sale.date;
     try {
       sale.date=addDays(today(),-3); // the same return, of a sale made three days ago
-      cSub='summary'; sumDay=today(); render();
+      cSub='summary'; render();
       if(!a.el('#kpiret').textContent.includes(money(returnsOf(appData.sales.filter(s=>s.date===today() && s.business===shownBusiness())).total))) throw Error('tile '+a.el('#kpiret').textContent);
       if(!/earlier day/.test(a.el('#retnote').textContent)) throw Error('note '+a.el('#retnote').textContent);
       if(!document.getElementById('view').innerText.includes('sold '+formatDate(sale.date))) throw Error('row lacks the day sold');
-      sumDay=sale.date; render(); // the sheet of the day it was sold says what came back
-      if(!/returned today/.test(a.el('#view .retmark').textContent)) throw Error('the sale day is not marked');
-      sumDay=today(); render();
       await window.db.post('sale',{business:sale.business,payment_method:'Cash',paid:105.25,lines:[{product_id:sale.lines[0].productId,qty:1,unit_price:105.25}]});
       await refresh();
       const open=appData.sales.filter(s=>!s.isReturn && !s.isReversal).sort((x,y)=>y.id-x.id)[0];
@@ -229,6 +226,38 @@ module.exports = [
       appData.opd.filter(o=>o.patientName==='POS OPD patient').length===1;`,
   ],
   [
+    'POS OPD: customer and pet details are saved with the visit, found again and corrected',
+    `
+    const a=posCheck, change=(s,v)=>{const e=a.el(s);e.value=v;e.dispatchEvent(new Event('change'));};
+    const owner=()=>appData.parties.filter(p=>p.name==='POS Pet Owner');
+    const visits=()=>appData.opd.filter(o=>o.customerId===owner()[0]?.id).length;
+    a.el('.ctabs [onclick*="opd"]').click(); a.input('#oc',500);
+    if(a.el('#opdwho').open) throw Error('customer and pet start folded');
+    a.input('#opsp','Cat'); await saveVisit();
+    if(!a.el('#opdwho').open) throw Error('something missing opens the fold');
+    if(owner().length)throw Error('saved with no names');
+    a.input('#op','Mimi'); await saveVisit();
+    if(appData.pets.some(p=>p.name==='Mimi'))throw Error('a pet with no owner');
+    a.input('#oname','POS Pet Owner');a.input('#ophone','0300-5551234');a.input('#oaddr','Block A');
+    a.input('#opy',2.5);a.input('#opsx','Female');a.input('#ow',4.2);
+    render(); if(a.el('#oname').value!=='POS Pet Owner'||a.el('#opy').value!=='2.5')throw Error('draft');
+    a.el('[onclick="saveVisit()"]').click(); await a.wait(()=>visits()===1&&!visitInProgress);
+    let c=owner()[0], pet=petsOf(c.id)[0];
+    if(c.address!=='Block A'||c.business!=='pets_medic'||pet.species!=='Cat'||pet.sex!=='Female'||petAge(pet.birthDate).age!=='2.5')throw Error('details '+JSON.stringify([c,pet]));
+    if(appData.opd.at(-1).petId!==pet.id)throw Error('visit not under the pet');
+    a.input('#oc',500);a.input('#oname','Typed again');a.input('#ophone','+92 300 5551234');a.input('#op','mimi');
+    a.el('[onclick="saveVisit()"]').click();
+    await a.wait(()=>visits()===2&&!visitInProgress); c=owner()[0];
+    if(petsOf(c.id).length!==1||c.phone!=='0300-5551234'||appData.parties.some(p=>p.name==='Typed again'))throw Error('saved twice');
+    await window.db.savePet({id:pet.id,party_id:c.id,name:pet.name,species:pet.species,sex:pet.sex,birth_date:pet.birthDate,breed:'Persian'}); await refresh(); // the form has no breed box and must not wipe it
+    change('#ocu',c.id);change('#opp',pet.id);
+    if(!a.el('#oname').parentNode.hidden||a.el('#op').value!=='Mimi')throw Error('saved details not shown');
+    a.input('#oc',500);a.input('#oaddr','Block B');a.input('#opsp','Dog');
+    a.el('[onclick="saveVisit()"]').click(); await a.wait(()=>visits()===3&&!visitInProgress);
+    const now=petsOf(c.id)[0];
+    return owner()[0].address==='Block B' && owner()[0].phone==='0300-5551234' && now.species==='Dog' && now.breed==='Persian' && now.birthDate===pet.birthDate;`,
+  ],
+  [
     'POS Expense: invalid amount and saved expense with selected category and method',
     `
     const a=posCheck;
@@ -286,7 +315,7 @@ module.exports = [
     return appData.payments.length===before+1 && Math.abs(party(customer.id).balance-(balance-15.25))<0.001;`,
   ],
   [
-    'POS Recovery: credit sale appears in Who owes and cash plus bank settles it',
+    'POS Recovery: credit sale appears in the customer list and cash plus bank settles it',
     `
     const a=posCheck;
     const created=await window.db.saveParty({name:'Recovery Credit Audit',type:'customer',business:'pets_medic'});
@@ -321,9 +350,18 @@ module.exports = [
     const bank=appData.payments.find(p=>p.bankRef==='RECOVERY-E2E-65');
     if(bank?.mop!=='Bank'||bank.amount!==65)throw Error('Wrong bank entry');
     if(!(await open()).includes('no balance'))throw Error('Settled customer still shown as owing');
-    await a.wait(()=>a.el('#rstmt .pconly').shadowRoot?.textContent.includes('Recovery Credit Audit'));
-    return ![...document.querySelectorAll('[onclick^="pickRec("]')].some(b=>
-      b.getAttribute('onclick')==='pickRec('+id+')');`,
+    await a.wait(()=>document.querySelector('#rstmt .pconly')?.shadowRoot?.textContent.includes('Recovery Credit Audit'));
+    // Today: the day as a PDF in one click
+    { a.el('.ctabs [onclick*="summary"]').click(); let pdf=null; const keep=saveDocPdf; saveDocPdf=(body,name)=>{pdf={body,name};};
+      try{a.el('#daypdf').click(); await a.wait(()=>pdf&&!a.el('#daypdf').disabled);}finally{saveDocPdf=keep;}
+      if(!/^Day report /.test(pdf.name)||!/Day report/.test(pdf.body)||!/Recovery Credit Audit/.test(pdf.body)||/Day by day/.test(pdf.body))throw Error('day report '+pdf.name);
+      await open(); await a.wait(()=>document.querySelector('#recins')?.innerText.includes('Recovery Credit Audit')); }
+    // left side: only the form and insights about this customer
+    if(document.querySelectorAll('.recleft > .scr').length!==2||/Who owes|Recoveries today/.test(a.el('.recleft').innerText))throw Error('extra boxes');
+    const seen=a.el('#recins').innerText.replace(/\\s+/g,' ');
+    for(const w of ['Recovery Credit Audit','Nothing owed','Last payment Rs 65','Paid so far Rs 105.25 100% of Rs 105.25','New credit, last 30 days Rs 105.25'])if(!seen.includes(w))throw Error('insights lack '+w+': '+seen);
+    const other=a.el('#rc');other.value='';other.dispatchEvent(new Event('change',{bubbles:true}));
+    return /Choose a customer/.test(a.el('#recins').innerText);`,
   ],
   [
     'POS Recovery: a reversal saved by someone else is seen before the advance question',
@@ -497,7 +535,7 @@ module.exports = [
     return found===1;`,
   ],
   [
-    'POS Today: date navigation, period report, counted drawer and day closing',
+    'POS Today: only today, its PDF, period report, counted drawer and day closing',
     `
     const a=posCheck;
     a.el('.ctabs [onclick*="summary"]').click();
@@ -509,11 +547,11 @@ module.exports = [
         a.el('#modal [onclick^="reopenDay("]').click();
         await a.wait(()=>!isDayClosed(today()));
       }
-      a.el('button[onclick*="addDays(sumDay,-1)"]').click();
-      if(sumDay!==addDays(today(),-1))throw Error('previous day');
-      a.el('button[onclick*="addDays(sumDay,1)"]').click();
-      if(sumDay!==today())throw Error('next day');
-      a.el('[onclick="counterReportModal()"]').click();
+      if(document.querySelector('#view input[type=date], #view [onclick^="counterReportModal"]'))throw Error('Today shows only today');
+      const realPdf=saveDocPdf; let day;
+      try { saveDocPdf=(doc,name)=>{day=[docPrintPage(doc,name),name];}; a.el('#daypdf').click(); await a.wait(()=>day); } finally {saveDocPdf=realPdf;}
+      if(!day[1].startsWith('Day report')||!day[0].startsWith('<!--report-page:')||!day[0].includes('Sales summary')) throw Error('day PDF');
+      counterReportModal();
       for(const button of document.querySelectorAll('[data-cr]'))button.click();
       a.el('#crAll').click();
       const oldSave=saveFile, oldCall=call, oldPdf=saveDocPdf;
@@ -523,7 +561,8 @@ module.exports = [
         call=async(name,...args)=>{if(name==='printDoc')print=args[0];else return oldCall(name,...args);};
         saveDocPdf=(doc)=>{pdf=doc;};
         a.el('#crXls').click();a.el('#crPdf').click();a.el('#crPrint').click();
-        if(!workbook?.SheetNames.length || !print || !pdf)throw Error('period report outputs');
+        await a.wait(()=>workbook && print && pdf); // they wait for the credit customers
+        if(!workbook.SheetNames.includes('Credit customers'))throw Error('period report outputs');
       } finally {saveFile=oldSave;call=oldCall;saveDocPdf=oldPdf;}
       closeModal();
       const count = a.el('.ccin[data-m="Cash"]');

@@ -30,6 +30,7 @@ const PARENT = {
   follow_ups: ['party_id', 'parties'],
   product_changes: ['product_id', 'products'],
   staff_changes: ['staff_id', 'staff'],
+  delivery_events: ['delivery_id', 'deliveries'],
 };
 const counterIs = (biz) =>
   `coalesce((SELECT value FROM main.settings WHERE key = 'counter_business'), 'pets_medic') = ${biz}`;
@@ -139,6 +140,7 @@ const READ = () => undefined; // answered from the limited books (ipc.js: books(
 // The whole PC: only where its books hold nothing of the other business (a clinic's own PC).
 const whole = (c) => c.whole();
 const drawer = (c) => c.drawer();
+const khosa = (c) => c.refs({ business: 'khosa_traders' }); // deliveries are Khosa Traders' only
 const row =
   (table) =>
   (c, [id]) =>
@@ -167,6 +169,7 @@ const ACTIONS = {
   lock: FREE,
   counterLogin: FREE,
   counterLogout: FREE,
+  whatsapp: (c, [, x]) => c.refs({ business: x?.business }), // and Laravel checks it again
   userAccess: FREE, // Laravel shows and changes only the roles of the same business
   printDoc: FREE,
   savePdf: FREE,
@@ -188,15 +191,20 @@ const ACTIONS = {
 
   state: READ,
   ageing: READ,
+  branchAccounts: READ,
+  creditCustomers: READ,
   accountAlerts: READ,
   periods: READ,
   productChanges: READ,
   dayBook: READ,
   dayEnd: READ,
+  soldBetween: READ,
+  periodBooks: READ,
   returnsList: READ,
   cashierShifts: READ,
   cashierShift: READ,
   trace: READ,
+  findDocument: READ,
   traceLines: READ,
   traceParties: READ,
   statementOf: READ,
@@ -207,11 +215,14 @@ const ACTIONS = {
   exceptions: READ,
   accounts: READ,
   ownerReport: READ,
+  warm: READ,
   compare: READ,
   monthly: READ,
   bankReceipts: READ,
   balancesAsOf: READ,
   allStatements: READ,
+  accountLedgers: READ,
+  accountLedgersDoc: READ,
   historyQuery: READ, // the old Retail Plus books are Khosa Traders' (ipc.js: oldBooks())
   cashFlow: READ,
   trialBalance: READ,
@@ -224,7 +235,8 @@ const ACTIONS = {
   staffList: READ,
   salarySheet: READ,
   activity: READ,
-  customerPurchases: payload,
+  // src = another branch's copy, which holds only this business already (ipc.js: visibleDir())
+  customerPurchases: (c, args) => (args[0]?.src ? undefined : payload(c, args)),
   partyLedger: row('parties'),
   ledgerPdf: row('parties'),
   ledgerPicture: row('parties'),
@@ -233,6 +245,14 @@ const ACTIONS = {
   followUps: row('parties'),
   productLedger: row('products'),
   staffLedger: row('staff'),
+
+  deliveryRiders: khosa,
+  deliveryNews: khosa,
+  deliveries: khosa,
+  myDeliveries: khosa,
+  deliveryStep: row('deliveries'),
+  cancelDelivery: row('deliveries'),
+  sendDelivery: row('sales'),
 
   post: (c, [kind, p]) => {
     // both of these touch the other business's books as well
@@ -297,6 +317,7 @@ const ACTIONS = {
   setLogins: whole,
   setCutoff: whole,
   setThisBranch: whole,
+  setClinic: whole,
   historyImport: whole,
   retailPlusRead: whole,
   closeMonth: whole,

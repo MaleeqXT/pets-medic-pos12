@@ -55,7 +55,7 @@ async function syncCard() {
       <h3>${headOffice() ? "Online server: receives every branch" : "Online sync: clinics → Admin"}</h3>
       <div class="hint help">${
         headOffice()
-          ? "This is the online head office. It makes no entries: it receives what every branch PC sends and shows it in Reports, Day book and Branches &amp; group. On the server itself the address is http://127.0.0.1:8787 with the Admin key."
+          ? "This is the online head office. It makes no entries: it receives what every branch PC sends and shows it in Owner report, Day book and Branches &amp; group. On the server itself the address is http://127.0.0.1:8787 with the Admin key."
           : "Every PC keeps working on its own when there is no internet. When there is, each branch sends what it saved within seconds. The owner's PC shows live reports in Branches &amp; group."
       }</div>
       <table>
@@ -159,6 +159,8 @@ setInterval(async () => {
   syncSeenVersion = v;
   // Reports redraws too, unless the owner has scrolled down to read it
   const atTop = (document.getElementById("main") || document.scrollingElement).scrollTop < 200;
-  if (oTab === "Group" ? grpTab === "branches" : oTab === "DayBook" || atTop) render();
-  else toast("New entries came in from the branches: scroll up and open Reports again", 6000);
+  if (oTab === "DayBook" && document.getElementById("dbDate")) dbLoadDay(renderSeq);
+  else if (oTab === "OwnerReport" && atTop) orReload();
+  else if (oTab === "Group" ? grpTab === "branches" : oTab === "DayBook") render();
+  else toast("New entries came in from the branches: scroll up and open Owner report again", 6000);
 }, 10000);

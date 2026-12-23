@@ -129,6 +129,11 @@ test('day-end, business report, branch figures and the Excel agree with a day wo
   const pm = drill.dayEnd(db, dir, { day: DAY, business: PM }).find((b) => b.src === 'ST');
   assert.equal(pm.revenue, 1800); // 2,500 − 700
   assert.deepEqual(pm.payBy, { JazzCash: 1000, Credit: 1500, Cash: -700 });
+  // what sold, by unit: the return taken out, the bill discount shared, so it ties to the sales
+  assert.deepEqual(
+    pm.products.map((p) => [p.name, p.qty, p.returned, p.amount]),
+    [['FOOD', 2, 1, 1800]],
+  );
   assert.equal(pm.cash, 300); // 1,000 in, 700 given back
   const kt = drill.dayEnd(db, dir, { day: DAY, business: KT });
   assert.equal(kt.length, 1, 'no "no data yet" row beside the real one');
@@ -158,7 +163,7 @@ test('day-end, business report, branch figures and the Excel agree with a day wo
         business: PM,
         branch: { id: 1, name: 'Satellite Town' },
       })
-      .Summary.filter((r) => r.length === 2),
+      ['Money summary'].filter((r) => r.length === 2),
   );
   assert.equal(rows['Returned by customers'], -700);
   assert.equal(rows['Sales after returns'], 1800);

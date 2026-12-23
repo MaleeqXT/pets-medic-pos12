@@ -54,7 +54,7 @@ function assertReversible(db, branchId, datetime) {
   const month = monthOf(datetime);
   if (isMonthClosed(db, branchId, month)) {
     throw new PeriodError(
-      `This entry is in ${prettyMonth(month)}, which is closed. The owner corrects it with a journal voucher in the current month.`,
+      `This entry is in ${prettyMonth(month)}, which is closed. The owner can reopen that month in Settings to correct it.`,
     );
   }
 }

@@ -94,16 +94,17 @@ test('the sample ledger: same balances, same days table, same page', () => {
 
   const html = statementHtml(db, L, period);
   for (const s of [
-    'Showing from 01-Oct-2026 To 17-Dec-2026',
-    'Opening Balance : <b>1,512,840.00 Dr</b>',
-    '121 - Neom-72 1 Kg : 4,500.00 x 12.00 = 54,000.00',
+    '01/Oct/2026',
+    '17/Dec/2026',
+    'Previous Balance :</div><div class="v r">Rs&nbsp; 1,512,840<',
+    'Neom-72 1 Kg 12\u00a0×\u00a04,500',
     'Adjustment against rate difference',
     'Bank reference MBL-2247',
-    '>816,000.00<', // total Dr
-    '>760,840.00<', // total Cr
-    '1,568,000.00 Dr',
+    '>Rs&nbsp; 816,000<', // total debit
+    '>Rs&nbsp; 760,840<', // total credit
+    '>Rs&nbsp; 1,568,000<',
     '<th>90+ Days</th>',
-    '752,000.00 <b class="dr">Dr</b>',
+    '<td>Rs&nbsp; 752,000</td>',
   ])
     assert.ok(html.includes(s), s);
 });
@@ -163,5 +164,5 @@ test('the days always add up to the balance: reversals, part payments, advances,
   });
   const S = fullLedger(db, maker, { to: '2026-12-20' });
   assert.deepEqual(amounts(S), [0, 7000, 0, 0, 0, 0, 0]);
-  assert.ok(statementHtml(db, S, {}).includes('7,000.00 <b class="cr">Cr</b>')); // we owe them
+  assert.ok(statementHtml(db, S, {}).includes('<td>Rs&nbsp; 7,000</td>')); // we owe them
 });

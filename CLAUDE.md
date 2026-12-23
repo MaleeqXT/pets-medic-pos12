@@ -824,7 +824,7 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   `src/db/books-mysql.js` checks for changes every 3 s and tells Laravel (`POST /api/books/sync`);
   `app/Support/BooksCopy.php` makes the tables from the books' own schema, so **a new table or column needs no Laravel
   migration**. Rows are keyed by `pc_branch` (the PC's branch) + id; POS `users` is `pos_users` (no `pin_hash`). Locked
-  tables send only new rows; each start compares everything. `branches` and `products` keep their own sync.
+  tables send only new rows; each start compares everything but writes only the rows that differ (`sameRow`; the sign-in server answers nobody while a copy runs). `branches` and `products` keep their own sync.
   Real books → `pets_medic_pos`; practice books (only under `php artisan serve`) → `pets_medic_pos_practice`
   (`POS_PRACTICE_DATABASE`), emptied with them at the next start. Changing a PC's branch leaves its old rows under the old `pc_branch`.
   Retail Plus history is not copied. Tests `tests/Feature/BooksSyncTest.php`, `test/booksmysql.test.js`.
@@ -965,6 +965,11 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   (= `products.code`), qty × price, "Bill / paid / on credit" of a part-paid bill, and totals (`stmtTotals`, reversals taken out). Item
   data = `entryLines(r)`, HTML = `entryItems(r)` (counter.js), shared by the letterhead statement and the account pop-up; Excel has one row
   per item; the Khosa Traders page (rpformat.js) prints `Name [barcode] ( qty@price )` and the time. Test: first step of `test/sales-steps.js`.
+- **Sales summary first, credit customers last** (owner, 2026-12-23; replaces "Products sold" at the end) in every day and period report (counter Day report, Period report, day summary, Day-end, Day book,
+  Business report, day Excel): `soldlist.js` = sales by category, then by item (quantity, unit, amount, share; no average price, owner 2026-12-23); OPD services are a category of their own, so the total is the period's sales. The category typed on
+  this PC wins for every branch. In PDF it is page 1, in Excel the first sheet "Sales summary" ("Money summary" = the old Summary). Credit customers in PDFs = the 20 biggest balances (`creditTop`: unpaid since, last bill, last payment), the rest as one line; Excel lists all.
+- **Human Resources** (owner, 2026-12-23) = the page that was "Cashier shifts". It also shows who counted the money and closed / reopened the day (`dayClose`, `closings` in shifts.js; from `cash_counts` and `day_closes`, nothing new recorded). One PC has one drawer, so its closing shows for both businesses. A day that is still open shows no line (owner, 2026-12-23).
+- **Hidden Edge for PDFs** needs `--edge-skip-compat-layer-relaunch`: without it Edge starts itself again, the app loses hold of it and every PDF left one more browser running.
 - **Restore button** (owner, 2026-12-22): Settings → This PC → Backups → Restore a backup… (`restoreModal` in
   owner-settings.js; ipc `db:backupList` / `db:pickBackupFile` / `db:restoreBackup`, permission `admin.settings`). Lists the backups of
   this PC and the second folder (`restore.listBackups`: last entry, sales / payments / accounts in it; damaged, newer-app or other-branch
@@ -986,9 +991,10 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   core.js; `.pconly` / `.phoneonly` in owner.css). Used by the statement pop-up, the account in full (`partyAccount`) and the counter
   Recovery statement (its A4 document now sits in `#rstmt .pconly`). The PC table, print, PDF and picture are unchanged. Do not give
   these a class containing "grid": a phone rule makes every such class one column.
-- **Recently sold** (owner, 2026-12-19): with nothing typed, the Sale screen's table lists the items sold last (`recentSold`, each once,
-  newest first, reversed bills out), as many as reach the
-  bottom of the bill beside it (`fitRecent`). "Often sold" is gone.
+- **Suggested items** (owner, 2026-12-23; replaces the "Recently sold" table): with nothing typed, the Sale screen shows tiles with item names only
+  (`suggestedItems`, `itemTiles`): 8 high runners on top (most bills in 30 days, today included), then up to 24 recently sold, newest first, as many as
+  reach the bottom of the bill (`fitRecent`); while few items have been sold, the shop's other products ("More items", A to Z) fill the rest. An item on the bill is
+  marked with how many (`markTiles`). The numbers were measured on the shops' own sales (about 9 in 10 of the next items sold are there).
 - **Amounts are never shortened** (owner, 2026-12-19): no "2k" / "1.2M" / "1.5L" anywhere, charts included; `shortAmt` is gone. Chart
   margins follow the longest amount (`orAxisWidth`).
 - **Business report contents bar** (owner, 2026-12-19) scrolls away with the page; it is no longer sticky.
@@ -1020,7 +1026,7 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   accounts show after their first sign-in there, with the type kept in the 'Web login' log. The panel lists as many
   products as fit the window (`fitShift`); full screen (`shiftProducts`) has every product with search, category, order, bills, returns, share, stock left, Excel,
   PDF. The list of every entry is only in the panel's Excel (owner, 2026-12-20). Cash to hand over = cash received − returns − paid out. Opening balances are nobody's shift. Test `test/shifts.test.js`.
-- **Business report tiles** (owner, 2026-12-20: only these five, `orBizKpis`): **Total sale** (before returns) · **Expenses** · **Returns** · **Online received**
+- **Business report tiles** (owner, 2026-12-20; `orBizKpis`): **Total sale** (before returns) · **Credit given** (added 2026-12-23, `orvCredit`) · **Expenses** · **Returns** · **Online received**
   (bank and wallets, by method) · **Total profit** (net profit: returns, cost of goods and expenses out).
   Each tile is label, amount and one line, no explanations.
   The cash that should be in the drawer (`drawer` in ownerreport.js, `orvDrawer`) opens from the Online received panel. Admin only: the counter counts blind.
@@ -1053,6 +1059,86 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   `backups\mysql_before_clean_start_2026-12-19.sql`. The read-only Retail Plus history was kept.
   The owner's later test entries (customer hamza, product Nourvet, one bill) were removed the same day; backup
   `backups\before_clean_start_2026-12-19-14-32-52`.
+- **Every Retail Plus entry is in the books** (owner, 2026-12-22, "Har bill daalo"; **replaces the 2026-12-19 empty start**). This PC = Khosa Traders,
+  Apr to 7 Dec 2026; `branches/ST.sqlite` = Satellite Town, Apr to 22 Dec (the ST PC itself still needs its file put in). Notes on entries read "Retail Plus bill N".
+  Loader and both files: `Documents\Pets Medic and Khosa Traders\Project work\Retail Plus full load 2026-12-22`. Rules used: the two shops shared
+  one Retail Plus database until 23 Jul; Khosa Traders goods come from the KT export, category "THE PETS MEDIC" goods from the ST export; the 48 KT-export bills of 24 Jul
+  are left out (ST re-entered them as summary bills); made-up stock purchases (10,000 pieces or more) left out. Sales and customer balances match Retail
+  Plus; **profit, stock, cash and supplier balances do not mean anything yet** (few purchases, placeholder costs). `cutoff_date` is 2025-12-31 so the old
+  history is not shown twice; `custhistory.js` stops the old lines at the cut-off too. MySQL: `retail_plus_satellite_town`, `retail_plus_khosa_traders` = the raw tables.
+- **Credit customers under the reports** (owner, 2026-12-22): Day-end, Business report, counter day summary, Period report (screen, PDF, print,
+  picture, Excel) and the day Excel end with everyone who owes, oldest unpaid bill first: days passed (green to 30, amber to 60, orange to 90,
+  red over 90), payments received since that bill, balance. `src/db/creditcustomers.js` (on `reports.ageing`; ipc `db:creditCustomers`, `everyBranch`
+  = admin), `src/renderer/creditlist.js` (`creditHtml`, `creditSheet`, `creditPdf`). Never on one customer's own ledger: that paper goes to the
+  customer. Test `test/creditcustomers.test.js`.
+- **Dates wait for Search** (owner, 2026-12-23): typing a date changes nothing; `searchBtn(fn)` (core.js) beside every date brings the figures, the button
+  is amber until pressed, Enter works too. The old figures stay until the new ones are ready: use `waitText(box, html)`, never "Loading…" over figures, and never
+  redraw the whole page. Speed: `branches.remember(source, key, fn)` keeps what was worked out from a branch copy until a newer copy comes (never for this PC's own
+  books); the Business report is worked out while the dates are typed (`orWarm`). `callsWaiting` = answers still to come (the UI tests wait on it).
+- **List and ledgers** (owner, 2026-12-23): Sales & insights → Money owed → List and ledgers (`owner-ledgers.js`, `src/main/accountledgers.js`, ipc `db:accountLedgers` /
+  `db:accountLedgersDoc`): every customer or supplier between two dates (balance before, taken on credit, paid, balance), the list and every ledger with items as print, PDF
+  and Excel, one account by `accountLedger(src, id, from, to)`. It, Who owes (`balances.everyBranch`) and Customers & suppliers ("From Satellite Town") read the branch
+  copies too, so the clinic's old credit customers show on another PC; they are read-only there, payments are entered on their own branch's PC. Test `test/accountledgers.test.js`.
+  Excel is also on the Recovery statement, supplier page, account in full, counter Accounts list and day summary (`docExcel`).
+- **Bar above the credit customers** (owner, 2026-12-23; `creditpanel.js`, Day-end and Business report): balances as on any date, only the customers whose oldest unpaid bill is N to M
+  days old (the coloured groups are buttons for the same), name search, Print / PDF / Excel of the list shown ("Their ledgers with items" removed the same day); a name opens the ledger.
+- **Save all credit customers** (owner, 2026-12-23; `creditAllButtons` / `saveAllCredit` in creditpanel.js): one PDF or Excel with everyone who owes and, in the dashboard, every ledger with its items
+  (`accountLedgersDoc` with `credit: true` puts the list in front). On Business report, Day-end, Who owes, Customers & suppliers (off the counter since later that day: its Accounts list has its own green Excel / PDF).
+- **Speed, no loading screens** (owner, 2026-12-23: "pages ke beech loading screen na aye"). (1) `src/web/signin-cache.js`: the POS server no longer asks Laravel
+  before every click (50-100 ms, and it answered nobody while MySQL was copied): the answer is used for 10 s, then asked again behind the click; user, role, password changes made in the app and
+  sign-out still count at once (`forget`), changes made outside it (artisan, phpMyAdmin) from the second click after. (2) `src/main/answers.js`: a report's answer is kept until anything is saved, a branch copy changes or
+  10 minutes pass, per person; **a new report that only reads belongs in its `KEPT` list; never one that writes**. (3) `db:state(stamp)` answers "same" when nothing was saved. (4) `db:warm` works out the dashboard's first page while an admin is at the POS.
+  (5) Every "Loading…" text carries class `waiting`: unseen for 1.5 s; use it for new ones. Exceptions draws 100 rows per check. Test `test/speed.test.js`.
+- **Customer history = where a customer is looked up** (owner, 2026-12-23): Sales & insights → Customers lists every customer with phone, branch, balance; also the old ones in the branch copies
+  (`customerPurchases({src})`). A name shows contact details, balance, Ledger, everything bought (`customerDetail(src, id)`; "Full detail" in every ledger pop-up; Ctrl+K finds them too).
+- **One full statement for every account** (owner, 2026-12-23): a name anywhere in the dashboard opens `accountLedger(src, id)` (owner-ledgers.js; `partyAccount(id)` = this PC's own), the same for
+  both businesses and every branch: each bill with its products in columns, payments, balance, then "Products taken on credit" added up. Bills paid at once are listed without touching the balance (`paid: true`).
+- **Satellite Town's 72 customers and 17 suppliers have accounts on this PC** (owner, 2026-12-23) with no balance: what they owe stays in ST's books (adding it here would count it twice). The counter shows it beside the
+  name (`awayChip`, people.js; `db:branchAccounts`); an account not used here yet opens the branch's statement.
+- **Products sold in every day report** (owner, 2026-12-23): `src/renderer/soldlist.js` (`soldHtml`, `soldSheet`, `soldPdf`): product, quantity, unit, amount, and a total per unit (kg and pieces are never added together). Day-end
+  (`products` from `drill.soldProducts`, screen + PDF + Excel), counter day summary and Period report (`soldFrom`, from the snapshot), day Excel. Returns and reversals out, bill discount shared, so it ties to the sales.
+- **Remember me** on the Laravel sign-in page (owner, 2026-12-23): the browser stays signed in for 30 days (`remember` in config/auth.php) and the username is filled in after a sign-out (never the password). Signing out,
+  a new password or a switched-off account ends it on every device (`User::booted` renews the token). "Sign out" adds `&signout=1` to the sign-in address, else a remembered browser would sign straight in again.
+- **WhatsApp autobot** (owner, 2026-12-23; web version only): button on Customers & suppliers → panel (`owner-whatsapp.js`, ipc `db:whatsapp` → Laravel `WhatsappController`,
+  `app/Services/WhatsApp`). Official Meta Cloud API; keys only in `.env` (Khosa Traders may have its own number, `WHATSAPP_KT_*`). Settings, customers and message are per business; permission `admin.whatsapp`.
+  On the set day and time (monthly / weekly / own dates, each with its time) every customer who owes, has a real mobile number and is ticked **Agreed** gets one message: `whatsapp:reminders` and the queue run
+  from Laravel's scheduler every minute (`schedule:work` in Start Pets Medic.cmd, cron on hosting). Balances come from the ledger, read again just before sending (`CreditCustomers`; read-only); the same name in two
+  branches' books is one customer (`sameName`). `auto_key` is unique, so nobody gets a second automatic message. An unclear answer (internet cut off while sending) is never sent again by itself. Books older than 3 days
+  send nothing. Off by default; switch it on in ONE place only. "Sent" = accepted by WhatsApp; delivered / read come from the webhook, which needs a public https site. Guide: `server/WHATSAPP.md`. Tests fake Meta
+  (`tests/Feature/WhatsappReminderTest.php`): never send a real message from a test.
+  **Free way = the start** (owner, 2026-12-23: "zero cost"; `whatsapp_settings.mode` = free | api): Meta charges for every reminder, so on the set day a bar (`waDueBar`) says so and `waQueue` opens the shop's own
+  WhatsApp with each message written; the person presses send and "Sent, open the next" (logged as `free`). Nothing goes by itself in this mode, no keys or approval. Never add an unofficial WhatsApp robot: WhatsApp's terms forbid it and the number can be banned.
+- **Customers & suppliers shows the other branch's balance on this PC's row** (owner, 2026-12-23): `wholeBalance` = here + `awayOf`; Statement opens the branch's statement with its products while the account is unused here.
+  Nothing is copied into the books (it would count twice). The "From Satellite Town" list is folded until its arrow is pressed (`.ptfold`).
+- **Ledger page = the owner's "Customer Ledger" template, for both businesses** (owner, 2026-12-23; replaces the 2026-12-20 look and the Pets Medic letterhead statement): `ledgerPage` in
+  rpformat.js: logo | name, address, phones | QR, then Date, Document Ref., Document Details (item qty × price), Debit, Credit, Balance, a dark closing bar with the number of entries, and the unpaid balance
+  by days under it. Entries from Retail Plus carry their old number (`Sale Invoice RP-6`). Print, PDF, picture and "every ledger" all use it (`statementHtml`; `saveLedger` in core.js). A book of many accounts
+  holds the logo once. Pets Medic's heading (`HEAD`) has one phone per branch, from its letterhead. Pets Medic invoices keep the letterhead.
+- **Khosa Traders' colour is the navy of its sidebar, `#0f2557`** (owner, 2026-12-23): `body.kt` in layout.css (--acc, --brand, --accent, --rec), `OR_C.blue`, `orInk`, `docAccent`, Excel headings. No bright blue on its screens. The Pets Medic is green (`#0f6e56`) everywhere on screen: use `var(--acc)`, never a fixed blue; only its printed letterhead keeps its navy ink.
+- **One number for every document** (owner, 2026-12-23; `src/docnumbers.js`): `PREFIX-B<branch>-<id, six digits>`: INV invoice, PO purchase order (= what is bought, table `purchases`; was PUR, which the search still understands; owner, 2026-12-23), ORD order note to a supplier, SO customer order, REC payment received, PAY payment to a
+  supplier, SR / PR returns, OPD, EXP, VCH / JV, ADJ, OB, TRF, GRN, ADV, SAL. Made from the record's id and branch, nothing stored, so it never changes. The same on ledgers, receipts, Excel and
+  screens (`no`, `refNo` = the entry a reversal takes back, in state.js); never write `#id` for a document again: `docNumbers(db)` in Node, `x.no` / `recNo` / `newNo` (docfind.js) on screens, `AccountLedger::number` in PHP.
+  Search: dashboard box (`adminSearch` + `drill.findDocument`, every branch) and the counter's search button / Ctrl+K (`docfind.js`); old Retail Plus numbers (`RP-6`) and bank references work too. Test `test/docnumbers.test.js`.
+- **Products sold also at the end** of the Day book and the Business report (owner, 2026-12-23): screen, PDF, Excel (`dbSold`, `orSoldRows`, `rep.sold`).
+- **Customer and pet on the OPD form** (owner, 2026-12-23; `drawVisitOwner`, `drawVisitPet`, `saveVisitWho` in counter.js): name, phone, address | pet's name, animal, age (one number + years / months), male / female, weight; vaccine, treatment and next visit are folded (`.opdmore`). A saved one is picked and fills in; a new one is
+  saved with the visit (`saveParty`, `savePet`, then the posting). Same phone or name = the counter is asked whether it is that customer. The whole block is folded behind an arrow (`#opdwho`, `visit.who`); the closed line names who is chosen, and Credit or something missing opens it (`openVisitWho`). All optional for a walk-in, but pet details need the customer's name. Names of saved ones are
+  hidden there (a typed name would rename the record). Age is kept as `pets.birth_date`. Breed and colour are not on this form (owner), only in the profile's pet form; saving a visit keeps them. The prescription prints breed, sex, age and colour (`petAbout`).
+- **Every report's Excel and PDF look like the ledger template and are locked** (owner, 2026-12-23): logo, business name, address, phones, heavy rule, title, dark table head, grey rows, dark
+  closing row. One heading for ledgers, Excel and PDF: `src/reporthead.js`. Excel: `reportExcel({sheets})` (core.js) = `XLSX_STYLED.build` with `letter`: sheets and workbook protected with a random
+  password nobody is told (Excel's own lock stops typing, it is not strong security). PDF: `src/renderer/reportpdf.js` (`pdfDownload` one table, `reportPdf({sheets})` the same sheets as the Excel, `orPdf`),
+  print and copy allowed, no editing. A new report uses these, never `XLSX_STYLED.build` or `new jsPDF` directly. **Import templates (products, parties) stay open and plain** because they are filled in and
+  uploaded back; branch day files are locked too and still load. Vaccination card, day summary and counter Period report keep the letterhead (documents.js). Test `test/xlsxformat.test.js`.
+- **The menu line and page heading "Reports" are "Owner report"** (owner, 2026-12-23): `ONAV` in core.js, page name still `ownerPages.OwnerReport`; its tabs stay Business report, Day-end report, Returns.
+- **Day report PDF** (owner, 2026-12-23): button on the counter's Today screen (`dayReportPdf`, counter-report.js) saves the day shown as a PDF: the Period report for one day, headed "Day report", every entry listed.
+- **Recovery has two boxes on the left** (owner, 2026-12-23; Pets Medic counter): the form and Insights about the chosen customer (`customerInsights`, read from the statement on the right, reversed entries out, other branches' entries in); after a save the same customer stays chosen. Who owes, Recoveries today and the late-customers bar are gone: the list with its Excel / PDF is under More → Accounts, the day's recoveries (and their reversal) on Today.
+- **A balance in another branch's books shows at the counter too** (owner, 2026-12-23): Recovery (customer list, statement, insights), the counter Accounts list and the reminder text use `owedAll` (counter.js). Statement, PDF, picture and print join the entries there and here by date with one running balance (`accountledgers.wholeLedger`, from `visibleDir()`; `places` = each book's part); rows of another branch carry `away` + `goods`, because their ids mean other bills here. Read only; a payment still belongs on that branch's PC.
+- Signing in at `:8000` directly (`desk=practice`) opens the practice books only while they run; otherwise the real books on 5180 (`PosWebLoginController::open`). The address to give people is `http://localhost:5180`.
+- `config/database.php` makes InnoDB tables: WAMP's MyISAM default made `php artisan migrate` fail on a new PC.
+- UI tests refuse downloads (`Browser.setDownloadBehavior` deny): they used to leave Day_book files in the owner's Downloads folder.
+- **The Business report's Sales summary has its own From / To** (owner, 2026-12-23; `osPanel` in owner-report.js, ipc `db:soldBetween`): any day or period, with its own Excel and PDF; the rest of the report keeps its period.
+- **No Vouchers page anywhere** (owner, 2026-12-23, later the same day; replaces "Vouchers on the Pets Medic counter"): off the counter bar, the Day book tabs and the
+  `counter.vouchers` permission. The posting code, old entries, their reversal and `reportPages.vouchers` / `journalModal` stay; no menu opens them. A mistake in a closed month: reopen the month.
+- **Pets Medic products on this PC** (2026-12-23): 73 added from the Satellite Town copy, without stock or cost; a code already used by Khosa Traders got `PM-` in place of `RP-`.
 - **Shared hosting + Claude connector** (owner, 2026-12-22: "shared hosting la li hn … claude mara assistant ki tarha …
   ladger mango da har chiz bataye"). Hostinger shared hosting has no Node, so the POS screens stay on the shop PCs and the
   site (Laravel, `POS_HOSTED=true`) does two things. (1) It IS the sync server: `SyncController` speaks `/v1/push` exactly
@@ -1069,6 +1155,30 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   apart with their own totals (`businesses[].branches[]`), never one mixed figure. Figures come from the ledger like the app (ar/ap balances, revenue − returns −
   cogs + other − expenses). A new tool must extend PosTool and call `$pos->need(...)`. Retail Plus history is not on the site.
   Setup steps: server/HOSTINGER.md. Tests: tests/Feature/HostedSyncTest.php.
+- **Counter Today page = only today** (owner, 2026-12-23, later the same day): no date search and no Period report there, one button "Today's report PDF". **Period report** is a button on the dashboard's
+  Day-end: the same pop-up (`counterReportModal`), there with a Branch list and every branch's entries (ipc `db:periodBooks`, no cost; `counterPeriod(from, to, books)`).
+- **The ledger template is on every paper of both businesses**: `docPrintPage` + `rpformat.reportPage` (day report, period report, day summary, vaccination card) and the Pets Medic A4 invoice too. Only the OPD prescription keeps
+  the clinic's pad.
+- **The two businesses in the dashboard** (owner, 2026-12-23): Settings → This PC → Branch lists, in The Pets Medic, its clinics + "All branches" and, in Khosa Traders, only Khosa Traders. The Pets Medic's choice is setting
+  `pm_branch` (`branches.setClinic`; clinic code or `*`; a change needs PIN + reason). On a Khosa Traders PC it does NOT change the PC's own branch, so document numbers keep `-B4-` and never clash with the clinic's PC.
+  `branches.placeName(db, business)` / `placeName()` (core.js) = what this PC is called on that business's pages: **never show `meta.branch` directly**. `visibleDir(business)` = every branch of the business (Owner report, Branches & group);
+  `pageDir(business)` = only the locked clinic (Day book, customers, ledgers, balances, bank receipts). A new report passes the business to one of the two. `viewSources` leaves the other business's books out and renames this PC.
+  "Needs you today" (`alerts(db, {business})`) and the drawer count in the Day book are per business too. The user form asks "Access to" (The Pets Medic / Khosa Traders / both) before the role.
+- **Product Excel** (owner, 2026-12-23): code, name, category, unit, opening_stock, purchase_price, sale_price, low_alert, expiry_req + own fields. No urdu_name, trade_price, is_service, business. Rows are for the business on screen;
+  a code of the other business is left out with a warning. Old files (cost, trade_price…) still load; a missing column keeps what the product has.
+- **Units** (owner, 2026-12-23; `src/units.js`): PCS, KG, GRAM, BOX, PACKET, BAG, BOTTLE, VIAL, STRIP, TABLET, LTR, ML, DOZEN, or an own one. Only KG is sold by weight. `UNITS.say(qty, unit)` = "5 pieces", "12.5 kg".
+  Sales by item has ONE row per item with the quantity in words ("5 pieces + 2 kg" if its unit was changed).
+- **Pets Medic categories** (owner, 2026-12-23): all 73 products were "Pets"; now Food, Treats, Litter, Accessories, Vaccines, Medicines, Services (RX, bath, cutting, surgery, test, rent) and Old recovery
+  (PREVIOUS RECIEVE). Set on this PC's product list (data, not code), which decides the category for every branch in the reports here; Satellite Town's own PC still says "Pets".
+- **Khosa Traders deliveries** (owner, 2026-12-23; web version only, `deliveriesOn()`): Save invoice asks who delivers it (`askDelivery`, `src/renderer/delivery.js`): delivery boy with his ID and one note, or
+  "Save without delivery". Address and phone come from the customer's account and are only shown; what is missing there is named beside Note ("Note (address and phone number)"). The invoice and the delivery are saved in one transaction (`post sale` with `delivery`). Schema **v20** `deliveries` + `delivery_events` (packed / delivered / cancelled, each with its own time; locked; no money):
+  `src/db/deliveries.js`. Packing = sent → Packed, delivery = Packed → Delivered. A reversed invoice cancels its delivery by itself. Delivery boys are web accounts with the role **Delivery boy** (permission `delivery.work` ALONE, else the account
+  is not offered; `GET /pos/riders`): `authInfo.rider` opens `rider.js` and nothing else; `db:state` is refused for them. The page asks every 5 s (sound, vibration, notification); the admin every 6 s (`startDeliveryNews`: message on the page
+  and a browser notification). Settings → **Delivery status** (Khosa Traders): list, times, averages per delivery boy, Change boy, Cancel, Send again, Excel. Browsers allow notifications only on this PC or an https address, and a phone
+  gets none while the page is closed (that needs Web Push over https). The same list is **Owner report → Deliveries** (tab, `deliveryCard`; Khosa Traders only, `admin.ownerreport` may read it): day by day (‹ ›, quick periods, own dates), status boxes, delivery boy, Find, goods given;
+  it refreshes by itself every 8 s. A past day shows only its own deliveries; today also the older open ones. Tests `test/deliveries.test.js`, `test/web.test.js`, `PosAccessTest`.
+- **Sales & insights tabs are Sales, Customers, Suppliers** (owner, 2026-12-23; Suppliers was "Money owed"): Suppliers = `reportPages.ageing` for suppliers only (Add supplier, balances on any date, Ledger on every row, every ledger in one file). Total days = days since the oldest unpaid bill. Rows of both lists end with Ledger, and Message for a customer who owes. List and ledgers, Supplier payment plan and Bank receipts have no button there any more (`REPORT_OFF_MENU`, owner-reports.js); the code stays, and List and ledgers still opens from Customers & suppliers. **Customers tab** with nobody chosen = the same balances (`agBar` + `agRun`: any date, Excel, PDF, every statement) and Add customer, both businesses; a name opens that customer's page, where From / To show.
+- Two renderer files must not have a function of the same name (all are global; the later file wins without an error).
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test
   without Electron: `npm run ui-test` (headless Edge over CDP against `test/ui-serve.js`).
 

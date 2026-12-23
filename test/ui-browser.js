@@ -394,7 +394,7 @@ const STEPS = [
     cSub = 'recovery'; render();
     for (let i = 0; i < 40 && !document.getElementById('ra'); i++) await sleep(50);
     const sara = appData.parties.find(p => p.name === 'Sara Khan');
-    pickRec(sara.id); document.getElementById('ra').value = 300;
+    document.getElementById('rc').value = sara.id; rcBal(); document.getElementById('ra').value = 300;
     const m = document.getElementById('rm'); m.value = 'Bank'; m.dispatchEvent(new Event('change'));
     if (!document.getElementById('rbr')) throw new Error('no reference box');
     const had = appData.payments.length; await saveRecovery(); if (appData.payments.length !== had) throw new Error('saved without a reference');
@@ -426,7 +426,7 @@ const STEPS = [
     oTab = 'Reports'; let n = 0;
     for (const g of REPORT_GROUPS) for (const t of g[2]) { if (t[2] && t[2] !== bizF) continue; rTab = t[0]; render(); n++; await sleep(200);
       if (rTab !== t[0] || !document.getElementById('rb').innerHTML.trim()) throw new Error('report ' + t[0]); }
-    return n === 17;`, // + Account alerts beside money owed (2026-12-08); cash book, monthly trend and T.P.M moved into other pages (2026-12-06); + Customer history (2026-12-07)
+    return n === 17;`, // no Vouchers (2026-12-23); + List and ledgers (2026-12-23); + Account alerts beside money owed (2026-12-08); cash book, monthly trend and T.P.M moved into other pages (2026-12-06); + Customer history (2026-12-07)
   ],
   [
     'every stock tab opens',
@@ -589,15 +589,15 @@ const STEPS = [
     const zb = document.getElementById('zoneBiz'), za = document.getElementById('zoneAll');
     if (!zb || !za || !zb.querySelector('.bizseg')) throw new Error('menu zones');
     const names = (z) => [...z.querySelectorAll('.sgrp button')].map((b) => b.querySelector('span').textContent).join();
-    if (names(zb) !== 'User management,Customers & suppliers,Staff & salaries,Reports,Day book,Sales & insights,Stock management,Financial statements,Settings') throw new Error('business zone: ' + names(zb));
+    if (names(zb) !== 'User management,Customers & suppliers,Staff & salaries,Owner report,Day book,Sales & insights,Stock management,Financial statements,Settings') throw new Error('business zone: ' + names(zb));
     if (names(za) !== 'User management,Customers & suppliers,Staff & salaries') throw new Error('group zone: ' + names(za));
     if (names(document.getElementById('zoneAllEnd')) !== 'Settings') throw new Error('last zone: Khosa Traders has no branches');
     if (document.getElementById('obiz').textContent !== 'Khosa Traders') throw new Error('header badge');
     const on = () => (document.querySelector('#side .sgrp button.on span') || {}).textContent;
     // Day book holds day-end, vouchers and exceptions
     const dv = [...document.querySelectorAll('#dbseg button')].map((b) => b.textContent).join();
-    if (dv !== 'Every entry,Cash book,Day-end,Vouchers,Exceptions') throw new Error('day book views: ' + dv);
-    for (const k of ['dayend', 'vouchers', 'exc']) { dbView = k; render(); await sleep(400); if (!document.getElementById('dbr').textContent.trim()) throw new Error('empty ' + k); }
+    if (dv !== 'Every entry,Cash book,Day-end,Exceptions') throw new Error('day book views: ' + dv);
+    for (const k of ['dayend', 'exc']) { dbView = k; render(); await sleep(400); if (!document.getElementById('dbr').textContent.trim()) throw new Error('empty ' + k); }
     openOwnerPage('Reports', 'daily'); await sleep(300);
     if (oTab !== 'DayBook' || dbView !== 'dayend' || on() !== 'Day book') throw new Error('old day-end link');
     dbView = 'day';
@@ -605,14 +605,14 @@ const STEPS = [
     openOwnerPage('Reports', 'sales'); await sleep(400);
     const pills = [...document.querySelectorAll('#rt button')].map((b) => b.textContent).join();
     const subj = [...document.querySelectorAll('#rg button')].map((b) => b.textContent).join();
-    if (subj !== 'Sales,Customers,Money owed' || !/^Insights & forecast,Sales list,By company$/.test(pills)) throw new Error('sales subjects: ' + subj + ' / ' + pills);
+    if (subj !== 'Sales,Customers,Suppliers' || !/^Insights & forecast,Sales list,By company$/.test(pills)) throw new Error('sales subjects: ' + subj + ' / ' + pills);
     colTab = 'all'; openOwnerPage('Alerts', '');
     for (let i = 0; i < 60 && !document.getElementById('altiles'); i++) await sleep(100);
     if (oTab !== 'Reports' || rTab !== 'alerts' || on() !== 'Sales & insights' || !document.getElementById('altiles') || !document.getElementById('colseg')) throw new Error('collections inside Sales & insights');
     colTab = 'today';
     if (ktAlertsFor !== 'khosa_traders' || /Receive|Make invoice/.test(document.getElementById('allist').textContent)) throw new Error('alerts rows');
     openOwnerPage('Reports', 'owed'); await sleep(300);
-    if (rTab !== 'ageing' || on() !== 'Sales & insights') throw new Error('old money-owed link');
+    if (rTab !== 'custhist' || on() !== 'Sales & insights') throw new Error('old money-owed link');
     // Products is the first tab of Stock management (2026-12-15: no menu line of its own)
     openOwnerPage('Products', ''); await sleep(400);
     if (oTab !== 'Stock' || skTab !== 'products' || on() !== 'Stock management' || !document.getElementById('ptb')) throw new Error('products page');
@@ -647,7 +647,9 @@ const STEPS = [
     gs.value = '#' + sale.id; gsDraw();
     document.querySelector('#gsres .gsrow').click(); await sleep(700);
     if (document.getElementById('gsres') || !document.getElementById('xp').classList.contains('on')) throw new Error('search opens the record');
+    if (!document.getElementById('xp').textContent.includes(sale.no)) throw new Error('the record shows its number');
     xpClose();
+    if (adminSearch(sale.no)[0]?.title !== sale.no && !adminSearch(sale.no)[0]?.title.startsWith(sale.no)) throw new Error('search finds the full number');
     if (adminSearch('zzzzqq').length) throw new Error('search: nothing for nonsense');
     // the owner's own rules for alerts and classes
     oTab = 'Settings'; sTab = 'shop'; render(); await sleep(400);
@@ -659,7 +661,7 @@ const STEPS = [
     // supplier payment plan (a suggestion only)
     oTab = 'Reports'; rTab = 'payplan'; render();
     for (let i = 0; i < 60 && !document.getElementById('pptable'); i++) await sleep(100);
-    if (!document.getElementById('pptable') || document.querySelector('#rg button.on').textContent !== 'Money owed') throw new Error('payment plan page');
+    if (!document.getElementById('pptable') || document.querySelector('#rg button.on').textContent !== 'Suppliers') throw new Error('payment plan page');
     const led = (await window.db.accounts({})).data;
     document.getElementById('ppb').value = '100'; ppRun();
     for (let i = 0; i < 60 && !/Work out|shared|clears|No supplier/.test((document.getElementById('ppverdict') || {}).textContent || ''); i++) await sleep(100);
@@ -760,7 +762,7 @@ const STEPS = [
         if (!document.querySelector('#splist .empty')) throw new Error('product search');
       }
       closeModal();
-    } else if (!document.getElementById('shout').textContent.trim()) throw new Error('cashier shifts are blank');
+    } else if (!document.getElementById('shout').textContent.trim()) throw new Error('human resources is blank');
     // with Khosa Traders: side by side, read only
     document.querySelector('#grpseg button[data-k="all"]').click();
     for (let i = 0; i < 60 && !document.getElementById('cmbtable'); i++) await sleep(100);
@@ -769,6 +771,14 @@ const STEPS = [
     const row = [...document.querySelectorAll('#cmbtable tbody tr')].find((r) => /Customers owe us/.test(r.textContent));
     const n = [...row.querySelectorAll('td.n')].map((c) => +c.textContent.replace(/[^0-9.-]/g, ''));
     if (Math.abs(n[0] + n[1] - n[2]) > 1 || n[2] <= 0) throw new Error('receivables do not add up: ' + n.join());
+    const files = [], keep = saveFile;
+    try {
+      saveFile = (n, b) => files.push([n, b]);
+      for (const b of document.querySelectorAll('.exp button[onclick*="All businesses"]')) b.click();
+    } finally { saveFile = keep; }
+    if (files.length !== 2) throw Error('side by side: Excel and PDF, got ' + files.map((f) => f[0]));
+    if (!/PETS MEDIC & KHOSA TRADERS/.test(XLSX.read(files[0][1], { type: 'array' }).Sheets['All businesses'].A1.v)) throw Error('heading');
+    if (!(await files[1][1].text()).includes('/Encrypt')) throw Error('the PDF must be locked');
     document.querySelector('#cmbcards button[data-k="pets_medic"]').click(); await sleep(500);
     const ok = bizF === 'pets_medic' && oTab === 'DayBook' && document.getElementById('obiz').textContent === 'The Pets Medic';
     grpTab = 'branches'; bizF = was; oTab = 'Dashboard'; render(); await sleep(300);
@@ -780,7 +790,7 @@ const STEPS = [
     oTab = 'Settings'; let h = '';
     for (const [k] of SETTINGS_TABS) { sTab = k; render(); await sleep(800); h += [...document.querySelectorAll('.card h3')].map(x => x.textContent).join('|') + '|'; }
     sTab = 'shop';
-    for (const want of ['This PC', 'Online sync', 'Backups', window.PM_WEB ? 'App version' : 'Update the app', 'Reminder messages', 'Retail Plus history', 'Closing days and months', 'Receipts', 'Doctors'])
+    for (const want of ['Branch', 'Online sync', 'Backups', window.PM_WEB ? 'App version' : 'Update the app', 'Reminder messages', 'Retail Plus history', 'Closing days and months', 'Receipts', 'Doctors'])
       if (!h.includes(want)) throw new Error('missing card ' + want);
     if (h.includes('Payment modes') || h.split('|').includes('Data')) throw new Error('old card still there');
     return true;`,
@@ -849,7 +859,7 @@ const STEPS = [
     const b = makeElement('<button class="obtn">x</button>'); document.body.appendChild(b);
     const green = getComputedStyle(b).backgroundColor; bizF = 'khosa_traders'; render(); const blue = getComputedStyle(b).backgroundColor; b.remove();
     [umData, oTab] = was; bizF = 'pets_medic'; render();
-    if (green !== 'rgb(15, 110, 86)' || blue !== 'rgb(29, 78, 216)') throw new Error('colours ' + green + ' ' + blue);
+    if (green !== 'rgb(15, 110, 86)' || blue !== 'rgb(15, 37, 87)') throw new Error('colours ' + green + ' ' + blue);
     return true;`,
   ],
   [
@@ -868,7 +878,9 @@ const STEPS = [
     if (names('pets_medic') !== 'Cashier' || names('khosa_traders') !== 'Khosa Traders Cashier') throw new Error('lists');
     umEditUser(0);
     if (g('um_role').value !== '2' || !g('umBranchBox').offsetParent) throw new Error('clinic user');
-    g('um_role').value = '3'; umShowRole();
+    if (g('um_role').querySelector('option[value="3"]')) throw new Error('a Khosa Traders role among the clinic roles');
+    g('um_access').value = 'khosa_traders'; umPickAccess();
+    if (g('um_role').value !== '3') throw new Error('its roles');
     if (g('umBranchBox').offsetParent || !/Khosa Traders only/.test(g('umBranchAdmin').textContent)) throw new Error('KT user');
     umEditRole(0, null, 'pets_medic'); perm('counter.opd').click();
     if (!g('umBranches').offsetParent) throw new Error('clinic role');
@@ -883,6 +895,37 @@ const STEPS = [
     if (bizF !== 'khosa_traders') throw new Error('left its business');
     appData.meta = meta; [umData, oTab, bizF] = was; render();
     return true;`,
+  ],
+  [
+    'settings: The Pets Medic lists its clinics and All branches, Khosa Traders only itself',
+    `
+    const was = [oTab, bizF, sTab]; sTab = 'pc';
+    const list = async (b) => { bizF = b; openOwnerPage('Settings'); await sleep(500); return [...document.getElementById('thisbr').options].map((o) => o.text).join(); };
+    const pm = await list('pets_medic'), kt = await list('khosa_traders');
+    if (pm !== 'Satellite Town,Queens Road,Bhalwal,All branches' || kt !== 'Khosa Traders') throw new Error(pm + ' / ' + kt);
+    if ((await window.db.setClinic('KT')).ok) throw new Error('Khosa Traders as a clinic');
+    [oTab, bizF, sTab] = was; render(); return true;`,
+  ],
+  [
+    'day-end: Period report opens the pop-up with every branch',
+    `
+    const was = [oTab, bizF]; bizF = 'pets_medic'; orPage = 'dayend'; openOwnerPage('OwnerReport'); await sleep(800);
+    document.getElementById('deperiod').click();
+    for (let i = 0; i < 60 && !document.getElementById('crDoc')?.shadowRoot?.textContent.includes('Sales summary'); i++) await sleep(50);
+    const text = document.getElementById('crDoc').shadowRoot.textContent;
+    if (!text.includes('Sales summary') || !document.getElementById('crBr')) throw new Error('pop-up ' + text.slice(0, 80));
+    if (/Cost|Profit/.test(text)) throw new Error('cost shown');
+    closeModal(); orPage = 'period'; [oTab, bizF] = was; render(); return true;`,
+  ],
+  [
+    'add product: units to choose from',
+    `
+    editProduct(); const box = document.getElementById('fu_s');
+    const units = [...box.options].map((o) => o.text);
+    for (const u of ['Pieces (PCS)', 'Kilogram (KG)', 'Gram (GRAM)', 'Box (BOX)']) if (!units.includes(u)) throw new Error('no ' + u);
+    box.value = 'BOX'; box.dispatchEvent(new Event('change'));
+    if (!document.querySelector('#modal .perunit, .modal .perunit').textContent.includes('1 box')) throw new Error('price per box');
+    closeModal(); return true;`,
   ],
   ['alerts load', `const r = await window.db.alerts(); return r.ok;`],
   [
@@ -962,13 +1005,13 @@ const STEPS = [
     'owner report page and its downloads',
     `
     openOwnerPage('OwnerReport'); await sleep(1500);
-    if (document.querySelectorAll('.or-kpi').length !== 5) throw new Error('kpis');
+    if (document.querySelectorAll('.or-kpi').length !== 6) throw new Error('kpis');
     if (!document.getElementById('orVerdict').textContent.trim()) throw new Error('verdict');
     for (const v of ['prev', 'cmp', 'cur']) {
       document.querySelector('.or-seg button[onclick*="'+v+'"]').click();
       if (orView !== v) throw Error('view '+v);
     }
-    document.querySelector('.or-head button[onclick="render()"]').click();
+    document.querySelector('.or-head button[onclick="orReload()"]').click();
     for(let i=0;i<100 && !document.querySelector('#orKpis .or-kpi');i++) await sleep(50);
     const saved=saveFile, downloads=[];
     try {
@@ -1332,7 +1375,7 @@ const STEPS = [
     orSetBiz('pets_medic'); await sleep(200);
     const pmK = document.getElementById('orKpis').textContent;
     const five = [...document.querySelectorAll('#orKpis .or-kpi')].map((k) => k.dataset.k).join('|');
-    if (five !== 'Total sale|Expenses|Returns|Online received|Total profit') throw new Error('dashboard tiles ' + five);
+    if (five !== 'Total sale|Credit given|Expenses|Returns|Online received|Total profit') throw new Error('dashboard tiles ' + five);
     if (document.getElementById('or-kt') || /Khosa Traders/.test(pmK)) throw new Error('PM view ' + pmK);
     if (orSheets().some((s) => /^KT /.test(s.name))) throw new Error('PM export has KT sheets');
     orSetBiz('both'); await sleep(200);
@@ -1379,6 +1422,22 @@ const STEPS = [
     const chosen = document.getElementById('chc').value === String(p.id);
     await toggleMode();
     return pills.includes('Customer history') && chosen && /No bills for History Test Customer/.test(text);`,
+  ],
+  [
+    'list and ledgers: totals agree with who owes, one ledger opens; no Vouchers on any menu',
+    `const view = bizF; await window.db.unlock('1234'); PBAR = null; mode = 'office'; setMode('khosa_traders'); await refresh(); openLedgers('ar'); await sleep(900);
+    const total = (k) => Math.round(ldRows().reduce((a, r) => a + r[k], 0));
+    if (!ldRows().length) throw new Error('no customers listed');
+    if (total('opening') + total('taken') - total('paid') !== total('closing')) throw new Error('list does not add up');
+    const B = await window.db.balancesAsOf({ side: 'ar', business: bizF, asOf: today() });
+    if (Math.abs(B.data.totals.net - total('closing')) > 1) throw new Error('list ' + JSON.stringify([ldData.to, ldRows().map((r) => [r.name, r.closing])]) + ', who owes ' + JSON.stringify(B.data.rows.map((r) => [r.name, r.balance])));
+    if (document.querySelectorAll('.ldset button').length !== 6) throw new Error('print / PDF / Excel buttons');
+    document.querySelector('#ldtable tbody button.btn').click(); await sleep(700);
+    if (!document.getElementById('altable')) throw new Error('the ledger did not open');
+    closeModal();
+    if (Object.values(COUNTER_ACTS).flat().some((a) => a[0] === 'vouchers')) throw new Error('Vouchers on a counter');
+    if (REPORT_GROUPS.some((g) => g[2].some((r) => r[0] === 'vouchers'))) throw new Error('Vouchers in the dashboard');
+    mode = 'office'; bizF = view; render(); return true;`,
   ],
   [
     'counter keys: F-keys and Alt+number open the tabs; a pop-up keeps F5 from reloading; Ctrl+F5 is left alone',
@@ -1473,7 +1532,7 @@ const STEPS = [
       await saveCounterAdvance(); await sleep(150);
       if (!/Advance Test/.test(document.getElementById('advtable').textContent)) throw new Error('not listed on the screen');
       const expBefore = appData.expenses.filter((e) => e.date === today()).length;
-      cSub = 'summary'; sumDay = today(); render(); await sleep(100);
+      cSub = 'summary'; render(); await sleep(100);
       if (!/1,500/.test(document.getElementById('kpiadv').textContent)) throw new Error('Today tile');
       if (appData.expenses.filter((e) => e.date === today()).length !== expBefore) throw new Error('booked as an expense');
       // after a count, the day summary lists the advance under Money out, and the cash "out" includes it
@@ -1495,15 +1554,15 @@ const STEPS = [
     `
     await window.db.unlock('1234'); mode = 'office'; bizF = counterBusiness(); await refresh();
     try {
-      oTab = 'Reports'; rTab = 'ageing'; ageSide = 'ar'; agDate = ''; render();
+      oTab = 'Reports'; rTab = 'custhist'; chCust = ''; agDate = ''; render();
       for (let i = 0; i < 40 && !document.getElementById('agtable'); i++) await sleep(100);
       if (!document.getElementById('agd') || document.getElementById('agd').value !== today()) throw new Error('date box');
       const n = document.querySelectorAll('#agbar button').length;
       if (n < 3) throw new Error('quick picks');
       // a day before anything was entered: nothing owed, still a table
-      agDate = '2020-01-31'; reportPages.ageing(document.getElementById('rb'));
+      agDate = '2020-01-31'; reportPages.custhist(document.getElementById('rb'));
       for (let i = 0; i < 40 && !/31\\/01\\/2020/.test(document.getElementById('rb').textContent); i++) await sleep(100);
-      agDate = today(); reportPages.ageing(document.getElementById('rb'));
+      agDate = today(); reportPages.custhist(document.getElementById('rb'));
       for (let i = 0; i < 40 && !document.getElementById('agall'); i++) await sleep(100);
       const B = await window.db.balancesAsOf({ side: 'ar', business: bizF, asOf: today() });
       const A = await window.db.allStatements({ side: 'ar', business: bizF });
@@ -1559,6 +1618,7 @@ const STEPS = [
     EDGE,
     [
       '--headless=new',
+      '--edge-skip-compat-layer-relaunch',
       `--remote-debugging-port=${DEBUG}`,
       `--user-data-dir=${profile}`,
       '--no-first-run',
@@ -1567,13 +1627,16 @@ const STEPS = [
     ],
     { stdio: 'ignore' },
   );
-  let failed = 0;
+  let failed = 0,
+    browser = null;
   const errors = [];
   try {
     await waitFor(`http://127.0.0.1:${PORT}/`);
     const targets = await (await waitFor(`http://127.0.0.1:${DEBUG}/json/list`)).json();
     const page = targets.find((t) => t.type === 'page');
-    const c = await cdp(page.webSocketDebuggerUrl);
+    const c = (browser = await cdp(page.webSocketDebuggerUrl));
+    // the files a step downloads must never land in the person's own Downloads folder
+    await c.send('Browser.setDownloadBehavior', { behavior: 'deny' });
     c.on((m) => {
       if (m.method === 'Runtime.exceptionThrown')
         errors.push(
@@ -1642,11 +1705,13 @@ const STEPS = [
         `${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ' — ' + (r.exceptionDetails?.exception?.description || JSON.stringify(r.result.value))}`,
       );
     }
-    c.close();
   } catch (e) {
     failed++;
     console.error('FAIL setup —', e.message);
   } finally {
+    // killing the launcher alone can leave Edge running, and the next run would meet this page
+    if (browser) await Promise.race([browser.send('Browser.close').catch(() => {}), sleep(2000)]);
+    browser?.close();
     edge.kill();
     server.kill();
     await sleep(500);

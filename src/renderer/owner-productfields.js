@@ -16,12 +16,12 @@ function productValues(key) {
   return [...seen.values()].sort((a, b) => a.localeCompare(b));
 }
 // The value is always in the input #id; the dropdown fills it, "+ Add new…" shows it for typing.
-function pickBox(id, label, value, choices, { blank = true, onchange = "" } = {}) {
+function pickBox(id, label, value, choices, { blank = true, onchange = "", show = (c) => c } = {}) {
   const list = value && !choices.some((c) => sameText(c, value)) ? [value, ...choices] : choices;
   return `<div class="fld"><label for="${id}_s">${escapeHtml(label)}</label>
       <select id="${id}_s" onchange="pickBoxChanged('${id}');${onchange}">
         ${blank ? '<option value="">None</option>' : ""}
-        ${list.map((c) => `<option value="${escapeHtml(c)}" ${value && sameText(c, value) ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
+        ${list.map((c) => `<option value="${escapeHtml(c)}" ${value && sameText(c, value) ? "selected" : ""}>${escapeHtml(show(c))}</option>`).join("")}
         <option value="+new">+ Add new…</option>
       </select>
       <input id="${id}" class="u-mt4 picknew" maxlength="80" value="${escapeHtml(value || "")}" placeholder="New ${escapeHtml(label.toLowerCase())}" oninput="${onchange}" hidden></div>`;

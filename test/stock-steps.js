@@ -174,7 +174,8 @@ module.exports = [
     const t=stockTest;
     t.tab('send');
     const open='[onclick="receiveTransfer()"]', save='[onclick="confirmReceive()"]';
-    t.click(open); await sleep(400);
+    t.click(open);
+    for(let i=0;i<50 && !document.querySelector('#modalbg.show .trrc');i++) await sleep(100);
     t.set('.trrc',''); t.click(save); await t.qty(9);
     t.set('.trrc',4); t.click(save); await t.qty(9);
     t.set('.trrc',2); t.click(save); await t.qty(11);

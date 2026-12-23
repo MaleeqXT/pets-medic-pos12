@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('db', {
   signIn: call('db:signIn'),
   signOut: call('db:signOut'),
   setWorkspace: call('db:setWorkspace'),
+  whatsapp: call('db:whatsapp'), // web: (action, {business}, body) WhatsApp autobot (Laravel)
   userAccess: call('db:userAccess'), // web: (action, id, body) users, roles and permissions (Laravel)
   info: call('db:info'),
   state: call('db:state'),
@@ -94,22 +95,27 @@ contextBridge.exposeInMainWorld('db', {
   createBranch: call('db:createBranch'), // ({ business, name, code }) admin
   updateBranch: call('db:updateBranch'), // (id, { business, name, code }) admin
   deleteBranch: call('db:deleteBranch'), // (id) admin
+  setClinic: call('db:setClinic'), // (clinic code | '*', { pin, reason })
   setThisBranch: call('db:setThisBranch'), // (branch id) — only before the first entry
   exportBranchFile: call('db:exportBranchFile'), // ({ day }?) → { file, name, excel, info } (save dialog)
   exportBranchExcel: call('db:exportBranchExcel'), // ({ from, to }) → file name (save dialog)
   pickBranchFiles: call('db:pickBranchFiles'), // () → [paths] (office)
   importBranchFile: call('db:importBranchFile'), // (path, { allowOlder })
   branchFiles: call('db:branchFiles'),
+  warm: call('db:warm'), // (owner report options) works the dashboard's first page out ahead; answers nothing
   ownerReport: call('db:ownerReport'), // ({ cur: {from,to}, prev: {from,to}|'before'|'year' }) → owner report
   trace: call('db:trace'), // ({ accounts, sign, business, from, to, party?, refTables?, source? }) → records behind a figure
   traceLines: call('db:traceLines'), // ({ business, from, to, product?, company?, customer? }) → sale lines
   traceParties: call('db:traceParties'), // ({ business, side: 'ar'|'ap', to }) → who makes up a balance
   statementOf: call('db:statementOf'), // ({ source, party_id, from?, to? }) → one party's account
+  findDocument: call('db:findDocument'), // ({ text }) → documents of any branch with that number
   entry: call('db:entry'), // ({ source, table, id }) → one record in full, with its postings
   ownerLatestDay: call('db:latestDay'), // () → the latest day with an entry (any branch)
   returnsList: call('db:returnsList'), // ({ from, to, business, branch }) → sale returns, every branch
-  cashierShifts: call('db:cashierShifts'), // ({ day, business, branch }) → every cashier's day
+  cashierShifts: call('db:cashierShifts'), // ({ day, business, branch }) → { people, closings }
   cashierShift: call('db:cashierShift'), // ({ src, user_id, day, business }) → one person's shift
+  soldBetween: call('db:soldBetween'), // ({ from, to, business, branch }) → what was sold, by branch
+  periodBooks: call('db:periodBooks'), // ({ business, from, to, branch }) → every branch's entries for the Period report
   dayEnd: call('db:dayEnd'), // ({ day, business, branch }) → day-end per branch (branch = code, or all)
   dayBook: call('db:dayBook'), // ({ day, business }) → everything on that day, branch by branch
   combined: call('db:combined'), // ({ from, to, business }) → per-branch + total + checks
@@ -122,13 +128,24 @@ contextBridge.exposeInMainWorld('db', {
   printTransferNote: call('db:printTransferNote'),
   readTransferFile: call('db:readTransferFile'), // () → preview of the file (no cost)
   receiveTransfer: call('db:receiveTransfer'), // ({ received: {code: qty}, create_missing?, extra_note? })
+  deliveryRiders: call('db:deliveryRiders'), // (customer id) → { riders, last }: delivery boys, and where this customer's goods went last
+  sendDelivery: call('db:sendDelivery'), // (sale id, { rider, address, phone, message }) gives an invoice to a (new) delivery boy
+  deliveries: call('db:deliveries'), // ({ from, to }) admin: every delivery with its times
+  deliveryNews: call('db:deliveryNews'), // (since) → { last, rows }: packed / delivered after that
+  cancelDelivery: call('db:cancelDelivery'), // (id, reason) admin
+  myDeliveries: call('db:myDeliveries'), // () → the signed-in delivery boy's own
+  deliveryStep: call('db:deliveryStep'), // (id, 'packed' | 'delivered')
   savePet: call('db:savePet'),
   saveProductSheet: call('db:saveProductSheet'),
   productChanges: call('db:productChanges'),
   logMessage: call('db:logMessage'), // ({ party_id, pet_id?, kind, phone, text, channel })
   openWhatsApp: call('db:openWhatsApp'), // (phone, text)
+  creditCustomers: call('db:creditCustomers'), // ({ business, asOf, everyBranch }) → who owes, oldest first, payments since
   ageing: call('db:ageing'), // ({ side: 'ar'|'ap', business, asOf })
+  branchAccounts: call('db:branchAccounts'), // (business) → customers and suppliers in the other branches' books, with their balance there
   balancesAsOf: call('db:balancesAsOf'), // ({ side, business, asOf }) admin
+  accountLedgers: call('db:accountLedgers'), // ({ side, business, from, to, rows, only }) admin
+  accountLedgersDoc: call('db:accountLedgersDoc'), // (the same + { print, name }) → PDF or printer
   allStatements: call('db:allStatements'), // ({ side, business, from, to }) admin
   alerts: call('db:alerts'),
   cashFlow: call('db:cashFlow'), // ({ business, from, to }) owner

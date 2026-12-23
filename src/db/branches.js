@@ -46,6 +46,50 @@ const thisBranch = (db) => {
   );
 };
 
+// The Pets Medic's branch on this PC (setting `pm_branch`, owner 2026-12-23): a clinic's code, or '*' =
+// all of them; null = never chosen. A PC whose own branch is Khosa Traders may work for The Pets Medic
+// too: its clinic entries then go by this name, never by Khosa Traders'. Document numbers keep the PC's
+// own branch, so two PCs can never make the same number.
+const PETS = 'pets_medic',
+  KHOSA = 'khosa_traders';
+const homeBusiness = (db, id) =>
+  db.prepare('SELECT business FROM branches WHERE id = ?').pluck().get(id) || null;
+const clinicSetting = (db) => {
+  const code = getSetting(db, 'pm_branch', null);
+  if (code || !lockedBySetting(db)) return code || null;
+  const me = thisBranch(db); // a clinic's own PC, locked to it
+  return homeBusiness(db, me.id) === PETS ? me.code : null;
+};
+/** What this PC is called on the pages and papers of one business. */
+function placeName(db, business, noClinic = 'All branches') {
+  const me = thisBranch(db);
+  const home = homeBusiness(db, me.id);
+  if (!business || !home || home === business) return me.name;
+  if (business === KHOSA) return 'Khosa Traders';
+  const code = clinicSetting(db);
+  return (
+    (code && db.prepare('SELECT name FROM branches WHERE code = ?').pluck().get(code)) || noClinic
+  );
+}
+/** The books as one business sees them (dir.view): books of the other business that hold none of its
+ *  entries are left out, and the rest go by their clinic's name. */
+function viewSources(db, sources, dir) {
+  const business = dir?.view;
+  if (!business) return sources;
+  const home = (s) => homeBusiness(db, s.info.branch_id);
+  const names = new Set(sources.filter((s) => home(s) === business).map((s) => s.info.name));
+  const others = sources.some((s) => !s.self && home(s) === business);
+  return sources.flatMap((s) => {
+    if (!home(s) || home(s) === business) return [s];
+    const used = s.db.prepare('SELECT 1 FROM ledger WHERE business = ? LIMIT 1').get(business);
+    if (!used && (!s.self || others)) return []; // with no other books, this PC's own (empty) page
+    const where = s.self ? 'this PC' : 'other PC';
+    let name = placeName(s.db, business, s.self ? 'This PC' : 'Other PC');
+    if (names.has(name)) name += ` (${where})`;
+    return [{ ...s, info: { ...s.info, name } }];
+  });
+}
+
 // The online "head office" copy (owner, 2026-12-16): it keeps no books of its own (no entries are
 // made there) and shows only the branches it receives over online sync. Setting `head_office` = '1'.
 const isHeadOffice = (db) => getSetting(db, 'head_office', '0') === '1';
@@ -361,8 +405,9 @@ function readInfo(file) {
 // folder hides the rest everywhere. codes = null: all of them. This PC's own books always show.
 // business: an account that works for one business only sees that business's branches, and their
 // books are opened with that business's rows only (src/db/bizscope.js).
-const limitTo = (dir, codes, business = null) => ({
+const limitTo = (dir, codes, business = null, view = business) => ({
   dir,
+  view, // the business being looked at: names and leaves out books (viewSources)
   codes: codes && new Set(codes),
   business,
 });
@@ -598,13 +643,29 @@ function withSources(db, dir, fn) {
   const sources = selfSources(db, me);
   for (const { file, info } of storedFiles(dir, db)) {
     if (ownCopy(db, me, info)) continue;
-    sources.push({ db: openCopy(dir, file), info });
+    const { mtimeMs, size } = fs.statSync(file);
+    const version = [file, mtimeMs, size, dir?.business || ''].join('|');
+    sources.push({ db: openCopy(dir, file), info, version });
   }
   try {
-    return fn(sources);
+    return fn(viewSources(db, sources, dir));
   } finally {
     for (const s of sources) if (!s.self) s.db.close();
   }
+}
+
+// A branch copy never changes until a newer one takes its place, so what was worked out from it once
+// is kept (Search must answer at once). This PC's own books change all day: always worked out afresh.
+const kept = new Map();
+function remember(source, key, fn) {
+  if (!source.version) return fn();
+  const k = source.version + '|' + key;
+  let v = kept.get(k);
+  if (v === undefined) v = fn();
+  else kept.delete(k); // moves it to the newest place
+  kept.set(k, v);
+  if (kept.size > 120) kept.delete(kept.keys().next().value);
+  return structuredClone(v);
 }
 
 function combined(db, dir, { from, to, business } = {}) {
@@ -616,7 +677,7 @@ function combined(db, dir, { from, to, business } = {}) {
     sources.push({ db: openCopy(dir, file), info });
   }
   try {
-    const branches = sources.map((s) => {
+    const branches = viewSources(db, sources, dir).map((s) => {
       const summary = reports.periodSummary(s.db, { from, to, business });
       const prev =
         from && to ? reports.periodSummary(s.db, { ...previousPeriod(from, to), business }) : null;
@@ -803,6 +864,44 @@ function setThisBranch(db, branchId, { pinOk = false, reason = '', user_id = nul
   })();
   return b;
 }
+/**
+ * The Pets Medic's branch on this PC: a clinic's code, or '*' for all of them. On a clinic's own PC (or a
+ * new PC) choosing a clinic is choosing the PC's branch. Changing a saved choice needs the Admin PIN
+ * (`pinOk`) and a reason, as for the PC's branch. Returns { code, name }.
+ */
+function setClinic(db, code, opts = {}) {
+  const b =
+    code === '*'
+      ? { code: '*', name: 'All branches' }
+      : db
+          .prepare('SELECT id, name, code FROM branches WHERE code = ? AND business = ?')
+          .get(String(code || ''), PETS);
+  if (!b) throw new Error('Choose a branch of The Pets Medic');
+  const me = thisBranch(db);
+  const was = clinicSetting(db);
+  const isNew = !branchLocked(db);
+  return db.transaction(() => {
+    if (b.id && (isNew || homeBusiness(db, me.id) === PETS)) setThisBranch(db, b.id, opts);
+    else if (was && was !== b.code) {
+      if (!opts.pinOk)
+        throw new Error(
+          'The branch is locked: the Admin PIN is needed to change it (missing or wrong).',
+        );
+      if (!String(opts.reason || '').trim()) throw new Error('Say why the branch is being changed');
+    }
+    setSetting(db, 'pm_branch', b.code);
+    if (was !== b.code)
+      require('./staff').logActivity(
+        db,
+        opts.user_id,
+        'Pets Medic branch',
+        [`${was || 'not chosen'} → ${b.code}`, String(opts.reason || '').trim()]
+          .filter(Boolean)
+          .join(': '),
+      );
+    return { code: b.code, name: b.name };
+  })();
+}
 const lockedBySetting = (db) => getSetting(db, 'branch_locked', '0') === '1';
 /** Is this PC's branch locked? (saved once in Settings, or the PC already has entries) */
 function branchLocked(db) {
@@ -825,6 +924,9 @@ module.exports = {
   limitTo,
   maySee,
   branchLocked,
+  clinicSetting,
+  placeName,
+  setClinic,
   branchInfo,
   localNow,
   bankReceiptsAll,
@@ -842,6 +944,7 @@ module.exports = {
   fileStatus,
   combined,
   withSources,
+  remember,
   previousPeriod,
   setThisBranch,
   branchChanges,

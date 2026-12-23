@@ -41,6 +41,9 @@ function start() {
       exe,
       [
         '--headless=new',
+        // Edge starts itself again without this: the browser we hold ends at once, the real one is
+        // never closed, and every PDF opened one more (2026-12-23)
+        '--edge-skip-compat-layer-relaunch',
         '--disable-gpu',
         '--no-first-run',
         '--no-default-browser-check',

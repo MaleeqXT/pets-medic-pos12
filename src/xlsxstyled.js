@@ -5,6 +5,9 @@
 // banded rows with borders, a bold total row). Amounts show as whole rupees with thousands
 // separators (the value keeps its decimals); negatives red. Gridlines off, header frozen,
 // A4 print set to fit the width, page x of y in the footer.
+// With `letter` (src/reporthead.js) the sheets follow the owner's ledger template (2026-12-23): logo,
+// business name, address and phones, a heavy rule, dark-headed table with grey rows and a dark closing
+// row; and they are locked: a report cannot be typed over. Import templates have neither.
 // Works in the app window (window.XLSX_STYLED) and in Node (require).
 (function (root) {
   const XLSX = typeof module !== 'undefined' && module.exports ? require('xlsx') : root.XLSX;
@@ -38,9 +41,27 @@
     plain: 25, // codes, phone numbers, years: no thousands separator
     plainZ: 26,
     totNum: 27,
+    // amounts with paisa (a `financial` workbook shows them; whole amounts stay whole)
+    moneyD: 28,
+    moneyZD: 29,
+    totMoneyD: 30,
+    redMoneyD: 31,
+    bizName: 32,
+    bizLine: 33,
+    rule: 34,
+    titleC: 35,
+    subC: 36,
+  };
+  const WITH_PAISA = {
+    [ST.money]: ST.moneyD,
+    [ST.moneyZ]: ST.moneyZD,
+    [ST.totMoney]: ST.totMoneyD,
+    [ST.redMoney]: ST.redMoneyD,
   };
 
-  function stylesXml(accent) {
+  function stylesXml(accent, letter) {
+    if (letter) accent = '#4a4a4a';
+    const ink = letter ? 'FF000000' : undefined;
     const a =
       'FF' +
       String(accent || '#26206B')
@@ -50,13 +71,15 @@
       `<font>${o.b ? '<b/>' : ''}<sz val="${o.sz || 10}"/><color rgb="${o.c || 'FF1C1F24'}"/><name val="Calibri"/><family val="2"/></font>`;
     const fonts = [
       font({ sz: 11 }), // 0 default
-      font({ b: 1, sz: 15, c: a }), // 1 title
+      font({ b: 1, sz: letter ? 14 : 15, c: ink || a }), // 1 title
       font({ sz: 10, c: 'FF6B6F76' }), // 2 subtitle / note
       font({ b: 1, sz: 10, c: 'FFFFFFFF' }), // 3 header
       font({}), // 4 body
-      font({ b: 1 }), // 5 total
-      font({ b: 1, sz: 11.5, c: a }), // 6 section heading
+      font({ b: 1, c: letter ? 'FFFFFFFF' : undefined }), // 5 total
+      font({ b: 1, sz: 11.5, c: ink || a }), // 6 section heading
       font({ c: 'FFB42318' }), // 7 red
+      font({ b: 1, sz: 18, c: 'FF000000' }), // 8 business name
+      font({ sz: 10.5, c: 'FF000000' }), // 9 address and phones
     ];
     const fill = (rgb) =>
       `<fill><patternFill patternType="solid"><fgColor rgb="${rgb}"/><bgColor indexed="64"/></patternFill></fill>`;
@@ -64,14 +87,15 @@
       '<fill><patternFill patternType="none"/></fill>',
       '<fill><patternFill patternType="gray125"/></fill>',
       fill(a), // 2 header
-      fill('FFF4F6FA'), // 3 band
-      fill('FFE6E9F2'), // 4 total
+      fill(letter ? 'FFE6E6E6' : 'FFF4F6FA'), // 3 band
+      fill(letter ? a : 'FFE6E9F2'), // 4 total
     ];
     const side = (k, style, rgb) => `<${k} style="${style}"><color rgb="${rgb}"/></${k}>`;
     const borders = [
       '<border><left/><right/><top/><bottom/><diagonal/></border>',
-      `<border>${['left', 'right', 'top', 'bottom'].map((k) => side(k, 'thin', 'FFD9DCE3')).join('')}<diagonal/></border>`,
+      `<border>${['left', 'right', 'top', 'bottom'].map((k) => side(k, 'thin', letter ? 'FFFFFFFF' : 'FFD9DCE3')).join('')}<diagonal/></border>`,
       `<border>${side('left', 'thin', 'FFD9DCE3')}${side('right', 'thin', 'FFD9DCE3')}${side('top', 'medium', a)}${side('bottom', 'medium', a)}<diagonal/></border>`,
+      `<border><left/><right/><top/>${side('bottom', 'medium', 'FF000000')}<diagonal/></border>`,
     ];
     // numFmt 164: whole rupees with separators, negatives red; 165: whole number; 9 = 0%
     const xf = (font, fill, border, num, align = '') =>
@@ -92,7 +116,7 @@
       xf(4, 3, 1, 165, V), // intZ
       xf(4, 3, 1, 9, V), // pctZ
       xf(5, 4, 2, 0, V), // totText
-      xf(5, 4, 2, 164, V), // totMoney
+      xf(5, 4, 2, letter ? 168 : 164, V), // totMoney
       xf(5, 4, 2, 165, V), // totInt
       xf(6, 0, 0, 0, 'vertical="bottom"'), // section
       xf(7, 0, 1, 0, V), // redText
@@ -106,10 +130,19 @@
       xf(4, 0, 1, 1, `horizontal="left" ${V}`), // plain
       xf(4, 3, 1, 1, `horizontal="left" ${V}`), // plainZ
       xf(5, 4, 2, 0, `horizontal="right" ${V}`), // totNum
+      xf(4, 0, 1, 167, V), // moneyD
+      xf(4, 3, 1, 167, V), // moneyZD
+      xf(5, 4, 2, 169, V), // totMoneyD
+      xf(7, 0, 1, 167, V), // redMoneyD
+      xf(8, 0, 0, 0, `horizontal="center" ${V}`), // bizName
+      xf(9, 0, 0, 0, `horizontal="center" ${V}`), // bizLine
+      xf(9, 0, 3, 0, V), // rule
+      xf(1, 0, 0, 0, `horizontal="center" ${V} wrapText="1"`), // titleC
+      xf(2, 0, 0, 0, `horizontal="center" ${V} wrapText="1"`), // subC
     ];
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="3"><numFmt numFmtId="164" formatCode="#,##0;[Red]\\-#,##0;&quot;–&quot;"/><numFmt numFmtId="165" formatCode="#,##0;\\-#,##0;&quot;–&quot;"/><numFmt numFmtId="166" formatCode="dd/mm/yyyy"/></numFmts>
+<numFmts count="6"><numFmt numFmtId="164" formatCode="#,##0;[Red]\\-#,##0;&quot;–&quot;"/><numFmt numFmtId="165" formatCode="#,##0;\\-#,##0;&quot;–&quot;"/><numFmt numFmtId="166" formatCode="dd/mm/yyyy"/><numFmt numFmtId="167" formatCode="#,##0.00#######;[Red]\\-#,##0.00#######;&quot;–&quot;"/><numFmt numFmtId="168" formatCode="#,##0;\\-#,##0;&quot;–&quot;"/><numFmt numFmtId="169" formatCode="#,##0.00#######;\\-#,##0.00#######;&quot;–&quot;"/></numFmts>
 <fonts count="${fonts.length}">${fonts.join('')}</fonts>
 <fills count="${fills.length}">${fills.join('')}</fills>
 <borders count="${borders.length}">${borders.join('')}</borders>
@@ -138,7 +171,7 @@
   };
   const DATE = /^\d{4}-\d\d-\d\d$/;
   const DMY = /^(\d\d)\/(\d\d)\/(\d{4})$/;
-  function cell(ref, v, s) {
+  function cellXml(ref, v, s) {
     if (typeof v === 'string' && (s === ST.date || s === ST.dateZ || s === ST.redDate)) {
       if (DATE.test(v)) v = serial(v);
       else if (DMY.test(v)) v = serial(v.replace(DMY, '$3-$2-$1'));
@@ -186,6 +219,19 @@
     const widths = [];
     for (const b of sh.blocks)
       b.cols.forEach((c, i) => (widths[i] = Math.max(widths[i] || 0, c.w || 12)));
+    // room for the logo beside the address, however narrow the table
+    const letter = sh.title ? sh.letter : null;
+    const total = () => widths.reduce((s, w) => s + w, 0);
+    if (letter && total() < 84) widths[0] += 84 - total();
+    // An amount with paisa shows them; the others stay whole rupees.
+    const cell = (ref, v, s) =>
+      cellXml(
+        ref,
+        v,
+        sh.financial && WITH_PAISA[s] && typeof v === 'number' && !Number.isInteger(v)
+          ? WITH_PAISA[s]
+          : s,
+      );
     const rows = [];
     const merges = [];
     let r = 0;
@@ -194,7 +240,23 @@
         `<row r="${++r}"${ht ? ` ht="${ht}" customHeight="1"` : ''}>${cells.join('')}</row>`,
       );
     // A sheet without a title (an import template) keeps its column names in row 1.
-    if (sh.title) {
+    if (letter) {
+      const wide = (text, style, ht) => {
+        row([cell(`A${r + 1}`, text, style)], ht);
+        if (width > 1) merges.push(`A${r}:${colName(width - 1)}${r}`);
+      };
+      // a long title or subtitle goes on to a second line, never cut off
+      const lines = (text, size) => Math.ceil((String(text).length * size) / total());
+      wide(letter.name, ST.bizName, 30);
+      for (const l of letter.lines) wide(l, ST.bizLine, 16);
+      row(
+        widths.map((_, i) => cell(`${colName(i)}${r + 1}`, '', ST.rule)),
+        8,
+      );
+      wide(sh.title, ST.titleC, 8 + 19 * lines(sh.title, 1.45));
+      if (sh.subtitle) wide(sh.subtitle, ST.subC, 4 + 13.5 * lines(sh.subtitle, 1.05));
+      row([], 6);
+    } else if (sh.title) {
       row([cell('A1', sh.title, ST.title)], 24);
       if (width > 1) merges.push(`A1:${colName(width - 1)}1`);
       if (sh.subtitle) {
@@ -271,11 +333,13 @@
 <sheetFormatPr defaultRowHeight="15"/>
 <cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>
 <sheetData>${rows.join('')}</sheetData>
+${letter ? `<sheetProtection password="${sh.lock}" sheet="1" objects="1" scenarios="1" formatColumns="0" formatRows="0"/>` : ''}
 ${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}
 <printOptions horizontalCentered="1"/>
 <pageMargins left="0.4" right="0.4" top="0.5" bottom="0.6" header="0.3" footer="0.3"/>
 <pageSetup paperSize="9" orientation="${sh.landscape ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/>
 <headerFooter><oddFooter>${footer}</oddFooter></headerFooter>
+${letter ? '<drawing r:id="rId1"/>' : ''}
 </worksheet>`;
   }
 
@@ -433,9 +497,20 @@ ${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<me
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${out.join('')}</sheetData></worksheet>`;
   }
 
+  const rel = (type, target) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/></Relationships>`;
+  // The logo, 78 px square, over the first rows at the left (9525 units to a pixel).
+  const LOGO_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>38100</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>47625</xdr:rowOff></xdr:from><xdr:ext cx="914400" cy="914400"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Logo"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`;
+
   /** Builds the .xlsx; returns a Uint8Array (app window) or Buffer (Node).
+   *  letter: the business's heading from reporthead.js = the owner's template, locked.
    *  hidden: [{ name, rows: [[text, …], …] }] — extra sheets the app reads, hidden from people. */
-  function build({ accent, sheets, hidden = [], financial = false }) {
+  function build({ accent, sheets, hidden = [], financial = false, letter = null }) {
+    // Nobody is told the password: a changed report would no longer be the app's report. (Excel's own
+    // lock is a weak one; the PDF is the copy to send out.)
+    const lock = (0x8000 | Math.floor(Math.random() * 0x7fff)).toString(16).toUpperCase();
+    const lettered = sheets.map((s) => !!(letter && s.title));
     const used = new Set();
     const names = [...sheets, ...hidden].map((s) => safeName(s.name, used));
     const isHidden = (i) => i >= sheets.length;
@@ -444,6 +519,8 @@ ${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<me
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
+${lettered.includes(true) ? '<Default Extension="png" ContentType="image/png"/>' : ''}
+${lettered.map((x, i) => (x ? `<Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>` : '')).join('')}
 <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
 <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
 ${names.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('\n')}
@@ -452,6 +529,7 @@ ${names.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
       'xl/workbook.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+${lettered.includes(true) ? `<workbookProtection workbookPassword="${lock}" lockStructure="1"/>` : ''}
 <bookViews><workbookView activeTab="0"/></bookViews>
 <sheets>${names.map((n, i) => `<sheet name="${xmlEsc(n)}" sheetId="${i + 1}"${isHidden(i) ? ' state="veryHidden"' : ''} r:id="rId${i + 1}"/>`).join('')}</sheets>
 </workbook>`,
@@ -464,13 +542,24 @@ ${names.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         .join(
           '',
         )}<Relationship Id="rId${names.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
-      'xl/styles.xml': financial
-        ? stylesXml(accent).replaceAll('#,##0', '#,##0.00#######')
-        : stylesXml(accent),
+      'xl/styles.xml': stylesXml(accent, letter),
     };
-    sheets.forEach(
-      (s, i) => (files[`xl/worksheets/sheet${i + 1}.xml`] = sheetXml({ ...s, first: i === 0 })),
-    );
+    sheets.forEach((s, i) => {
+      files[`xl/worksheets/sheet${i + 1}.xml`] = sheetXml({
+        ...s,
+        first: i === 0,
+        financial,
+        letter,
+        lock,
+      });
+      if (!lettered[i]) return;
+      files[`xl/worksheets/_rels/sheet${i + 1}.xml.rels`] = rel(
+        'drawing',
+        `../drawings/drawing${i + 1}.xml`,
+      );
+      files[`xl/drawings/drawing${i + 1}.xml`] = LOGO_XML;
+      files[`xl/drawings/_rels/drawing${i + 1}.xml.rels`] = rel('image', '../media/logo.png');
+    });
     hidden.forEach(
       (h, i) => (files[`xl/worksheets/sheet${sheets.length + i + 1}.xml`] = rawSheetXml(h.rows)),
     );
@@ -478,6 +567,12 @@ ${names.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const zip = C.utils.cfb_new();
     const enc = new TextEncoder();
     for (const [name, text] of Object.entries(files)) C.utils.cfb_add(zip, name, enc.encode(text));
+    if (lettered.includes(true))
+      C.utils.cfb_add(
+        zip,
+        'xl/media/logo.png',
+        Uint8Array.from(atob(letter.logo), (c) => c.charCodeAt(0)),
+      );
     C.utils.cfb_del(zip, '\u0001Sh33tJ5');
     const out = C.write(zip, { fileType: 'zip', type: 'array', compression: true });
     return typeof Buffer !== 'undefined' ? Buffer.from(out) : new Uint8Array(out);

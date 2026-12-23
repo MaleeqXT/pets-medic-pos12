@@ -8,7 +8,7 @@ module.exports = [
     PBAR=null; dbDay=today(); await refresh();
     window.dayTest={
       el(s){const e=document.querySelector(s);if(!e)throw Error('missing '+s);return e;},
-      async wait(s){for(let i=0;i<120;i++){if(document.querySelector(s))return this.el(s);await sleep(40);}throw Error('timeout '+s+' '+document.body.innerText.slice(-210));},
+      async wait(s){for(let i=0;i<150&&callsWaiting;i++)await sleep(40);for(let i=0;i<120;i++){if(document.querySelector(s))return this.el(s);await sleep(40);}throw Error('timeout '+s+' '+document.body.innerText.slice(-210));},
       set(s,v,ev='input'){const e=this.el(s);e.value=v;e.dispatchEvent(new Event(ev));},
       async tab(i,s){this.el('#dbseg button:nth-child('+i+')').click();await this.wait(s);},
       async files(s){
@@ -18,7 +18,7 @@ module.exports = [
           this.el(s).querySelectorAll('button').forEach(b=>b.click());
           if(data.length!==2 || await data[1].buf.slice(0,4).text()!=='%PDF')throw Error('downloads '+s);
           const wb=XLSX.read(data[0].buf,{type:'array'});
-          return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1});
+          return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames.find(n=>n!=='Sales summary')],{header:1});
         }finally{saveFile=old;}
       },
       async post(kind,p){const r=await window.db.post(kind,{business:bizF,...p});if(!r.ok)throw Error(r.error);}
@@ -40,6 +40,7 @@ module.exports = [
     a.el('.daynav .dtoday').click();await a.wait('#dbBody .xp-day');
     if(dbDay!==today() || !a.el('#dbBody').innerText.includes('over 0.25'))throw Error('drawer '+a.el('#dbBody').innerText.slice(0,420));
     a.set('#dbBranch',__dbData.find(x=>x.self).src,'change');
+    if(!/Sales by category/.test(a.el('#dbsold').innerText)||!document.querySelector('#dbBody').lastElementChild.matches('#dbsold'))throw Error('products sold at the end');
     a.set('#dbType','vouchers','change');a.set('#dbFind','Drawer audit');
     if(document.querySelectorAll('#dbBody .xp-rows tr').length!==1)throw Error('search');
     a.el('#dbRefresh').click();await a.wait('#dbRefresh:not(:disabled)');
@@ -85,7 +86,9 @@ module.exports = [
   [
     'Vouchers: receipt, journal validation, lines, post once, filter, downloads and reversal',
     `
-    const a=dayTest;await a.tab(4,'#vo .exp');
+    const a=dayTest;
+    // no menu opens this page any more (owner, 2026-12-23): its rules are tested in the place of Exceptions
+    const exceptions=reportPages.exc;reportPages.exc=reportPages.vouchers;await a.tab(4,'#vo .exp');
     a.set('#vSearch','Drawer audit');a.el('#vo .rcpt').click();await a.wait('#modalbg.show #rpaper');closeModal();
     a.set('#vSearch','');a.el('[onclick="journalModal()"]').click();
     a.el('#modal button.link').click();a.el('#modal button.del').click();
@@ -102,14 +105,15 @@ module.exports = [
     if(!(await a.files('#vo .exp')).some(r=>r.includes(12.35)))throw Error('journal amount');
     a.el('#vo button.link').click();a.set('#rvr','Journal test reversal');
     a.el('#modal .sb button:last-child').click();await a.wait('#vo .chip.danger');
+    reportPages.exc=exceptions;
     return appData.vouchers.filter(x=>x.note==='Journal audit').length===1;`,
   ],
   [
     'Exceptions: date validation, checks, count variance, navigation and downloads',
     `
-    const a=dayTest;await a.tab(5,'#xo .exp');
-    a.set('#xf','');a.el('#dbr .pbar .btn').click();
-    if(document.querySelector('#xo .exp'))throw Error('stale exports');
+    const a=dayTest;await a.tab(4,'#xo .exp');
+    const asked=a.el('#xo').request;a.set('#xf','');a.el('#dbr .pbar .btn').click();
+    if(a.el('#xo').request!==asked)throw Error('searched without a date');
     a.el('#dbr [data-q=today]').click();await a.wait('#xo .exp');
     for(const b of document.querySelectorAll('#xo button.chip'))b.click();
     if(!a.el('#exc_cash_variance').innerText.includes('0.25'))throw Error('small discrepancy');

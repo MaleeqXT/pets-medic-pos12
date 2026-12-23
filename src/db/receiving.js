@@ -8,6 +8,7 @@
 // purchase entered in the office. A rejection needs a reason. Each note is decided once.
 
 const { PostingError, nowLocal, round2 } = require('./ledger');
+const { docNo } = require('../docnumbers');
 // transactions is required where it is used: state.js loads this file early (circular require)
 const tx = () => require('./transactions');
 
@@ -103,7 +104,11 @@ function approveStockReceipt(db, ctx, id, input = {}) {
         ? Number(input.supplier_id)
         : r.supplier_id;
     const note =
-      [`Stock received at the counter #${r.id}`, r.bill_no && `bill ${r.bill_no}`, input.note]
+      [
+        `Stock received at the counter ${docNo('stock_receipts', r)}`,
+        r.bill_no && `bill ${r.bill_no}`,
+        input.note,
+      ]
         .filter(Boolean)
         .join(' · ') || null;
     const purchase = tx().recordPurchase(db, ctx, {
@@ -167,6 +172,7 @@ function stockReceiptsState(db) {
     .all()
     .map((r) => ({
       id: r.id,
+      no: docNo('stock_receipts', r),
       date: r.datetime.slice(0, 10),
       time: r.datetime.slice(11, 16),
       business: r.business,

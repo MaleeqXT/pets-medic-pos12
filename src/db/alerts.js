@@ -15,7 +15,11 @@ function localToday() {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
-function alerts(db, { branch_id, backup, branchFiles, now = null } = {}) {
+// business = only what is about that one: The Pets Medic's pages never name Khosa Traders' customers or
+// stock (owner, 2026-12-23). What is about the whole PC (clock, closing, backups) is always there.
+function alerts(db, { branch_id, backup, branchFiles, now = null, business: only = null } = {}) {
+  const names = Object.keys(BUSINESS_NAMES).filter((b) => !only || b === only);
+  const ours = (r) => !only || !r.business || r.business === only;
   const out = [];
   const add = (level, title, detail, open) => out.push({ level, title, detail, open });
   const today = now ? now.slice(0, 10) : localToday();
@@ -31,7 +35,9 @@ function alerts(db, { branch_id, backup, branchFiles, now = null } = {}) {
     );
 
   // ---- product list and days to tidy (the lists are in Reports → Exceptions) ----
-  const health = dataHealth(db, branch_id || 1, today).filter((g) => g.rows.length);
+  const health = dataHealth(db, branch_id || 1, today)
+    .map((g) => ({ ...g, rows: g.rows.filter(ours) }))
+    .filter((g) => g.rows.length);
   if (health.length)
     add(
       'info',
@@ -41,7 +47,7 @@ function alerts(db, { branch_id, backup, branchFiles, now = null } = {}) {
     );
 
   // ---- stock the counter received, waiting for the owner's costs ----
-  for (const business of Object.keys(BUSINESS_NAMES)) {
+  for (const business of names) {
     const w = db
       .prepare(
         "SELECT count(*) n, min(substr(datetime,1,10)) d FROM stock_receipts WHERE status = 'pending' AND business = ?",
@@ -57,7 +63,7 @@ function alerts(db, { branch_id, backup, branchFiles, now = null } = {}) {
   }
 
   // ---- older entries corrected today ----
-  const late = lateCorrections(db, branch_id, today);
+  const late = lateCorrections(db, branch_id, today).filter(ours);
   if (late.length)
     add(
       'warn',
@@ -73,7 +79,7 @@ function alerts(db, { branch_id, backup, branchFiles, now = null } = {}) {
     );
 
   // ---- money owed to us, by age ----
-  for (const business of Object.keys(BUSINESS_NAMES)) {
+  for (const business of names) {
     const rows = ageing(db, { side: 'ar', business, asOf: today });
     const over90 = rows.filter((r) => r.d90_plus > 0),
       over60 = rows.filter((r) => r.d61_90 > 0);
@@ -83,7 +89,7 @@ function alerts(db, { branch_id, backup, branchFiles, now = null } = {}) {
         'danger',
         `${BUSINESS_NAMES[business]}: ${fmt(sum(over90, 'd90_plus'))} owed for over 90 days`,
         `${over90.length} customer(s), oldest ${over90[0].name} (${over90[0].daysOldest} days)`,
-        { tab: 'Reports', report: 'ageing', business },
+        { tab: 'Reports', report: 'custhist', business },
       );
     }
     if (over60.length) {
@@ -91,13 +97,13 @@ function alerts(db, { branch_id, backup, branchFiles, now = null } = {}) {
         'warn',
         `${BUSINESS_NAMES[business]}: ${fmt(sum(over60, 'd61_90'))} owed for 61–90 days`,
         `${over60.length} customer(s). Send reminders before it turns 90.`,
-        { tab: 'Reports', report: 'ageing', business },
+        { tab: 'Reports', report: 'custhist', business },
       );
     }
   }
 
   // ---- credit limits ----
-  for (const business of Object.keys(BUSINESS_NAMES)) {
+  for (const business of names) {
     const over = overCreditLimit(db, business);
     if (over.length)
       add(
@@ -120,7 +126,7 @@ function alerts(db, { branch_id, backup, branchFiles, now = null } = {}) {
     WHERE p.active = 1 AND p.is_service = 0 GROUP BY p.id`,
     )
     .all(branch_id);
-  const counted = stock.filter((p) => p.moves > 0);
+  const counted = stock.filter((p) => p.moves > 0 && ours(p));
   const negative = counted.filter((p) => p.qty < 0);
   if (negative.length)
     add(
@@ -135,7 +141,7 @@ function alerts(db, { branch_id, backup, branchFiles, now = null } = {}) {
     `${p.name}: ${Math.round(p.qty * 100) / 100} ${p.unit || ''} left`.replace('  ', ' ');
   const some = (list, text) =>
     list.slice(0, 8).map(text).join(', ') + (list.length > 8 ? ` and ${list.length - 8} more` : '');
-  for (const business of Object.keys(BUSINESS_NAMES)) {
+  for (const business of names) {
     const mine = counted.filter((p) => p.business === business).sort((a, b) => a.qty - b.qty);
     const low = mine.filter((p) => p.qty > 0 && p.qty <= (p.low_alert ?? lowDefault));
     const none = mine.filter((p) => p.qty <= 0);
@@ -206,9 +212,10 @@ function alerts(db, { branch_id, backup, branchFiles, now = null } = {}) {
   // ---- orders waiting ----
   const stale = db
     .prepare(
-      `SELECT kind, count(*) n FROM orders WHERE status = 'open' AND datetime < datetime('now','localtime','-7 days') GROUP BY kind`,
+      `SELECT kind, count(*) n FROM orders WHERE status = 'open' AND datetime < datetime('now','localtime','-7 days')
+        AND (@only IS NULL OR business = @only) GROUP BY kind`,
     )
-    .all();
+    .all({ only });
   for (const s of stale)
     add(
       'info',

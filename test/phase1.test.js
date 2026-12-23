@@ -357,7 +357,7 @@ test("12: an older entry reversed by the owner shows in that day's report and on
       at: late[0].at,
     },
     {
-      entry: `Sale #${old.ref_id}`,
+      entry: `Sale INV-B1-${String(old.ref_id).padStart(6, '0')}`,
       dated: '2026-12-01',
       amount: 1000,
       reason: 'customer returned it unopened',

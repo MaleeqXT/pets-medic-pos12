@@ -39,8 +39,8 @@ test('fromAoa reads title, header, blocks and total from a plain row list', () =
   assert.equal(sh.blocks[1].heading, 'Balance sheet at 30/11/2026');
   assert.ok(sh.blocks[1].noHead);
   assert.equal(JSON.stringify(sh.blocks[1].total), JSON.stringify(['Total', 200, 300]));
-  const file = xlsxStyled.build({ accent: '#1f4f9e', sheets: [sh] });
-  assert.ok(part(file, 'xl/styles.xml').includes('FF1F4F9E'));
+  const file = xlsxStyled.build({ accent: '#0f2557', sheets: [sh] });
+  assert.ok(part(file, 'xl/styles.xml').includes('FF0F2557'));
   const back = XLSX.read(file).Sheets.Comparison;
   assert.equal(back.A1.v, 'The Pets Medic — all branches');
   assert.equal(back.B4.v, 1000); // amounts stay numbers
@@ -81,7 +81,7 @@ test('import templates stay loadable: column names in row 1, every row back as t
   );
 });
 
-test('the branch workbook written on the PC is formatted in the business colour', () => {
+test('the branch workbook written on the PC has the heading of its business', () => {
   const W = require('../src/db/workbook');
   const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xf-')), 'kt.xlsx');
   W.writeWorkbook(
@@ -102,25 +102,60 @@ test('the branch workbook written on the PC is formatted in the business colour'
     { business: 'khosa_traders', title: 'Khosa Traders', subtitle: 'Satellite Town · 01/11/2026' },
   );
   const file = fs.readFileSync(out);
-  assert.ok(part(file, 'xl/styles.xml').includes('FF1F4F9E'));
   assert.ok(part(file, 'xl/worksheets/sheet2.xml').includes('showGridLines="0"'));
   const wb = XLSX.read(file);
   assert.deepEqual(wb.SheetNames, ['Summary', 'Sales']);
-  assert.equal(wb.Sheets.Summary.A1.v, 'Khosa Traders — Satellite Town'); // its own title kept
-  assert.equal(wb.Sheets.Sales.A1.v, 'Khosa Traders — Sales');
+  assert.equal(wb.Sheets.Summary.A1.v, 'KHOSA TRADERS');
+  assert.equal(wb.Sheets.Summary.A6.v, 'Khosa Traders — Satellite Town'); // its own title kept
+  assert.equal(wb.Sheets.Sales.A6.v, 'Khosa Traders — Sales');
+});
+
+// The owner, 2026-12-23: the reports in the ledger's template, and nobody may edit them.
+test('a report has the logo and address on top and cannot be edited; a template can', () => {
+  const HEAD = require('../src/reporthead');
+  const aoa = [
+    ['Measure', 'Amount'],
+    ['Sales', 1500],
+    ['Cost', 100.25],
+    ['Total', 1600.25],
+  ];
+  const file = xlsxStyled.build({
+    sheets: ['Headlines', 'Daily'].map((n) => xlsxStyled.fromAoa(n, aoa, { title: n })),
+    letter: HEAD.pets_medic,
+    financial: true,
+  });
+  for (const i of [1, 2]) {
+    const xml = part(file, `xl/worksheets/sheet${i}.xml`);
+    assert.match(xml, /<\/sheetData>\s*<sheetProtection password="[0-9A-F]{4}" sheet="1"/);
+    assert.match(xml, /<drawing r:id="rId1"\/>/);
+  }
+  assert.match(part(file, 'xl/workbook.xml'), /<workbookProtection [^>]*lockStructure="1"/);
+  const zip = XLSX.CFB.read(file, { type: 'buffer' });
+  const logo = zip.FileIndex[zip.FullPaths.findIndex((f) => f.endsWith('/xl/media/logo.png'))];
+  assert.equal(Buffer.from(logo.content).toString('base64'), HEAD.pets_medic.logo);
+  const ws = XLSX.read(file).Sheets.Headlines;
+  assert.equal(ws.A1.v, 'THE PETS MEDIC');
+  assert.equal(ws.A6.v, 'Headlines');
+  assert.deepEqual([ws.B9.v, ws.B10.v, ws.B11.v], [1500, 100.25, 1600.25]); // still numbers
+
+  const template = xlsxStyled.build({
+    sheets: [xlsxStyled.fromAoa('Products', aoa, { plain: true })],
+  });
+  assert.doesNotMatch(part(template, 'xl/worksheets/sheet1.xml'), /sheetProtection/);
+  assert.doesNotMatch(part(template, 'xl/workbook.xml'), /workbookProtection/);
 });
 
 test('no Excel download is left plain', () => {
   for (const f of [
-    'src/renderer/core.js',
     'src/renderer/owner-branches.js',
     'src/renderer/owner-report.js',
     'src/renderer/counter-report.js',
   ]) {
     const s = read(f);
-    assert.ok(s.includes('XLSX_STYLED.build('), f);
+    assert.match(s, /reportExcel\b/, f); // the template, locked (core.js)
     assert.ok(!/XLSX\.write\(|aoa_to_sheet/.test(s), f + ' still writes a plain sheet');
   }
+  assert.ok(read('src/renderer/core.js').includes('XLSX_STYLED.build({ letter: reportHead()'));
   const prod = read('src/renderer/owner-products.js');
   assert.ok(prod.includes('XLSX_STYLED.fromAoa("Products", aoa, { plain: true })'));
   assert.ok(

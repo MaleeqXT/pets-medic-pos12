@@ -56,7 +56,7 @@ ownerPages.Products = (v) => {
           <h3>${prRemoved ? "Removed products" : "Products"} (${prRemoved ? removed : all.length - removed})</h3>
           <div class="flex wrap">${removed ? `<button class="btn sm sec" id="prremoved" onclick="prRemoved=!prRemoved;render()">${prRemoved ? "Back to the list" : `Removed (${removed})`}</button>` : ""}<button class="btn sm sec" onclick="dlTemplate()">${icon("download")} Template</button><button class="btn sm sec" onclick="document.getElementById('xin').click()">${icon("upload")} Upload Excel</button><button class="btn sm" id="prnew" onclick="editProduct()">${icon("plus-lg")} Add product</button><input type="file" id="xin" accept=".xlsx,.xls,.csv" style="display:none" onchange="uploadXls(event)"></div>
         </div>
-        <div class="hint help">Download the template (your products pre-filled), edit in Excel keeping the column names, upload back — matching codes update, new codes add. <b>business</b> = PM or KT. <b>opening_stock</b> + <b>cost</b> are used only for a product that has no stock yet. <b>The unit decides:</b> prices and cost are for ONE unit, stock is a number of units. Unit <b>KG</b> = price per kg, stock in kg, sold by weight. <b>PCS</b> = per piece. <b>VIAL</b> = per vial. The rules are on the template's first sheet.</div>
+        <div class="hint help">Download the template (your products pre-filled), edit in Excel keeping the column names, upload back — matching codes update, new codes add. New codes go to ${escapeHtml(bizName(bizF))}. <b>opening_stock</b> + <b>purchase_price</b> are used only for a product that has no stock yet. <b>The unit decides:</b> prices are for ONE unit, stock is a number of units. Unit <b>KG</b> = price per kg, stock in kg, sold by weight. <b>PCS</b> = per piece. <b>VIAL</b> = per vial. The rules are on the template's first sheet.</div>
         ${productFilters(all)}
         <div id="ptb"></div>
       </div>`),
@@ -157,7 +157,7 @@ function editProduct(id) {
       <div class="fld"><label>Name</label><input id="fn" value="${escapeHtml(p.name)}"></div>
     </div>
     <div class="row u-mt6">
-      ${pickBox("fu", "Unit", p.unit || "PCS", unitChoices(), { blank: false, onchange: "unitHint()" })}
+      ${pickBox("fu", "Unit", p.unit || "PCS", unitChoices(), { blank: false, onchange: "unitHint()", show: UNITS.label })}
       <div class="fld"><label>Business</label><select id="fb" ${p.counted ? "disabled" : ""}>${Object.entries(
         appData.meta.businessNames,
       )
@@ -190,7 +190,7 @@ function editProduct(id) {
     </div>`);
   unitHint();
 }
-// Units offered in the form: the three main ones, then any other already in use.
+// Units offered in the form: pieces, kg, gram, box… (src/units.js), then any other already in use.
 function unitChoices() {
   const used = appData.products
     .map((p) => UNITS.normUnit(p.unit))
@@ -255,17 +255,13 @@ function dlTemplate() {
   const cols = [
     "code",
     "name",
-    "urdu_name",
     "category",
     "unit",
     "opening_stock",
-    "cost",
+    "purchase_price",
     "sale_price",
-    "trade_price",
     "low_alert",
     "expiry_req",
-    "is_service",
-    "business",
     ...appData.productFields.map((f) => f.name),
   ];
   const aoa = [
@@ -273,17 +269,13 @@ function dlTemplate() {
     ...bizRows(appData.products.filter((p) => p.active)).map((p) => [
       p.code,
       p.name,
-      p.nameUr || "",
       p.category || "",
       p.unit || "PCS",
       p.qty,
       p.avgCost,
       p.retail,
-      p.tp || 0,
       p.lowAlert != null ? p.lowAlert : "",
       p.expiryReq ? "Y" : "N",
-      p.isService ? "Y" : "N",
-      p.business === "khosa_traders" ? "KT" : "PM",
       ...appData.productFields.map((f) => (p.extra || {})[f.key] ?? ""),
     ]),
   ];
@@ -295,7 +287,7 @@ function dlTemplate() {
       XLSX_STYLED.fromAoa("Products", aoa, { plain: true }),
     ],
   });
-  saveFile("PetsMedic_Products_" + today() + ".xlsx", buf);
+  saveFile(`${bizName(bizF).replace(/ /g, "_")}_Products_${today()}` + ".xlsx", buf);
 }
 // Excel upload → dry-run preview (counts, errors, warnings) → import on confirmation.
 // kind: "importProducts" | "importParties"
@@ -316,8 +308,11 @@ function uploadXls(ev, kind = "importProducts") {
       );
       return;
     }
-    const pre = await call(kind, rows, { dryRun: true });
-    if (pre) showImportPreview(kind, f.name, rows, pre);
+    // the product template has no business column: its rows are for the business on screen
+    const named = rows.some((r) => Object.keys(r).some((k) => /^\s*business\s*$/i.test(k)));
+    const biz = kind === "importProducts" && !named ? bizF : null;
+    const pre = await call(kind, rows, { dryRun: true, defaultBusiness: biz || undefined });
+    if (pre) showImportPreview(kind, f.name, rows, pre, biz);
   };
   r.readAsArrayBuffer(f);
 }
@@ -455,16 +450,24 @@ ownerPages.Parties = (v) => {
         <div class="card">
           <div class="sb">
             <h3>${ptRemoved ? "Removed " + what : what === "customers" ? "Customers" : "Suppliers"} (${ptRemoved ? removed : all.length - removed})</h3>
-            <div class="flex wrap">${removed ? `<button class="btn sm sec" id="ptremoved" onclick="ptRemoved=!ptRemoved;render()">${ptRemoved ? "Back to the list" : `Removed (${removed})`}</button>` : ""}<button class="btn sm sec" onclick="dlPartyTemplate()">${icon("download")} Template</button><button class="btn sm sec" onclick="document.getElementById('pin2').click()">${icon("upload")} Upload Excel</button><button class="btn sm" id="ptnew" onclick="newParty()">${icon("plus-lg")} Add ${ptSub}</button><input type="file" id="pin2" accept=".xlsx,.xls,.csv" style="display:none" onchange="uploadXls(event,'importParties')"></div>
+            <div class="flex wrap">${ptSub === "customer" && !ptRemoved && window.PM_WEB && can("admin.whatsapp") ? `<button class="btn sm" id="ptbot" onclick="whatsappAutobot()">${icon("whatsapp")} WhatsApp autobot</button>` : ""}${removed ? `<button class="btn sm sec" id="ptremoved" onclick="ptRemoved=!ptRemoved;render()">${ptRemoved ? "Back to the list" : `Removed (${removed})`}</button>` : ""}<button class="btn sm sec" id="ptledgers" onclick="openLedgers(ptSub === 'customer' ? 'ar' : 'ap')">${icon("journal-text")} List and ledgers: print, PDF, Excel</button><button class="btn sm sec" onclick="dlPartyTemplate()">${icon("download")} Template</button><button class="btn sm sec" onclick="document.getElementById('pin2').click()">${icon("upload")} Upload Excel</button><button class="btn sm" id="ptnew" onclick="newParty()">${icon("plus-lg")} Add ${ptSub}</button><input type="file" id="pin2" accept=".xlsx,.xls,.csv" style="display:none" onchange="uploadXls(event,'importParties')"></div>
           </div>
           <details class="hint help"><summary>How the Excel template works</summary>The template has the same fields as the form: <b>name, type</b> (customer / supplier), <b>business</b> (PM / KT), phone, whatsapp (blank = phone), farm_name, address, notes, credit_limit, <b>opening_balance</b> (customer: owes us; supplier: we owe; negative = advance), and contact1_name / role / phone for other contacts. Khosa Traders customers need farm name, address and WhatsApp. Filled cells update an existing account; blank cells leave it as it is. Opening balances apply to new accounts only and are dated at the cut-off.</details>
-          <input id="ptsearch" type="search" class="u-mt8 u-mb8" placeholder="Search name, phone, address…" value="${escapeHtml(ptSearch)}" oninput="ptSearch=this.value;drawParties()">
+          <input id="ptsearch" type="search" class="u-mt8 u-mb8" placeholder="Search name, phone, address…" value="${escapeHtml(ptSearch)}" oninput="ptSearch=this.value;drawParties();drawOthers()">
+          ${what === "customers" && !ptRemoved ? `<div class="ldbar">${creditAllButtons()}</div>` : ""}
           <div id="ptb2"></div>
+          <div id="ptothers"></div>
         </div>
       </div>`),
   );
   drawParties();
+  otherAccounts(ptSub === "customer" ? "ar" : "ap");
+  // what an account owes in another branch's books shows on its row here too
+  if (awayFor !== shownBusiness()) loadAway(() => document.getElementById("ptb2") && drawParties());
 };
+/** This PC's balance and what the same account has in the other branches' books. */
+const wholeBalance = (p) =>
+  Math.round((p.balance + awayOf(p).reduce((a, r) => a + r.balance, 0)) * 100) / 100;
 function drawParties() {
   const words = ptSearch.trim().toLowerCase();
   const list = partiesOf(ptSub)
@@ -477,18 +480,26 @@ function drawParties() {
           .toLowerCase()
           .includes(words),
     );
-  const balance = (p) =>
-    p.balance > 0
-      ? `<span class="chip ${ptSub === "customer" ? "warn" : "danger"}">${formatNumber(p.balance)}</span>`
-      : p.balance < 0
-        ? `${formatNumber(p.balance)} <span class="chip warn">advance</span>`
-        : '<span class="chip ok">0</span>';
+  const balance = (p) => {
+    const n = wholeBalance(p);
+    const places = awayOf(p)
+      .map((r) => r.srcName)
+      .join(", ");
+    return (
+      (n > 0
+        ? `<span class="chip ${ptSub === "customer" ? "warn" : "danger"}">${formatNumber(n)}</span>`
+        : n < 0
+          ? `${formatNumber(n)} <span class="chip warn">advance</span>`
+          : '<span class="chip ok">0</span>') +
+      (places ? `<div class="muted u-fs11">${escapeHtml(places)}</div>` : "")
+    );
+  };
   const acts = (p) =>
     ptRemoved
       ? `<button type="button" class="btn sm sec" onclick="partyLedgerModal(${p.id})">${icon("card-list")} Statement</button>
          <button type="button" class="btn sm sec umedit" onclick="restoreParty(${p.id})">${icon("arrow-counterclockwise")} Put back</button>`
       : `${ptSub === "customer" && p.balance > 0 ? `<button type="button" class="btn sm sec" title="Ready reminder message" aria-label="Reminder" onclick="reminderModal('balance',${p.id})">${icon("chat-dots")}</button>` : ""}
-         <button type="button" class="btn sm sec" onclick="partyLedgerModal(${p.id})">${icon("card-list")} Statement</button>
+         <button type="button" class="btn sm sec" onclick="partyAccount(${p.id})">${icon("card-list")} Statement</button>
          <button type="button" class="btn sm sec" onclick="payParty(${p.id})">${icon("cash")} Payment</button>
          <button type="button" class="btn sm sec umedit" onclick="profileModal(${p.id})">${icon("pencil")} Edit</button>
          <button type="button" class="btn sm sec umdel" onclick="deleteParty(${p.id})">${icon("trash3")} Delete</button>`;
@@ -512,6 +523,42 @@ function drawParties() {
         </table>
       </div>`
     : `<div class="empty">${words ? "Nobody matches the search" : `No ${ptSub}s yet. Use Add ${ptSub}, or upload the Excel template.`}</div>`;
+}
+// Accounts kept in another branch's books: seen here, changed on that branch's own PC.
+let ptOthers = [];
+let ptOthersOpen = false; // folded until the arrow is pressed (owner, 2026-12-23)
+async function otherAccounts(side) {
+  ptOthers = [];
+  if (ptRemoved || !can("admin.sales")) return;
+  const seq = renderSeq;
+  const R = await call("balancesAsOf", { side, business: bizF || undefined, asOf: today() });
+  if (seq !== renderSeq || !R || !R.rows) return;
+  ptOthers = R.rows.filter((r) => !r.self);
+  drawOthers();
+}
+function drawOthers() {
+  const box = document.getElementById("ptothers");
+  if (!box) return;
+  const words = ptSearch.trim().toLowerCase();
+  const list = ptOthers
+    .filter((r) => [r.name, r.phone, r.whatsapp, r.address].join(" ").toLowerCase().includes(words))
+    .sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
+  if (!list.length) return box.replaceChildren();
+  const places = [...new Set(list.map((r) => r.srcName))].join(", ");
+  box.innerHTML = `<details class="ptfold"${ptOthersOpen ? " open" : ""} ontoggle="ptOthersOpen=this.open"><summary>${icon("shop")} From ${escapeHtml(places)} (${list.length}) ${icon("chevron-down")}</summary>
+    <div class="tablewrap"><table class="umtable" id="ptotable">
+      <thead><tr><th>Name</th><th>Phone</th><th>Branch</th><th class="n">Balance</th><th></th></tr></thead>
+      <tbody>${list
+        .map(
+          (r) => `<tr>
+            <td class="b"><button type="button" class="link agname" onclick="accountLedger('${escapeHtml(r.src)}',${r.party_id})">${escapeHtml(r.name)}</button></td>
+            <td data-l="Phone">${escapeHtml(r.phone || "")}</td>
+            <td data-l="Branch">${escapeHtml(r.srcName)}</td>
+            <td data-l="Balance" class="n b ${r.balance < 0 ? "neg" : ""}">${stNumber(r.balance)}</td>
+            <td><div class="umacts"><button type="button" class="btn sm sec" onclick="accountLedger('${escapeHtml(r.src)}',${r.party_id})">${icon("journal-text")} Ledger</button>${ptSub === "supplier" ? "" : `<button type="button" class="btn sm sec" onclick="customerDetail('${escapeHtml(r.src)}',${r.party_id})">${icon("person-lines-fill")} Detail</button>`}</div></td>
+          </tr>`,
+        )
+        .join("")}</tbody></table></div></details>`;
 }
 const newParty = () => profileModal(null, { type: ptSub, business: bizF });
 async function deleteParty(id) {
@@ -585,7 +632,7 @@ function payParty(id) {
   const dir = p.type === "supplier" ? "out" : "in";
   openModal(
     `<h3>Payment — ${escapeHtml(p.name)}</h3>
-      <p class="muted">Balance: ${formatNumber(p.balance)}</p>
+      <p class="muted">Balance: ${formatNumber(p.balance)}${awayText(p) ? ` · ${escapeHtml(awayText(p))}` : ""}</p>
       <div class="row">
         <div class="fld sm"><label>Amount</label><input id="ppa" type="number"></div>
         <div class="fld sm"><label>Method</label>${modeSelect("ppm", true)}

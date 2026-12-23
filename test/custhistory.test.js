@@ -261,3 +261,16 @@ test('old-books totals for a report: only up to the cut-off day, nothing when th
     null,
   );
 });
+
+test('bills loaded into the books are not counted again from Retail Plus: old lines stop at the cut-off', () => {
+  const file = historyFile();
+  const { db, ids } = books();
+  const oldBills = () =>
+    custHistory.purchases(db, file, { party_id: ids.ali }).lines.filter((l) => l.source === 'rp');
+  assert.ok(oldBills().some((l) => l.date === '2026-11-20'));
+  db.prepare(
+    "INSERT INTO settings (key, value) VALUES ('cutoff_date', '2026-10-31') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  ).run();
+  assert.deepEqual([...new Set(oldBills().map((l) => l.date))], ['2026-10-03']);
+  db.close();
+});

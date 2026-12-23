@@ -153,7 +153,7 @@ function rcvListHtml(biz) {
         <tbody>${list
           .map((r) => {
             const [label, cls] = RCV_STATUS[r.status];
-            return `<tr><td>#${r.id}<br><span class="muted">${escapeHtml(formatDate(r.date))} ${escapeHtml(r.time)}</span></td>
+            return `<tr><td class="u-nowrap">${escapeHtml(r.no)}<br><span class="muted">${escapeHtml(formatDate(r.date))} ${escapeHtml(r.time)}</span></td>
               <td>${escapeHtml(party(r.supplierId)?.name || "")}</td>
               <td>${escapeHtml(r.billNo)}${r.hasBill ? ` <button class="link" onclick="call('openStockBill',${r.id})" title="Photo of the bill">${icon("paperclip")}</button>` : ""}</td>
               <td class="u-fs12">${rcvItems(r)}${r.note ? `<br><span class="muted">${escapeHtml(r.note)}</span>` : ""}</td>
@@ -277,7 +277,7 @@ async function saveStockReceipt() {
   closeModal();
   rcvDraft = null;
   rcvBill = null;
-  toast(`✓ Delivery #${id} sent to the owner for approval`);
+  toast(`✓ Delivery ${newNo("stock_receipts", id)} sent to the owner for approval`);
   cSub = "stock";
   stkShow = "waiting";
   await refresh();

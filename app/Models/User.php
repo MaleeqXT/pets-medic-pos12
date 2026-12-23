@@ -31,6 +31,12 @@ class User extends Authenticatable implements OAuthenticatable
         static::creating(function (User $user): void {
             $user->pos_key ??= (string) Str::uuid();
         });
+        // A new password or a switched-off account ends "Remember me" on every device.
+        static::updating(function (User $user): void {
+            if ($user->isDirty(['password', 'active'])) {
+                $user->setRememberToken(Str::random(60));
+            }
+        });
     }
 
     /**

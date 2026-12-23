@@ -10,6 +10,7 @@
 const reports = require('./reports');
 const master = require('./master');
 const fullLedger = require('./fullledger');
+const branches = require('./branches');
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const isDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
@@ -33,7 +34,7 @@ const isOpeningRow = (r) =>
  * balancesAsOf(db, { side: 'ar'|'ap', business, asOf, historyPath })
  * → { asOf, cutoff, source: 'books'|'retailplus'|'none', message, rows, totals }
  * rows: every account of the side (zero and advance too), with contact details, the balance on
- * that day, ageing (these books only), last bill and last payment up to that day.
+ * that day, ageing and days unpaid (these books only), last bill and last payment up to that day.
  */
 function balancesAsOf(db, { side = 'ar', business, asOf, historyPath } = {}) {
   const day = isDay(asOf) ? asOf : new Date().toISOString().slice(0, 10);
@@ -89,6 +90,8 @@ function balancesAsOf(db, { side = 'ar', business, asOf, historyPath } = {}) {
       d31_60: a ? a.d31_60 : 0,
       d61_90: a ? a.d61_90 : 0,
       d90_plus: a ? a.d90_plus : 0,
+      // how long the oldest unpaid bill has been waiting; null = nothing owed
+      days: a && a.oldest && balance > 0 ? Math.max(0, a.daysOldest) : null,
       lastBill: lastOf('increase'),
       lastPaid: lastOf('decrease'),
       fromRetailPlus: before && old.length > 0,
@@ -157,4 +160,39 @@ function allStatements(db, { side = 'ar', business, from, to, historyPath } = {}
   return { from: f || '', to: t || '', parties: out };
 }
 
-module.exports = { balancesAsOf, allStatements };
+// The same two for this PC and every branch copy the person may see (owner, 2026-12-23: the clinic's
+// old credit customers did not show on another PC). Each row says whose books it is from.
+const fromBranch = (s, opts) => ({ ...opts, historyPath: s.self ? opts.historyPath : null });
+const tag = (s) => ({ src: s.info.code, srcName: s.info.name, self: !!s.self });
+function everyBranch(db, dir, opts = {}) {
+  return branches.withSources(db, dir, (sources) => {
+    const all = sources.map((s) => {
+      const R = balancesAsOf(s.db, fromBranch(s, opts));
+      return { ...R, rows: R.rows.map((r) => ({ ...r, ...tag(s) })) };
+    });
+    const used = all.filter((R) => R.rows.length);
+    const main = used[0] || all[0] || balancesAsOf(db, opts);
+    const sum = (k) => round2(used.reduce((a, R) => a + R.totals[k], 0));
+    return {
+      ...main,
+      rows: used.flatMap((R) => R.rows).sort((a, b) => a.name.localeCompare(b.name)),
+      totals: {
+        owed: sum('owed'),
+        advance: sum('advance'),
+        net: sum('net'),
+        accounts: sum('accounts'),
+      },
+    };
+  });
+}
+function everyStatement(db, dir, opts = {}) {
+  return branches.withSources(db, dir, (sources) => {
+    const all = sources.map((s) => {
+      const A = allStatements(s.db, fromBranch(s, opts));
+      return { ...A, parties: A.parties.map((p) => ({ ...p, ...tag(s) })) };
+    });
+    return { ...(all[0] || { from: '', to: '' }), parties: all.flatMap((A) => A.parties) };
+  });
+}
+
+module.exports = { balancesAsOf, allStatements, everyBranch, everyStatement, partiesOf };

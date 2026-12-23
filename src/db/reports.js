@@ -1,6 +1,7 @@
 // Read-only views over the ledger. Balances are always derived, never stored.
 
 const { round2 } = require('./ledger');
+const { docNo, docNumbers, docRef } = require('../docnumbers');
 
 function where({ business, from, to }) {
   const cond = [];
@@ -193,19 +194,6 @@ function partyBalances(db, { business } = {}) {
 
 // ---------- ledgers ----------
 
-const REF_LABEL = {
-  sales: 'Sale',
-  opd: 'OPD',
-  payments: 'Payment',
-  purchases: 'Purchase',
-  opening_entries: 'Opening balance',
-  sale_returns: 'Sale return',
-  purchase_returns: 'Purchase return',
-  expenses: 'Expense',
-  adjustments: 'Stock adjustment',
-  vouchers: 'Voucher',
-  stock_transfers: 'Branch transfer',
-};
 const endOf = (d) => (d && d.length === 10 ? d + ' 23:59:59.999' : d);
 
 /** Statement for one party: brought-forward balance, then every entry with a running balance.
@@ -235,6 +223,7 @@ function partyLedger(db, partyId, { from, to } = {}) {
         : 0),
   );
   const broughtForward = run;
+  const noOf = docNumbers(db);
   const out = rows.map((r) => {
     const amt = sign * (r.debit - r.credit);
     run = round2(run + amt);
@@ -242,7 +231,7 @@ function partyLedger(db, partyId, { from, to } = {}) {
       ledgerId: r.id,
       reverses: r.reversed_of,
       datetime: r.datetime,
-      ref: `${REF_LABEL[r.ref_table] || r.ref_table} #${r.ref_id}`,
+      ref: docRef(r.ref_table, noOf(r.ref_table, r.ref_id)),
       refTable: r.ref_table,
       refId: r.ref_id,
       note: r.note || '',
@@ -273,6 +262,7 @@ function productLedger(db, productId, { branch_id, from, to } = {}) {
         .get(productId, branch_id, from).q
     : 0;
   let run = bq;
+  const noOf = docNumbers(db);
   const rows = db
     .prepare(
       `SELECT * FROM stock_moves WHERE product_id = @id AND branch_id = @b ${from ? 'AND datetime >= @from' : ''} ${to ? 'AND datetime <= @to' : ''} ORDER BY datetime, id`,
@@ -282,7 +272,7 @@ function productLedger(db, productId, { branch_id, from, to } = {}) {
       run = Math.round((run + m.qty_delta) * 1e9) / 1e9;
       return {
         datetime: m.datetime,
-        ref: `${REF_LABEL[m.ref_table] || m.ref_table} #${m.ref_id}`,
+        ref: docRef(m.ref_table, noOf(m.ref_table, m.ref_id)),
         reversal: m.reversed_of != null,
         qtyIn: m.qty_delta > 0 ? m.qty_delta : 0,
         qtyOut: m.qty_delta < 0 ? -m.qty_delta : 0,
@@ -309,6 +299,7 @@ const normName = (s) =>
     .trim();
 
 function exceptions(db, { from, to, business, branch_id, cutoff } = {}) {
+  const noOf = docNumbers(db);
   const P = {
     from: from || '0000-01-01',
     to: endOf(to || '9999-12-31'),
@@ -486,7 +477,7 @@ function exceptions(db, { from, to, business, branch_id, cutoff } = {}) {
     ['opd', 'OPD', 'amount'],
     ['expenses', 'Expense', 'amount'],
     ['payments', 'Payment', 'amount'],
-    ['purchases', 'Purchase', 'total'],
+    ['purchases', 'Purchase order', 'total'],
     ['adjustments', 'Adjustment', 'qty_delta'],
     ['opening_entries', 'Opening', 'amount'],
     ['sale_returns', 'Sale return', 'total'],
@@ -502,7 +493,10 @@ function exceptions(db, { from, to, business, branch_id, cutoff } = {}) {
       .all(P)) {
       corr.push({
         when: r.when,
-        what: r.reversed_of != null ? `${label} #${r.reversed_of} reversed` : `${label} #${r.id}`,
+        what:
+          r.reversed_of != null
+            ? `${label} ${noOf(t, r.reversed_of)} reversed`
+            : `${label} ${noOf(t, r.id)}`,
         amount: r.amount,
         reason: r.note || '',
         user: r.user || '',
@@ -522,7 +516,7 @@ function exceptions(db, { from, to, business, branch_id, cutoff } = {}) {
     ['opd', 'OPD'],
     ['expenses', 'Expense'],
     ['payments', 'Payment'],
-    ['purchases', 'Purchase'],
+    ['purchases', 'Purchase order'],
     ['adjustments', 'Adjustment'],
   ]) {
     for (const r of db
@@ -533,7 +527,7 @@ function exceptions(db, { from, to, business, branch_id, cutoff } = {}) {
       )
       .all(P)) {
       late.push({
-        entry: `${label} #${r.id}`,
+        entry: `${label} ${noOf(t, r.id)}`,
         dated: r.dated,
         entered: r.entered,
         user: r.user || '',
@@ -548,7 +542,7 @@ function exceptions(db, { from, to, business, branch_id, cutoff } = {}) {
       )
       .all({ ...P, cutoff })) {
       late.push({
-        entry: `Opening ${r.kind} #${r.id} (${r.amount})`,
+        entry: `Opening ${r.kind} ${noOf('opening_entries', r.id)} (${r.amount})`,
         dated: cutoff,
         entered: r.entered,
         user: '',
@@ -752,6 +746,17 @@ function priceChanges(db, P, biz) {
 
 // Entries saved at a clock time earlier than one saved before them (5 minutes' grace).
 function clockJumps(db, P) {
+  // nearly always every entry was saved after the one before it: then there is nothing to look for
+  let newest = '';
+  let jumped = false;
+  for (const at of db.prepare('SELECT created_at FROM ledger ORDER BY id').pluck().iterate()) {
+    if (at < newest) {
+      jumped = true;
+      break;
+    }
+    newest = at;
+  }
+  if (!jumped) return [];
   return db
     .prepare(
       `SELECT ref_table || ' #' || ref_id AS entry, substr(created_at,1,16) AS "saved at",
@@ -783,12 +788,13 @@ const LATE_TABLES = [
   ['payments', 'Payment', 'amount'],
   ['vouchers', 'Voucher', 'amount'],
   ['sale_returns', 'Sale return', 'total'],
-  ['purchases', 'Purchase', 'total'],
+  ['purchases', 'Purchase order', 'total'],
   ['purchase_returns', 'Purchase return', 'total'],
   ['adjustments', 'Adjustment', 'qty_delta'],
   ['stock_transfers', 'Stock transfer', 'total'],
 ];
 function lateCorrections(db, branchId, day) {
+  const noOf = docNumbers(db);
   const out = [];
   for (const [t, label, amt] of LATE_TABLES) {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t)) continue;
@@ -801,7 +807,7 @@ function lateCorrections(db, branchId, day) {
       )
       .all(branchId, day, day))
       out.push({
-        entry: `${label} #${r.id}`,
+        entry: `${label} ${noOf(t, r.id)}`,
         dated: r.dated,
         amount: Math.abs(r.amount),
         reason: r.reason || '',
@@ -904,7 +910,8 @@ function dataHealth(db, branchId, today) {
 function periodSummary(db, { from, to, business } = {}) {
   const pl = profitAndLoss(db, { business, from, to });
   const P = { from, to: endOf(to), business: business || null };
-  const biz = (col) => `(@business IS NULL OR ${col} = @business)`;
+  // plain "= @business", so SQLite can use the index of the business
+  const biz = (col) => (business ? `${col} = @business` : '1 = 1');
   const one = (sql) => db.prepare(sql).get(P) || {};
 
   const pay = one(`SELECT
@@ -1062,7 +1069,7 @@ function ageing(db, { side = 'ar', business, asOf } = {}) {
 function bankReceipts(db, { from, to, business } = {}) {
   return db
     .prepare(
-      `SELECT p.id, substr(p.datetime, 1, 10) AS date, p.business, pa.name AS customer, pa.farm_name AS farm,
+      `SELECT p.id, p.branch_id, p.direction, substr(p.datetime, 1, 10) AS date, p.business, pa.name AS customer, pa.farm_name AS farm,
       p.amount, p.bank_ref AS ref, p.bank_account AS account, p.note, p.receipt_file IS NOT NULL AS photo, b.name AS branch
     FROM payments p JOIN parties pa ON pa.id = p.party_id LEFT JOIN branches b ON b.id = p.branch_id
     WHERE p.direction = 'in' AND p.payment_method = 'Bank' AND p.reversed_of IS NULL
@@ -1070,7 +1077,11 @@ function bankReceipts(db, { from, to, business } = {}) {
       AND p.datetime BETWEEN @from AND @to AND (@business IS NULL OR p.business = @business)
     ORDER BY p.datetime, p.id`,
     )
-    .all({ from: from || '0000-01-01', to: endOf(to || '9999-12-31'), business: business || null });
+    .all({ from: from || '0000-01-01', to: endOf(to || '9999-12-31'), business: business || null })
+    .map(({ branch_id, direction, ...r }) => ({
+      ...r,
+      no: docNo('payments', { id: r.id, branch_id, direction }),
+    }));
 }
 
 /**

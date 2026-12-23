@@ -169,6 +169,7 @@ async function evaluationModal(id) {
       <span class="muted u-fs11 help">Worked out from the ledger as at ${formatDate(E.today)}. Payments are set against the oldest unpaid amount first.</span>
       <div class="flex">
         <button class="btn sec" onclick='window.__x("Evaluation ${escapeHtml(safeName(E.party.name))}")'>${icon("download")} Excel</button>
+        <button class="btn sec" onclick='window.__p("Evaluation ${escapeHtml(safeName(E.party.name))}")'>${icon("filetype-pdf")} PDF</button>
         <button class="btn sec" onclick="partyLedgerModal(${E.party.id})">${icon("journal-text")} Ledger</button>
         ${!sup && bal > 0 ? `<button class="btn sec" onclick="reminderModal('balance',${E.party.id})">${icon("chat-dots")} Reminder</button>` : ""}
         <button class="btn sec" onclick="closeModal()">Close</button>
@@ -232,7 +233,7 @@ function drawAlerts() {
   const box = document.getElementById("allist");
   if (!box) return;
   if (!alertsReady()) {
-    box.innerHTML = '<div class="empty">Working out the alerts…</div>';
+    box.innerHTML = '<div class="empty waiting">Working out the alerts…</div>';
     return;
   }
   const A = ktAlerts;
@@ -325,7 +326,7 @@ function drawCollections() {
   const box = document.getElementById("collist");
   if (!box) return;
   if (!alertsReady()) {
-    box.innerHTML = '<div class="empty">Working out the list…</div>';
+    box.innerHTML = '<div class="empty waiting">Working out the list…</div>';
     return;
   }
   const A = ktAlerts,

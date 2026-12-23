@@ -31,7 +31,7 @@ test('the KT ledger and a letterhead page are drawn as print pages', () => {
   assert.ok(isPrintPage(kt));
   const ktPic = picturePage(kt);
   assert.match(ktPic, /padding:9mm 9mm 14mm/); // the PDF's @page margins
-  assert.ok(ktPic.includes('Opening Balance'));
+  assert.ok(ktPic.includes('Previous Balance'));
 
   const pad = letterhead.a4Page('pets_medic', { title: 'x', body: '<p>Hello</p>' });
   assert.ok(isPrintPage(pad));
@@ -48,9 +48,9 @@ test('picture buttons save the PDF page', () => {
   const fn = docs.slice(docs.indexOf('async function saveDocPicture'));
   assert.match(fn.slice(0, 300), /docPrintPage\(bodyHtml, name, biz\)/);
   const core = src('src/renderer/core.js');
-  assert.match(core, /async function statementPicture[\s\S]{0,200}call\("ledgerPicture"/);
+  assert.match(core, /async function statementPicture[\s\S]{0,120}saveLedger\("ledgerPicture"/);
   assert.match(src('src/renderer/counter.js'), /onclick="statementPicture\(/);
-  assert.match(src('src/main/ipc.js'), /db:ledgerPicture[\s\S]{0,200}savePicture\(statementHtml/);
+  assert.match(src('src/main/ipc.js'), /db:ledgerPicture[\s\S]{0,200}savePicture\(ledgerPageOf/);
   assert.match(src('src/main/preload.js'), /ledgerPicture: call\('db:ledgerPicture'\)/);
 });
 

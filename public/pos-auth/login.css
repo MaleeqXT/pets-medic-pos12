@@ -176,6 +176,25 @@ button {
   background: #eaf4ed;
 }
 
+.remember {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  margin: 14px 0 0;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.remember input {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  margin: 0;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+
 .submit {
   display: flex;
   align-items: center;

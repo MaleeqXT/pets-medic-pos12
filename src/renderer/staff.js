@@ -306,14 +306,14 @@ async function staffLedgerModal(id) {
 /* ---- salary sheet (owner) ---- */
 async function salarySheetView(box) {
   if (!stMonth) stMonth = today().slice(0, 7);
-  box.innerHTML = '<div class="empty">Working out the sheet…</div>';
+  waitText(box, '<div class="empty waiting">Working out the sheet…</div>');
   const seq = renderSeq;
   const sh = await call("salarySheet", { business: bizF, month: stMonth });
   if (seq !== renderSeq || !sh) return;
   window.__sheet = sh;
   box.innerHTML = `<div class="card">
       <div class="sb"><h3 class="u-m0">Salary sheet — ${escapeHtml(bizName(bizF))}</h3>
-        <label class="flex" style="gap:6px">Month <input id="stm" type="month" value="${escapeHtml(stMonth)}" onchange="stMonth=this.value||stMonth;render()" class="u-w-auto"></label></div>
+        <label class="flex" style="gap:6px">Month <input id="stm" type="month" value="${escapeHtml(stMonth)}" class="u-w-auto">${searchBtn("stMonth=document.getElementById('stm').value||stMonth;salarySheetView(this.closest('.card').parentElement)")}</label></div>
       <div class="hint help">For each person: the salary, minus any deduction, plus any bonus, is what they earn this month. An advance they owe is cut first (you can change the cut), and the rest is paid. The amount is booked as the month’s salary expense on the day it is paid. You can pay in parts.</div>
       ${
         sh.rows.length
@@ -398,9 +398,12 @@ async function activityView(box) {
               `<option value="${s.user_id}" ${String(s.user_id) === actUser ? "selected" : ""}>${escapeHtml(s.name)}</option>`,
           )
           .join("")}</select>
-        <button class="btn sm" onclick="actFrom=document.getElementById('acf').value;actTo=document.getElementById('act').value;actUser=document.getElementById('acu').value;render()">Show</button></div></div>
+        ${searchBtn("actFrom=document.getElementById('acf').value;actTo=document.getElementById('act').value;actUser=document.getElementById('acu').value;actRun()")}</div></div>
       <div class="hint help">Logins and wrong PINs, every entry (sales, payments, expenses, reversals, salaries), price and staff changes and collection notes. Kept as a record; nothing here can be changed.</div>
-      <div id="actlist"><div class="empty">Loading…</div></div></div>`;
+      <div id="actlist"><div class="empty waiting">Loading…</div></div></div>`;
+  return actRun();
+}
+async function actRun() {
   const seq = renderSeq;
   const list = await call("activity", { from: actFrom, to: actTo, user_id: actUser || undefined });
   if (seq !== renderSeq || !list) return;

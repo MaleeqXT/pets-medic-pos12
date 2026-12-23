@@ -21,7 +21,12 @@ where node >nul 2>nul || (
 
 rem Laravel only: the practice books are not started (POS_PRACTICE=false)
 set "POS_PRACTICE=false"
+rem WAMP switches a PHP debugging tool on; it makes signing in and the MySQL copy much slower
+set "XDEBUG_MODE=off"
 start "Pets Medic - sign-in (keep open)" /min "%PHP%" artisan serve --no-interaction --host=127.0.0.1 --port=8000
+
+rem WhatsApp autobot: looks every minute whether the set day has come, and sends what is waiting
+start "Pets Medic - WhatsApp (keep open)" /min "%PHP%" artisan schedule:work
 
 rem The real books, signed in through that Laravel
 set "POS_LARAVEL_URL=http://127.0.0.1:8000"
@@ -37,4 +42,5 @@ if %errorlevel%==75 (
 
 rem The books have stopped: stop the sign-in window too
 taskkill /fi "WINDOWTITLE eq Pets Medic - sign-in (keep open)*" /t /f >nul 2>nul
+taskkill /fi "WINDOWTITLE eq Pets Medic - WhatsApp (keep open)*" /t /f >nul 2>nul
 pause

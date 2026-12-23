@@ -4,6 +4,8 @@
 
 const fs = require('node:fs');
 const history = require('./history');
+const master = require('./master');
+const { docNumbers } = require('../docnumbers');
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const clean = (s) =>
@@ -15,6 +17,7 @@ const clean = (s) =>
 /** The lines of this customer's live bills (reversed bills left out) and returns (as minus lines). */
 function appLines(db, partyId, from, to) {
   const span = { id: partyId, from: `${from} 00:00:00`, to: `${to} 23:59:59.999` };
+  const noOf = docNumbers(db);
   const sold = db
     .prepare(
       `SELECT s.id AS bill, substr(s.datetime,1,10) AS date, s.payment_method AS method, s.is_credit,
@@ -32,6 +35,7 @@ function appLines(db, partyId, from, to) {
       kind: 'sale',
       table: 'sales',
       bill: r.bill,
+      no: noOf('sales', r.bill),
       date: r.date,
       method: r.is_credit ? 'Credit' : r.method,
       taken_by: '',
@@ -66,6 +70,7 @@ function appLines(db, partyId, from, to) {
       kind: 'return',
       table: 'sale_returns',
       bill: r.bill,
+      no: noOf('sale_returns', r.bill),
       date: r.date,
       method: r.method,
       taken_by: '',
@@ -121,8 +126,11 @@ function purchases(db, historyPath, opts = {}) {
       .all(party.business)
       .map((p) => [clean(p.name), p.unit || '']),
   );
+  // after the cut-off date the bills are in these books: reading them here too would double them
+  const cutoff = master.getCutoff(db);
+  const oldTo = cutoff && cutoff < to ? cutoff : to;
   const old = rp.id
-    ? history.query(historyPath, 'customerLines', { id: rp.id, from, to }).map((r) => ({
+    ? history.query(historyPath, 'customerLines', { id: rp.id, from, to: oldTo }).map((r) => ({
         source: 'rp',
         kind: r.amount < 0 ? 'return' : 'sale',
         table: null,
@@ -154,6 +162,7 @@ function purchases(db, historyPath, opts = {}) {
         kind: l.kind,
         table: l.table,
         bill: l.bill,
+        no: l.no,
         date: l.date,
         method: l.method,
         taken_by: l.taken_by,

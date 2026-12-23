@@ -210,3 +210,51 @@ test('parties: the template has every field of the New customer form, and the im
   assert.equal(count(db, 'ledger'), before, 'no balance change on re-upload');
   assert.ok(u.warnings.some((w) => /credit_limit "lots"/.test(w.msg)));
 });
+
+test('the short product template: purchase_price, one business, missing columns keep what is there', () => {
+  const { openDatabase } = require('../src/db/connection');
+  const master = require('../src/db/master');
+  const db = openDatabase(':memory:');
+  const ctx = { branch_id: 1, user_id: 1, datetime: '2026-12-01 10:00:00' };
+  master.saveProduct(db, ctx, {
+    code: 'A',
+    name: 'Old',
+    urdu_name: 'purana',
+    trade_price: 70,
+    is_service: true,
+    sale_price: 90,
+    business: 'pets_medic',
+  });
+  master.saveProduct(db, ctx, {
+    code: 'K',
+    name: 'Theirs',
+    sale_price: 10,
+    business: 'khosa_traders',
+  });
+  const r = master.importProducts(
+    db,
+    ctx,
+    [
+      { code: 'A', name: 'Old', unit: 'PCS', sale_price: 95 },
+      { code: 'K', name: 'Ours', unit: 'PCS', sale_price: 99 },
+      {
+        code: 'B',
+        name: 'New',
+        unit: 'boxes',
+        opening_stock: 4,
+        purchase_price: 50,
+        sale_price: 80,
+      },
+    ],
+    { defaultBusiness: 'pets_medic' },
+  );
+  assert.equal(r.openingValue, 200);
+  const row = (c) => db.prepare('SELECT * FROM products WHERE code = ?').get(c);
+  const a = row('A'),
+    b = row('B');
+  assert.deepEqual([a.urdu_name, a.trade_price, a.is_service, a.sale_price], ['purana', 70, 1, 95]);
+  assert.deepEqual([row('K').name, row('K').sale_price], ['Theirs', 10], 'the other business');
+  assert.equal(r.left, 1);
+  assert.deepEqual([b.unit, b.cost, b.business], ['BOX', 50, 'pets_medic']);
+  db.close();
+});

@@ -999,6 +999,44 @@ const MIGRATIONS = [
   (db) => {
     db.exec("ALTER TABLE products ADD COLUMN extra TEXT NOT NULL DEFAULT '{}'");
   },
+  // v20: Khosa Traders deliveries (src/db/deliveries.js). Paperwork, no money: an invoice given to a
+  // delivery boy, and each step he takes as a row with its own time. Locked like every record.
+  (db) => {
+    const lock = (t) => `
+      CREATE TRIGGER ${t}_no_update BEFORE UPDATE ON ${t}
+      BEGIN SELECT RAISE(ABORT, '${t} is a record: it cannot change'); END;
+      CREATE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t}
+      BEGIN SELECT RAISE(ABORT, '${t} is a record: it cannot change'); END;`;
+    db.exec(`
+      CREATE TABLE deliveries (
+        id         INTEGER PRIMARY KEY,
+        datetime   TEXT NOT NULL,
+        branch_id  INTEGER NOT NULL REFERENCES branches(id),
+        user_id    INTEGER REFERENCES users(id),
+        business   TEXT NOT NULL CHECK (business = 'khosa_traders'),
+        sale_id    INTEGER NOT NULL REFERENCES sales(id),
+        rider_key  TEXT NOT NULL,
+        rider      TEXT NOT NULL,
+        customer   TEXT NOT NULL,
+        phone      TEXT,
+        address    TEXT NOT NULL,
+        message    TEXT
+      );
+      CREATE INDEX deliveries_sale ON deliveries (sale_id);
+      CREATE INDEX deliveries_rider ON deliveries (rider_key);
+      CREATE TABLE delivery_events (
+        id          INTEGER PRIMARY KEY,
+        delivery_id INTEGER NOT NULL REFERENCES deliveries(id),
+        datetime    TEXT NOT NULL,
+        status      TEXT NOT NULL CHECK (status IN ('packed', 'delivered', 'cancelled')),
+        user_id     INTEGER REFERENCES users(id),
+        note        TEXT,
+        UNIQUE (delivery_id, status)
+      );
+      ${lock('deliveries')}
+      ${lock('delivery_events')}
+    `);
+  },
 ];
 
 module.exports = { MIGRATIONS, APPEND_ONLY, hashPin };

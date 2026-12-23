@@ -7,9 +7,12 @@ const REPORT_SUB = {
   sales: [
     ["s", "Sales", ["insights", "sales", "company", "opd"]],
     ["c", "Customers", ["custhist", "alerts"]],
-    ["o", "Money owed", ["ageing", "payplan", "bank"]],
+    ["o", "Suppliers", ["ageing", "ledgers", "payplan", "bank"]],
   ],
 };
+// Off the menu (owner, 2026-12-23): no button for these. The code stays; List and ledgers still opens
+// from Customers & suppliers.
+const REPORT_OFF_MENU = ["ledgers", "payplan", "bank"];
 ownerPages.Reports = (v) => {
   const g0 = REPORT_GROUPS.find((x) => x[2].some((t) => t[0] === rTab)) || REPORT_GROUPS[0];
   const mine = g0[2].filter((t) => !t[2] || t[2] === bizF); // this business's reports
@@ -18,7 +21,7 @@ ownerPages.Reports = (v) => {
     .map(([k, l, keys]) => [k, l, mine.filter((t) => keys.includes(t[0]))])
     .filter((x) => x[2].length);
   const sub = subs.find((x) => x[2].some((t) => t[0] === rTab));
-  const tabs = sub ? sub[2] : mine;
+  const tabs = (sub ? sub[2] : mine).filter((t) => !REPORT_OFF_MENU.includes(t[0]));
   v.appendChild(
     makeElement(
       `<div>
@@ -77,7 +80,6 @@ const REPORT_GROUPS = [
     "Daily",
     [
       ["dayend", "Day-end"],
-      ["vouchers", "Vouchers"],
       ["exc", "Exceptions"],
     ],
   ],
@@ -90,7 +92,8 @@ const REPORT_GROUPS = [
       ["custhist", "Customer history"],
       ["company", "By company", "khosa_traders"],
       ["opd", "OPD / service", "pets_medic"],
-      ["ageing", "Who owes / we owe"],
+      ["ageing", "Suppliers"],
+      ["ledgers", "List and ledgers"],
       ["alerts", "Collections"],
       ["payplan", "Supplier payment plan"],
       ["bank", "Bank receipts"],
@@ -117,7 +120,7 @@ reportPages.alerts = (box) => {
   ownerPages.Alerts(box);
 };
 /* ---- One period bar for every report (owner 2026-12-09: same layout on every page) ----
-   From / To / Show, then quick periods. The period chosen is remembered while the app is open,
+   From / To / Search, then quick periods. The period chosen is remembered while the app is open,
    so moving from Sales to Profit & loss keeps the same dates. `range` keeps the ids each report
    reads, so the reports themselves did not change. dayBar is the same idea for one-day pages. */
 let PBAR = null; // { from, to } last chosen
@@ -148,15 +151,14 @@ const pbIs = (k, from, to) => {
   const d = pbDates(k);
   return d.from === from && d.to === to;
 };
-// o.from / o.to: this report's own starting dates when no period has been chosen yet;
-// o.go: the button's word (default Show)
+// o.from / o.to: this report's own starting dates when no period has been chosen yet
 const range = (idF, idT, fn, o = {}) => {
   const from = PBAR?.from || o.from || monthStart(),
     to = PBAR?.to || o.to || today();
   return `<div class="pbar" data-f="${idF}" data-t="${idT}" data-fn="${fn}">
-      <div class="fld sm"><label>From</label><input id="${idF}" type="date" value="${from}" onkeydown="if(event.key==='Enter')pbGo(this)"></div>
-      <div class="fld sm"><label>To</label><input id="${idT}" type="date" value="${to}" onkeydown="if(event.key==='Enter')pbGo(this)"></div>
-      <button class="btn sm" onclick="pbGo(this)">${o.go || "Show"}</button>
+      <div class="fld sm"><label>From</label><input id="${idF}" type="date" value="${from}"></div>
+      <div class="fld sm"><label>To</label><input id="${idT}" type="date" value="${to}"></div>
+      ${searchBtn("pbGo(this)")}
       <div class="pquick" role="group" aria-label="Quick periods">${PB_QUICK.map(([k, l]) => `<button class="${pbIs(k, from, to) ? "on" : ""}" data-q="${k}" onclick="pbQuick(this,'${k}')">${l}</button>`).join("")}</div>
     </div>`;
 };
@@ -199,17 +201,17 @@ function pbQuick(elm, k) {
   pbGo(elm);
 }
 // One day: Day before · date · Day after · Today (same as Day book).
-// The date stepper: ‹ date › in one box, then Today. `go(n)` is the JavaScript each button runs with
+// The date stepper: ‹ date › in one box, Search, then Today. `go(n)` is the JavaScript each button runs with
 // n = -1 (day before), 1 (day after), 0 (date typed) or null (today). Shared with the Day book.
 const dateStepper = (inputAttrs, go, label = "") =>
   `<div class="dstepw">${label ? `<span class="dslab">${label}</span>` : ""}<div class="dstepr"><div class="dstep">
       <button type="button" class="dsb" title="Day before" aria-label="Day before" onclick="${go(-1)}">${icon("chevron-left")}</button>
       <input type="date" ${inputAttrs} max="${today()}" aria-label="${label || "Date"}">
       <button type="button" class="dsb" title="Day after" aria-label="Day after" onclick="${go(1)}">${icon("chevron-right")}</button>
-    </div><button type="button" class="btn sec sm dtoday" onclick="${go(null)}">Today</button></div></div>`;
+    </div>${searchBtn(go(0))}<button type="button" class="btn sec sm dtoday" onclick="${go(null)}">Today</button></div></div>`;
 const dayBar = (id, fn, label = "Date", date = today()) =>
   `<div class="pbar day" data-d="${id}" data-fn="${fn}">
-      ${dateStepper(`id="${id}" value="${date > today() ? today() : date}" onchange="pbDay(this,0)"`, (n) => `pbDay(this,${n})`, label)}
+      ${dateStepper(`id="${id}" value="${date > today() ? today() : date}"`, (n) => `pbDay(this,${n})`, label)}
     </div>`;
 function pbDay(elm, n) {
   const b = elm.closest(".pbar"),
@@ -224,17 +226,6 @@ function pbDay(elm, n) {
   inp.value = d;
   window[b.dataset.fn]();
 }
-function dayRangeWatch(box, id) {
-  const out = box.querySelector("#" + id);
-  for (const input of box.querySelectorAll('input[type="date"]')) {
-    input.required = true;
-    input.oninput = () => {
-      out.request = null;
-      out.innerHTML = '<p class="muted">Apply the dates to update this report.</p>';
-    };
-  }
-}
-
 // Returns (owner, 2026-12-20): what customers brought back, from which day's sale, and the money
 // given back. Every branch, from drill.returnsList.
 let rtBranch = "";
@@ -313,7 +304,7 @@ window.returnsRun = async () => {
       r.reversed ? 0 : stNumber(r.total),
       pay(r.method),
       r.note + (r.reversed ? " (this return was reversed)" : ""),
-      `Return #${r.id}`,
+      r.no,
     ]),
     `${stSub()} · ${formatDate(from)} to ${formatDate(to)}`,
   );
@@ -357,8 +348,9 @@ reportPages.dayend = (box) => {
   const d = shown > today() ? today() : shown;
   box.innerHTML = `<div class="card">
       <div class="pbar day" data-d="de" data-fn="deRun">
-        ${dateStepper(`id="de" value="${d}" onchange="pbDay(this,0)"`, (n) => `pbDay(this,${n})`, "Date")}
+        ${dateStepper(`id="de" value="${d}"`, (n) => `pbDay(this,${n})`, "Date")}
         <label class="fld"${hasBranches() ? "" : " hidden"}>Branch<select id="deBr" onchange="deBranch=this.value;deRun()"><option value="">All branches</option></select></label>
+        <div class="flex dayact"><span id="deday" class="flex"></span><button class="btn sm" id="deperiod" onclick="counterReportModal()" title="Any dates, every branch, as PDF or Excel">${icon("file-earmark-bar-graph")} Period report</button></div>
       </div>
       <div id="deo"></div>
     </div>`;
@@ -367,11 +359,20 @@ reportPages.dayend = (box) => {
 const deSum = (list, f) => list.reduce((a, x) => a + (Number(x[f]) || 0), 0);
 window.deRun = async () => {
   const d = document.getElementById("de").value;
-  const all = (await call("dayEnd", { day: d, business: bizF || undefined })) || [];
+  const [days, credit] = await Promise.all([
+    call("dayEnd", { day: d, business: bizF || undefined }),
+    loadCredit(d, true),
+  ]);
+  const all = days || [];
   const out = document.getElementById("deo"),
     sel = document.getElementById("deBr");
   if (!out || !sel || document.getElementById("de").value !== d) return; // left the page, or a newer day
   if (!hasBranches() || !all.some((b) => b.src === deBranch)) deBranch = "";
+  // this PC's day: the counter shows only today, so an earlier day is reopened here
+  document.getElementById("deday").innerHTML =
+    isDayClosed(d) && !headOffice()
+      ? `<span class="chip">${icon("lock")} Day closed</span><button class="btn sm sec" onclick="reopenDayModal('${d}')">Reopen day</button>`
+      : "";
   sel.innerHTML =
     `<option value="">All branches (${all.length})</option>` +
     all
@@ -434,6 +435,17 @@ window.deRun = async () => {
     ].map(([label, value]) => [label, stNumber(value)]),
     d + " · " + where + " · " + stSub(),
   );
+  // the credit customers of the branch shown, at the foot of the page, the PDF and the Excel
+  const owing =
+    credit && deBranch
+      ? { ...credit, rows: credit.rows.filter((x) => x.src === deBranch) }
+      : credit;
+  _reportData["Day-end"].credit = owing;
+  const sold = soldRows(
+    list.flatMap((b) => (b.products || []).map((x) => ({ ...x, branch: many ? b.srcName : "" }))),
+  );
+  _reportData["Day-end"].sold = sold;
+  _reportData["Day-end"].period = `${where} · ${formatDate(d)}`;
   const brTable = many
     ? `<div class="card">
         <h3>Branch by branch</h3>
@@ -492,6 +504,7 @@ window.deRun = async () => {
         )
         .join("")}</div>
       ${brTable}
+      <div class="card" id="desold">${soldHtml(sold, stNumber)}</div>
       <div class="card">
         <h3>Sales and OPD by payment method</h3>
         <table>
@@ -520,7 +533,7 @@ window.deRun = async () => {
         <tbody>${rs
           .map(
             (s) =>
-              `<tr${revStyle(s)}><td>${brTag(s)}<span class="muted">${explainLink(xpEntryView({ src: s._src, table: s.table, id: s.id }), escapeHtml((s.isReturn ? "Return #" : "Bill #") + s.id))}</span> ${escapeHtml(s.customer || "Walk-in")} <span class="muted">${escapeHtml(s.mop || "")}</span>${s.isReversal || s.isReturn ? " — " + escapeHtml(s.note) : ""}${s.returned ? `<div class="retmark">${icon("arrow-return-left")} ${escapeHtml(s.returned)}</div>` : ""}</td><td class="n">${stNumber(s.total)}</td>
+              `<tr${revStyle(s)}><td>${brTag(s)}<span class="muted">${explainLink(xpEntryView({ src: s._src, table: s.table, id: s.id }), escapeHtml(s.no))}</span> ${escapeHtml(s.customer || "Walk-in")} <span class="muted">${escapeHtml(s.mop || "")}</span>${s.isReversal || s.isReturn ? " — " + escapeHtml(s.note) : ""}${s.returned ? `<div class="retmark">${icon("arrow-return-left")} ${escapeHtml(s.returned)}</div>` : ""}</td><td class="n">${stNumber(s.total)}</td>
       </tr>`,
           )
           .join("")}</tbody>
@@ -535,7 +548,7 @@ window.deRun = async () => {
         <tbody>${ov
           .map(
             (o) =>
-              `<tr${revStyle(o)}><td>${brTag(o)}${explainLink(xpEntryView({ src: o._src, table: "opd", id: o.id }), escapeHtml(o.patient || "walk-in"))} <span class="muted">${escapeHtml(o.doctor)}</span></td><td class="n">${stNumber(o.total)}</td>
+              `<tr${revStyle(o)}><td>${brTag(o)}${explainLink(xpEntryView({ src: o._src, table: "opd", id: o.id }), escapeHtml(o.patient || "walk-in"))} <span class="muted">${escapeHtml(o.no)} ${escapeHtml(o.doctor)}</span></td><td class="n">${stNumber(o.total)}</td>
       </tr>`,
           )
           .join("")}</tbody>
@@ -551,14 +564,16 @@ window.deRun = async () => {
         <tbody>${ex
           .map(
             (e) =>
-              `<tr${revStyle(e)}><td>${brTag(e)}${explainLink(xpEntryView({ src: e._src, table: "expenses", id: e.id }), escapeHtml(e.note || e.cat))} <span class="muted">${escapeHtml(e.cat)}</span></td><td class="n">${stNumber(e.amount)}</td>
+              `<tr${revStyle(e)}><td>${brTag(e)}${explainLink(xpEntryView({ src: e._src, table: "expenses", id: e.id }), escapeHtml(e.note || e.cat))} <span class="muted">${escapeHtml(e.no)} ${escapeHtml(e.cat)}</span></td><td class="n">${stNumber(e.amount)}</td>
       </tr>`,
           )
           .join("")}</tbody>
       </table>`
             : '<div class="empty">None</div>'
         }
-      </div>`;
+      </div>
+      ${owing ? `<div class="card" id="decredit"></div>` : ""}`;
+  creditPanel(document.getElementById("decredit"), owing, deBranch);
 };
 
 // Day-close counts for one day: what staff counted vs what the books expected (one drawer for both businesses).
@@ -760,11 +775,11 @@ function trendCard(box) {
   box.innerHTML = `<div class="card">
       <h3>${icon("bar-chart")} Month by month</h3>
       <div class="row">
-        <div class="fld sm"><label>Up to</label><input id="trt" type="date" required max="${today()}" value="${trendDate || today()}" onchange="trendRun()"></div>
+        <div class="fld sm"><label>Up to</label><input id="trt" type="date" required max="${today()}" value="${trendDate || today()}"></div>
         <div class="fld xs"><label>Months</label><input id="trn" type="number" required value="${trendMonths}" onkeydown="if(event.key==='Enter')trendRun()" min="2" max="36"></div>
         <div class="fld" style="flex:0 0 auto"><label>&nbsp;</label><label class="flex u-fs12"><input type="checkbox" id="trh" ${trendHistory ? "checked" : ""} onchange="trendRun()" class="u-w-auto"> include Retail Plus history</label>
         </div>
-        <div class="fld xs u-self-end"><button class="btn sm" onclick="trendRun()">Show</button>
+        <div class="fld xs u-self-end">${searchBtn("trendRun()")}
         </div>
       </div>
       <div id="tro"></div>
@@ -784,11 +799,11 @@ window.trendRun = async () => {
   const to = (trendDate = date.value),
     months = (trendMonths = +count.value);
   trendHistory = document.getElementById("trh").checked;
-  output.textContent = "Loading monthly totals…";
+  waitText(output, '<span class="waiting">Loading monthly totals…</span>');
   const res = await call("monthly", { to, months, business: bizF || undefined });
   if (!output.isConnected || output.request !== request) return;
   if (!res) {
-    output.textContent = "Could not load totals. Press Show to retry.";
+    output.textContent = "Could not load totals. Press Search to retry.";
     return;
   }
   const history = new Map(
@@ -895,7 +910,6 @@ reportPages.vouchers = (box) => {
       </div>
       <div id="vo"></div>
     </div>`;
-  dayRangeWatch(box, "vo");
   vouRun();
 };
 window.vouRun = () => {
@@ -922,7 +936,10 @@ window.vouRun = () => {
         x.note
       : voucherText(x);
   const filtered = list.filter((x) =>
-    [VOUCHER_LABEL[x.kind], "#" + x.id, x.user, detail(x)].join(" ").toLowerCase().includes(query),
+    [VOUCHER_LABEL[x.kind], "#" + x.id, x.no, x.user, detail(x)]
+      .join(" ")
+      .toLowerCase()
+      .includes(query),
   );
   stReport(
     "Vouchers",
@@ -951,7 +968,7 @@ window.vouRun = () => {
       .map(
         (
           x,
-        ) => `<tr${revStyle(x)}><td>${escapeHtml(formatDate(x.date))} ${escapeHtml(x.time)}</td><td>${xpRec("vouchers", x.id, escapeHtml(VOUCHER_LABEL[x.kind] + " #" + x.id))}</td><td class="muted">${escapeHtml(bizName(x.business))}</td><td class="u-fs12">${escapeHtml(detail(x))}</td><td class="n">${stNumber(x.amount)}</td><td class="muted">${escapeHtml(x.user)}</td>
+        ) => `<tr${revStyle(x)}><td>${escapeHtml(formatDate(x.date))} ${escapeHtml(x.time)}</td><td>${xpRec("vouchers", x.id, escapeHtml(VOUCHER_LABEL[x.kind] + " " + x.no))}</td><td class="muted">${escapeHtml(bizName(x.business))}</td><td class="u-fs12">${escapeHtml(detail(x))}</td><td class="n">${stNumber(x.amount)}</td><td class="muted">${escapeHtml(x.user)}</td>
       <td class="u-nowrap">${revCell("vouchers", x, VOUCHER_LABEL[x.kind])} ${x.kind === "journal" ? "" : printLink("vouchers", x)}</td>
           </tr>`,
       )
@@ -1147,7 +1164,7 @@ reportPages.history = (box) => {
         <div class="fld sm"><label>From</label><input id="hf" type="date" value="${escapeHtml(h.lastSale ? h.lastSale.slice(0, 8) + "01" : monthStart())}"></div>
         <div class="fld sm"><label>To</label><input id="hto" type="date" value="${escapeHtml(h.lastSale || today())}"></div>
         <div class="fld"><label>Bill no. or customer</label><input id="hs"></div>
-        <div class="fld xs u-self-end"><button class="btn sm" onclick="histSales()">Find</button>
+        <div class="fld xs u-self-end">${searchBtn("histSales()")}
         </div>
       </div>
       <div id="hr"></div>`;
@@ -1338,6 +1355,7 @@ window.salesRun = () => {
       [
         entryTag(s),
         "#" + s.id,
+        s.isReturn ? s.returnNo : "",
         custName(s.customerId),
         s.note,
         ...s.lines.map((l) => prod(l.productId)).flatMap((p) => [p?.code, p?.name]),
@@ -1473,9 +1491,10 @@ window.opdRun = () => {
   });
   stReport(
     "OPD",
-    ["Date", "Patient", "Doctor", "Services", "Pay", "Total"],
+    ["Date", "Number", "Patient", "Doctor", "Services", "Pay", "Total"],
     list.map((o) => [
       o.date,
+      o.no,
       o.patientName || "walk-in",
       o.doctor,
       [...o.services.map((s) => s.name), ...(o.products.length ? ["Medicines"] : [])].join(" + "),
@@ -1513,7 +1532,7 @@ window.opdRun = () => {
                 .map(
                   (
                     o,
-                  ) => `<tr${revStyle(o)}><td>${xpDay(o.date, formatDate(o.date))}</td><td>${xpRec("opd", o.id, escapeHtml(o.patientName || "walk-in"))}</td><td>${escapeHtml(o.doctor)}</td><td>${escapeHtml(o.services.map((s) => s.name).join(" + "))}${o.products.length ? " + medicines" : ""}</td><td>${o.isReversal ? '<span class="chip danger">reversal</span>' : escapeHtml(o.mop)}</td><td class="n">${stNumber(opdTotal(o))}</td>
+                  ) => `<tr${revStyle(o)}><td>${xpDay(o.date, formatDate(o.date))}</td><td>${xpRec("opd", o.id, escapeHtml(o.patientName || "walk-in"))} <span class="muted u-fs11">${escapeHtml(o.no)}</span></td><td>${escapeHtml(o.doctor)}</td><td>${escapeHtml(o.services.map((s) => s.name).join(" + "))}${o.products.length ? " + medicines" : ""}</td><td>${o.isReversal ? '<span class="chip danger">reversal</span>' : escapeHtml(o.mop)}</td><td class="n">${stNumber(opdTotal(o))}</td>
       </tr>`,
                 )
                 .join("") || '<tr><td colspan=6 class="empty">none</td></tr>'
@@ -1529,7 +1548,7 @@ function cashBookCard(box) {
   box.innerHTML = `<div class="card">${range("kf2", "kt2", "cashRun")}
     <div class="row u-mt6"><div class="fld sm"><label for="km">Method</label>
       <select id="km" disabled onchange="cashDraw()"><option value="">All</option></select>
-    </div><span class="muted">${escapeHtml(appData.meta.branch)} · Ledger order</span></div>
+    </div><span class="muted">${escapeHtml(placeName())} · Ledger order</span></div>
     <div id="ko"></div></div>`;
   cashRun();
 }
@@ -1539,7 +1558,7 @@ window.cashRun = async () => {
   const out = document.getElementById("ko"),
     sel = document.getElementById("km");
   sel.disabled = true;
-  const data = await stRead("ko", "dayBook", { view: "cash", from, to });
+  const data = await stRead("ko", "dayBook", { view: "cash", from, to, business: bizF });
   if (!data) return;
   if (!data.rows || !data.opening) {
     out.textContent = "Cash book unavailable. Update the server and refresh.";
@@ -1641,14 +1660,14 @@ window.tpmRun = (f, t, outId, a) => {
     "Monthly T.P.M",
     ["Head", "Amount"],
     rows,
-    appData.meta.branch + "   " + f + " to " + t + (bizF ? "   " + bizName(bizF) : ""),
+    placeName() + "   " + f + " to " + t + (bizF ? "   " + bizName(bizF) : ""),
   );
   const out = document.getElementById(outId);
   if (!out) return;
   out.innerHTML =
     expBar("Monthly T.P.M") +
     `<div class="card">
-        <h3>${escapeHtml(appData.meta.branch)} — T.P.M summary · ${formatDate(f)} to ${formatDate(t)}</h3>
+        <h3>${escapeHtml(placeName())} — T.P.M summary · ${formatDate(f)} to ${formatDate(t)}</h3>
         <table>
           <tbody>${rows
             .map(
@@ -1668,7 +1687,6 @@ reportPages.exc = (box) => {
       <div id="xo"></div>
     </div>
     <div id="xdh"></div>`;
-  dayRangeWatch(box, "xo");
   excRun();
   loadDayHealth();
 };
@@ -1687,13 +1705,14 @@ function dayCheckOpen(id) {
 }
 const prettyKey = (k) => k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 const cellVal = (v) => (typeof v === "number" ? stNumber(v, 6) : escapeHtml(v ?? ""));
+const EXC_ROWS = 100; // drawn per check; thousands of rows made the page slow (Excel has them all)
 window.excRun = async () => {
   const f = document.getElementById("xf").value,
     t = document.getElementById("xt").value;
   const output = document.getElementById("xo");
   const request = Symbol();
   output.request = request;
-  output.innerHTML = '<p class="muted">Checking entries…</p>';
+  waitText(output, '<p class="muted waiting">Checking entries…</p>');
   const list = await call("exceptions", { from: f, to: t, business: bizF || undefined });
   if (!output.isConnected || output.request !== request) return;
   if (!list) {
@@ -1734,9 +1753,16 @@ window.excRun = async () => {
                 <thead>
                   <tr>${cols.map((c) => `<th${typeof x.rows[0][c] === "number" ? ' class="n"' : ""}>${escapeHtml(prettyKey(c))}</th>`).join("")}</tr>
                 </thead>
-                <tbody>${x.rows.map((r) => `<tr>${cols.map((c) => `<td${typeof r[c] === "number" ? ' class="n"' : ""}>${cellVal(r[c])}</td>`).join("")}</tr>`).join("")}</tbody>
+                <tbody>${x.rows
+                  .slice(0, EXC_ROWS)
+                  .map(
+                    (r) =>
+                      `<tr>${cols.map((c) => `<td${typeof r[c] === "number" ? ' class="n"' : ""}>${cellVal(r[c])}</td>`).join("")}</tr>`,
+                  )
+                  .join("")}</tbody>
               </table>
             </div>
+            ${x.rows.length > EXC_ROWS ? `<p class="muted u-fs11">The first ${EXC_ROWS} of ${x.rows.length}. Excel has every row.</p>` : ""}
           </div>`;
       })
       .join("") +
@@ -1771,11 +1797,11 @@ async function productLedgerModal(id, from = "", to = "") {
     `${L.product.code}   ${from || "start"} to ${to || today()}   On hand ${stNumber(L.balance, 9)}`,
   );
   openModal(`<h3>Stock card — ${escapeHtml(L.product.name)}</h3>
-    <p class="muted u-fs12">${escapeHtml(L.product.code)} · ${escapeHtml(L.product.unit || "")} · current average cost ${stNumber(L.product.cost)} · ${escapeHtml(appData.meta.branch)}</p>
+    <p class="muted u-fs12">${escapeHtml(L.product.code)} · ${escapeHtml(L.product.unit || "")} · current average cost ${stNumber(L.product.cost)} · ${escapeHtml(placeName())}</p>
     <div class="row">
       <div class="fld sm"><label>From</label><input id="slf" type="date" value="${from}"></div>
       <div class="fld sm"><label>To</label><input id="slt" type="date" value="${to}"></div>
-      <div class="fld xs u-self-end"><button class="btn sm" onclick="productLedgerModal(${id},document.getElementById('slf').value,document.getElementById('slt').value)">Show</button>
+      <div class="fld xs u-self-end">${searchBtn(`productLedgerModal(${id},document.getElementById('slf').value,document.getElementById('slt').value)`)}
       </div>
       <div class="fld u-self-end">${expBar("Stock card " + safeName(L.product.name))}</div>
     </div>
@@ -1829,42 +1855,57 @@ const AG_BUCKETS = [
 ];
 const agWords = () =>
   ageSide === "ar"
-    ? { who: "Customer", whose: "Customer balances", up: "Billed", down: "Received" }
-    : { who: "Supplier", whose: "Supplier balances", up: "Bought", down: "Paid" };
-reportPages.ageing = async (box) => {
+    ? {
+        who: "Customer",
+        whose: "Customer balances",
+        up: "Billed",
+        down: "Received",
+        last: "Last bill",
+      }
+    : { who: "Supplier", whose: "Supplier balances", up: "Bought", down: "Paid", last: "Last PO" };
+function agPick(day) {
+  if (!day) return document.getElementById("agd").reportValidity();
+  agDate = day > today() ? today() : day;
+  document.getElementById("agd").value = agDate;
+  document
+    .querySelectorAll("#agbar [data-day]")
+    .forEach((b) => b.classList.toggle("on", b.dataset.day === agDate));
+  return agRun();
+}
+/** The date and the balances under it: Suppliers, and Customers when nobody is chosen (chList). */
+function agBar() {
   if (!agDate || agDate > today()) agDate = today();
-  box.innerHTML = `<div class="card"><div class="sb"><div class="pills" id="ags">${[
-    ["ar", "Customers owe us"],
-    ["ap", "We owe suppliers"],
-  ]
-    .map((t) => `<button data-k="${t[0]}" class="${ageSide === t[0] ? "on" : ""}">${t[1]}</button>`)
-    .join(
-      "",
-    )}</div><button class="btn" id="agnew" onclick="profileModal(null, { type: ageSide === 'ar' ? 'customer' : 'supplier', business: bizF })">${icon("plus-lg")} Add ${ageSide === "ar" ? "customer" : "supplier"}</button></div>
-    <div class="pbar day" id="agbar">
-      <div class="fld sm"><label>Balances as on</label><input id="agd" type="date" value="${agDate}" max="${today()}" onchange="if(this.value){agDate=this.value;reportPages.ageing(document.getElementById('rb'))}"></div>
+  return `<div class="pbar day" id="agbar">
+      <div class="fld sm"><label>Balances as on</label><input id="agd" type="date" value="${agDate}" max="${today()}" required></div>
+      ${searchBtn("agPick(document.getElementById('agd').value)")}
       ${AG_QUICK()
         .map(
           ([l, d]) =>
-            `<button class="btn sec sm ${d === agDate ? "on" : ""}" onclick="agDate='${d}';reportPages.ageing(document.getElementById('rb'))">${l}</button>`,
+            `<button class="btn sec sm ${d === agDate ? "on" : ""}" data-day="${d}" onclick="agPick('${d}')">${l}</button>`,
         )
         .join("")}
     </div>
-    <div id="ago"><div class="empty">Working out the balances…</div></div></div>`;
-  document.querySelectorAll("#ags button").forEach(
-    (b) =>
-      (b.onclick = () => {
-        ageSide = b.dataset.k;
-        reportPages.ageing(box);
-      }),
-  );
+    <div id="ago"><div class="empty waiting">Working out the balances…</div></div>`;
+}
+const agAddButton = () =>
+  `<button class="btn" id="agnew" onclick="profileModal(null, { type: ageSide === 'ar' ? 'customer' : 'supplier', business: bizF })">${icon("plus-lg")} Add ${ageSide === "ar" ? "customer" : "supplier"}</button>`;
+// Suppliers (owner, 2026-12-23; was "Money owed"): add one, every balance, every ledger.
+// The customers' balances are on the Customers tab.
+reportPages.ageing = (box) => {
+  ageSide = "ap";
+  box.innerHTML = `<div class="card"><div class="sb"><h3 class="u-m0">${icon("truck")} Suppliers of ${escapeHtml(bizName(bizF))}</h3>${agAddButton()}</div>
+     ${agBar()}</div>`;
+  return agRun();
+};
+async function agRun() {
   const out = document.getElementById("ago");
+  const request = (out.request = Symbol());
   const R = await call("balancesAsOf", {
     side: ageSide,
     business: bizF || undefined,
     asOf: agDate,
   });
-  if (!out.isConnected) return;
+  if (!out.isConnected || out.request !== request) return;
   if (!R) {
     out.textContent = "Unable to load balances. Refresh to retry.";
     return;
@@ -1875,6 +1916,7 @@ reportPages.ageing = async (box) => {
     return;
   }
   const books = R.source === "books";
+  const detail = rTab === "custhist"; // there a name opens the customer's own page
   const title = `${W.whose} as on ${formatDate(R.asOf)}`;
   const owing = R.rows.filter((r) => r.balance >= 0.005).sort((a, b) => b.balance - a.balance);
   const adv = R.rows.filter((r) => r.balance <= -0.005).sort((a, b) => a.balance - b.balance);
@@ -1882,42 +1924,73 @@ reportPages.ageing = async (box) => {
   // accounts with nothing owed are listed last, so a customer just added is there to open
   const clear = R.rows
     .filter((r) => r.active && Math.abs(r.balance) < 0.005)
+    .filter((r) => !detail || chRows.some((x) => chKey(x) === chKey(r)))
     .sort((a, b) => a.name.localeCompare(b.name));
   // Excel / PDF: every account, zero and advance too, with its contact details
   stReport(
     title,
     [
       W.who,
+      ...(R.rows.some((r) => r.self === false) ? ["Branch"] : []),
       "Phone",
       "WhatsApp",
       ...(ageSide === "ar" ? ["Farm"] : []),
       "Address",
       "Balance",
-      ...(books ? AG_BUCKETS.map((b) => b[1]) : []),
-      "Last bill",
+      ...(books ? [...AG_BUCKETS.map((b) => b[1]), "Total days"] : []),
+      W.last,
       "Last paid",
     ],
     [...owing, ...adv, ...R.rows.filter((r) => Math.abs(r.balance) < 0.005)].map((r) => [
       r.name + (r.active ? "" : " (inactive)"),
+      ...(R.rows.some((x) => x.self === false) ? [r.srcName] : []),
       r.phone,
       r.whatsapp,
       ...(ageSide === "ar" ? [r.farm] : []),
       r.address,
       stNumber(r.balance),
-      ...(books ? AG_BUCKETS.map((b) => stNumber(r[b[0]])) : []),
+      ...(books ? [...AG_BUCKETS.map((b) => stNumber(r[b[0]])), r.days ?? ""] : []),
       r.lastBill ? formatDate(r.lastBill) : "",
       r.lastPaid ? formatDate(r.lastPaid) : "",
     ]),
     `${bizName(bizF)} · as on ${formatDate(R.asOf)}${books ? "" : " · from the old Retail Plus books"} · owed ${stNumber(R.totals.owed)}, paid ahead ${stNumber(R.totals.advance)}`,
   );
   const tot = (k) => owing.reduce((a, r) => a + r[k], 0);
+  // an account of another branch opens from that branch's books
+  const many = R.rows.some((r) => r.self === false);
+  const openOf = (r) =>
+    detail
+      ? `chOpen('${escapeHtml(chKey(r))}')`
+      : r.self === false
+        ? `accountLedger('${escapeHtml(r.src)}',${r.party_id})`
+        : `partyAccount(${r.party_id})`;
   const cls = (k) => (k === "d90_plus" ? "neg b" : k === "d61_90" ? "neg" : "");
-  const row = (r) =>
-    `<tr class="agrow" onclick="if(!event.target.closest('button'))partyAccount(${r.party_id})"><td><button class="link agname" title="Everything on this account" onclick="partyAccount(${r.party_id})">${escapeHtml(r.name)}</button>${r.phone ? `<div class="muted u-fs11">${escapeHtml(r.phone)}</div>` : ""}</td><td class="n b ${r.balance < 0 ? "neg" : ""}">${stNumber(r.balance)}</td>${books ? AG_BUCKETS.map(([k]) => `<td class="n ${r[k] ? cls(k) : "muted"}">${r[k] ? stNumber(r[k]) : "—"}</td>`).join("") : ""}
+  const ledgerOf = (r) =>
+    r.self === false
+      ? `accountLedger('${escapeHtml(r.src)}',${r.party_id},'','${agDate}')`
+      : `partyLedgerModal(${r.party_id},'', '${agDate}')`;
+  // the reminder goes out from this PC's account; a branch's customer has one under the same name
+  const reminderId = (r) =>
+    ageSide !== "ar" || agDate !== today() || r.balance < 0.005
+      ? null
+      : r.self !== false
+        ? r.party_id
+        : appData.parties.find((p) => p.business === bizF && sameName(p.name) === sameName(r.name))
+            ?.id;
+  // the days since the oldest bill that is still unpaid, in the colours of the credit lists
+  const daysCell = (r) =>
+    r.days == null
+      ? '<td class="n muted">—</td>'
+      : `<td class="n b" style="color:${creditBand(r.days)[2]}">${r.days} ${r.days === 1 ? "day" : "days"}</td>`;
+  const row = (r) => {
+    const remind = reminderId(r);
+    return `<tr class="agrow" onclick="if(!event.target.closest('button'))${openOf(r)}"><td><button class="link agname" title="Everything on this account" onclick="${openOf(r)}">${escapeHtml(r.name)}</button></td><td>${escapeHtml(r.phone || r.whatsapp || "")}</td>${many ? `<td>${escapeHtml(r.srcName)}</td>` : ""}<td class="n b ${r.balance < 0 ? "neg" : ""}">${stNumber(r.balance)}</td>${books ? AG_BUCKETS.map(([k]) => `<td class="n ${r[k] ? cls(k) : "muted"}">${r[k] ? stNumber(r[k]) : "—"}</td>`).join("") + daysCell(r) : ""}
       <td>${r.lastBill ? escapeHtml(formatDate(r.lastBill)) : '<span class="muted">—</span>'}</td><td>${r.lastPaid ? escapeHtml(formatDate(r.lastPaid)) : '<span class="muted">never</span>'}</td>
-      <td class="u-nowrap"><button class="link" onclick="partyLedgerModal(${r.party_id},'', '${agDate}')">statement</button>${ageSide === "ar" && books && agDate === today() ? ` <button class="link" onclick="reminderModal('balance', ${r.party_id})">${icon("chat-dots")}</button>` : ""}</td></tr>`;
+      <td class="agdo"><button class="btn sm" onclick="${ledgerOf(r)}">${icon("journal-text")} Ledger</button>${remind ? ` <button class="btn sm sec" title="Send a payment reminder" onclick="reminderModal('balance', ${remind})">${icon("whatsapp")} Message</button>` : ""}</td></tr>`;
+  };
   out.innerHTML = `<div class="sb" style="margin:8px 0"><span class="muted">${R.rows.length} accounts · ${owing.length} ${ageSide === "ar" ? "owe" : "owed"} · ${adv.length} paid ahead · ${zero} at zero</span>
-      <div class="exp"><button class="btn sm sec" onclick='window.__x(${JSON.stringify(title)})'>${icon("download")} Excel</button><button class="btn sm sec" onclick='window.__p(${JSON.stringify(title)})'>${icon("download")} PDF</button><button class="btn sm" id="agall" onclick="statementsModal()">${icon("file-earmark-spreadsheet")} Balances + every statement</button></div></div>
+      <div class="exp"><button class="btn sm sec" onclick='window.__x(${JSON.stringify(title)})'>${icon("download")} Excel</button><button class="btn sm sec" onclick='window.__p(${JSON.stringify(title)})'>${icon("download")} PDF</button><button class="btn sm" id="agall" onclick="statementsModal()">${icon("file-earmark-spreadsheet")} Balances + every ledger</button></div></div>
+    ${ageSide === "ar" ? `<div class="ldbar">${creditAllButtons(R.asOf)}</div>` : ""}
     ${books ? "" : `<div class="hint" id="agold">${icon("clock-history")} ${escapeHtml(R.message)} Accounts opened after that day show 0.</div>`}
     <div class="kpi-row">${
       books
@@ -1931,11 +2004,11 @@ reportPages.ageing = async (box) => {
       ${R.totals.advance ? `<div class="kpi"><div class="l">Paid ahead</div><div class="v s">${stMoney(R.totals.advance)}</div></div>` : ""}
     </div>
     ${books ? `<div class="hint help">Payments are set against the oldest bills first, so the amounts show how old the unpaid part is. Opening balances count from the day these books started.</div>` : ""}
-    <div class="tablewrap"><table id="agtable"><thead><tr><th>Name</th><th class="n">Balance</th>${books ? AG_BUCKETS.map((b) => `<th class="n">${b[1]}</th>`).join("") : ""}<th>Last bill</th><th>Last paid</th><th></th></tr></thead>
-      <tbody>${owing.map(row).join("") || `<tr><td colspan="10" class="empty">Nothing outstanding on ${escapeHtml(formatDate(R.asOf))}.</td></tr>`}
-      ${adv.length ? `<tr><td colspan="10" class="muted b" style="padding-top:10px">Paid ahead (advance)</td></tr>${adv.map(row).join("")}` : ""}
-      ${clear.length ? `<tr><td colspan="10" class="muted b" style="padding-top:10px">Nothing owed</td></tr>${clear.map(row).join("")}` : ""}</tbody></table></div>`;
-};
+    <div class="tablewrap"><table id="agtable"><thead><tr><th>${W.who}</th><th>Phone</th>${many ? "<th>Branch</th>" : ""}<th class="n">Balance</th>${books ? AG_BUCKETS.map((b) => `<th class="n">${b[1]}</th>`).join("") + '<th class="n" title="Days since the oldest bill that is still unpaid">Total days</th>' : ""}<th>${W.last}</th><th>Last paid</th><th></th></tr></thead>
+      <tbody>${owing.map(row).join("") || `<tr><td colspan="12" class="empty">Nothing outstanding on ${escapeHtml(formatDate(R.asOf))}.</td></tr>`}
+      ${adv.length ? `<tr><td colspan="12" class="muted b" style="padding-top:10px">Paid ahead (advance)</td></tr>${adv.map(row).join("")}` : ""}
+      ${clear.length ? `<tr><td colspan="12" class="muted b" style="padding-top:10px">Nothing owed</td></tr>${clear.map(row).join("")}` : ""}</tbody></table></div>`;
+}
 
 // One workbook: the balances on the chosen day, then every account's statement for a period.
 function statementsModal() {
@@ -1948,15 +2021,15 @@ function statementsModal() {
     ["Everything", "", agDate],
   ];
   openModal(`<h3>${icon("file-earmark-spreadsheet")} ${W.whose} and every statement</h3>
-    <p class="muted u-fs12">One Excel file for ${escapeHtml(bizName(bizF))}: sheet <b>Balances</b> (every account as on ${escapeHtml(formatDate(agDate))}, with phone, farm and address) and sheet <b>Statements</b> (each account's entries for the period below, with brought forward and running balance; old Retail Plus entries included, as on the Ledger).</p>
+    <p class="muted u-fs12">One file (Excel or PDF) for ${escapeHtml(bizName(bizF))}: sheet <b>Balances</b> (every account as on ${escapeHtml(formatDate(agDate))}, with phone, farm and address) and sheet <b>Statements</b> (each account's entries for the period below, with brought forward and running balance; old Retail Plus entries included, as on the Ledger).</p>
     <div class="row">
       <div class="fld sm"><label>Statements from</label><input id="stf" type="date" value="${agDate.slice(0, 8)}01"></div>
       <div class="fld sm"><label>To</label><input id="stt" type="date" value="${agDate}" max="${today()}"></div>
     </div>
     <div class="flex" style="flex-wrap:wrap;gap:6px;margin-top:6px">${picks.map(([l, f, t]) => `<button class="btn sec sm" onclick="document.getElementById('stf').value='${f}';document.getElementById('stt').value='${t}'">${l}</button>`).join("")}</div>
-    <div class="sb u-mt12"><span></span><div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" id="stgo" onclick="downloadStatements()">${icon("download")} Download Excel</button></div></div>`);
+    <div class="sb u-mt12"><span></span><div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn sec" onclick="downloadStatements('pdf')">${icon("filetype-pdf")} Download PDF</button><button class="btn" id="stgo" onclick="downloadStatements()">${icon("download")} Download Excel</button></div></div>`);
 }
-async function downloadStatements() {
+async function downloadStatements(as = "xlsx") {
   const from = document.getElementById("stf").value,
     to = document.getElementById("stt").value || today();
   if (from && from > to) return toast("From must be on or before To");
@@ -1970,16 +2043,16 @@ async function downloadStatements() {
   ]);
   if (btn) btn.disabled = false;
   if (!B || !A) return;
-  const wb = statementsWorkbook(B, A, agWords());
+  const wb = statementsWorkbook(B, A, agWords(), as === "pdf" ? reportPdf : reportExcel);
   saveFile(
-    `${safeName(bizName(bizF)).replace(/\s+/g, "_")}_${ageSide === "ar" ? "customers" : "suppliers"}_${agDate}.xlsx`,
+    `${safeName(bizName(bizF)).replace(/\s+/g, "_")}_${ageSide === "ar" ? "customers" : "suppliers"}_${agDate}.${as}`,
     wb,
   );
   closeModal();
-  toast("✓ Excel saved");
+  toast(as === "pdf" ? "✓ PDF saved" : "✓ Excel saved");
 }
 /** The workbook itself (kept apart so a test can build it). */
-function statementsWorkbook(B, A, W) {
+function statementsWorkbook(B, A, W, make = reportExcel) {
   const biz = bizName(bizF);
   const made = `made ${formatDate(today())} ${new Date().toTimeString().slice(0, 5)}`;
   const period = `${A.from ? formatDate(A.from) : "the first entry"} to ${formatDate(A.to || today())}`;
@@ -1993,8 +2066,13 @@ function statementsWorkbook(B, A, W) {
     { h: "Address", w: 28 },
     { h: "Credit limit", w: 12, t: "money" },
     { h: "Balance", w: 14, t: "money" },
-    ...(books ? AG_BUCKETS.map((b) => ({ h: b[1], w: 11, t: "money" })) : []),
-    { h: "Last bill", w: 11, t: "date" },
+    ...(books
+      ? [
+          ...AG_BUCKETS.map((b) => ({ h: b[1], w: 11, t: "money" })),
+          { h: "Total days", w: 9, t: "int" },
+        ]
+      : []),
+    { h: W.last, w: 11, t: "date" },
     { h: "Last paid", w: 11, t: "date" },
   ];
   const sorted = [...B.rows].sort((a, b) => b.balance - a.balance);
@@ -2007,7 +2085,7 @@ function statementsWorkbook(B, A, W) {
       r.address,
       r.credit_limit ?? "",
       r.balance,
-      ...(books ? AG_BUCKETS.map((b) => r[b[0]]) : []),
+      ...(books ? [...AG_BUCKETS.map((b) => r[b[0]]), r.days ?? ""] : []),
       r.lastBill,
       r.lastPaid,
     ],
@@ -2060,13 +2138,12 @@ function statementsWorkbook(B, A, W) {
       p.closing,
     ],
   }));
-  return XLSX_STYLED.build({
-    accent: docAccent(),
+  return make({
     sheets: [
       {
         name: "Balances",
         title: `${biz} — ${W.whose.toLowerCase()} as on ${formatDate(B.asOf)}`,
-        subtitle: `${appData.meta.branch} · ${B.rows.length} accounts · owed ${formatNumber(B.totals.owed)} · paid ahead ${formatNumber(B.totals.advance)}${books ? "" : " · from the old Retail Plus books"} · ${made}`,
+        subtitle: `${placeName()} · ${B.rows.length} accounts · owed ${formatNumber(B.totals.owed)} · paid ahead ${formatNumber(B.totals.advance)}${books ? "" : " · from the old Retail Plus books"} · ${made}`,
         landscape: true,
         footer: `${biz} · ${W.whose} as on ${formatDate(B.asOf)}`,
         blocks:
@@ -2119,11 +2196,11 @@ window.bankRun = async () => {
   const token = Symbol();
   output.request = token;
   document.getElementById("bankQuery").oninput = null;
-  output.textContent = "Loading bank receipts…";
+  waitText(output, '<span class="waiting">Loading bank receipts…</span>');
   const rows = await call("bankReceipts", { from, to, business: bizF || undefined });
   if (!output.isConnected || output.request !== token) return;
   if (!rows) {
-    output.textContent = "Unable to load receipts. Press Show to retry.";
+    output.textContent = "Unable to load receipts. Press Search to retry.";
     return;
   }
   const search = document.getElementById("bankQuery");
@@ -2132,7 +2209,7 @@ window.bankRun = async () => {
     const filtered = (Array.isArray(rows) ? rows : []).filter(
       (r) =>
         !q ||
-        [r.ref, r.account, r.branch, r.customer, r.farm, r.note].some((s) =>
+        [r.no, r.ref, r.account, r.branch, r.customer, r.farm, r.note].some((s) =>
           String(s || "")
             .toLowerCase()
             .includes(q),
@@ -2148,7 +2225,7 @@ function drawBankReceipts(output, rows, from, to, q) {
     total = list.reduce((a, r) => a + r.amount, 0);
   const head = [
     "Date",
-    "Business",
+    "Number",
     "Customer",
     "Farm",
     "Amount",
@@ -2163,7 +2240,7 @@ function drawBankReceipts(output, rows, from, to, q) {
     [
       ...list.map((r) => [
         r.date,
-        bizName(r.business),
+        r.no,
         r.customer,
         r.farm || "",
         stNumber(r.amount),
@@ -2194,7 +2271,7 @@ function drawBankReceipts(output, rows, from, to, q) {
       .map(
         (
           r,
-        ) => `<tr><td>${escapeHtml(formatDate(r.date))}</td><td class="muted">${escapeHtml(bizName(r.business))}</td><td>${escapeHtml(r.customer)}</td><td class="muted">${escapeHtml(r.farm || "")}</td><td class="n b">${stNumber(r.amount)}</td><td>${escapeHtml(r.ref || "—")}</td><td class="muted">${escapeHtml(r.account || "")}</td><td class="muted">${escapeHtml(r.branch || "")}</td><td class="muted">${escapeHtml(r.note || "")}</td>
+        ) => `<tr><td>${escapeHtml(formatDate(r.date))}</td><td class="u-nowrap">${escapeHtml(r.no)}</td><td>${escapeHtml(r.customer)}</td><td class="muted">${escapeHtml(r.farm || "")}</td><td class="n b">${stNumber(r.amount)}</td><td>${escapeHtml(r.ref || "—")}</td><td class="muted">${escapeHtml(r.account || "")}</td><td class="muted">${escapeHtml(r.branch || "")}</td><td class="muted">${escapeHtml(r.note || "")}</td>
       <td>${r.photo ? `<button class="link" title="Receipt photo" onclick="call('openReceipt',${r.id})">${icon("paperclip")}</button>` : r.fromFile ? '<span class="muted" title="Photo is kept on that branch PC">—</span>' : ""}</td>
           </tr>`,
       )
@@ -2210,7 +2287,7 @@ function drawBankReceipts(output, rows, from, to, q) {
 let ppBudget = 0,
   ppBusiness = "";
 reportPages.payplan = async (box) => {
-  box.innerHTML = `<div class="card"><div id="ppo"><div class="muted">${icon("hourglass-split")} Reading the books…</div></div></div>`;
+  box.innerHTML = `<div class="card"><div id="ppo"><div class="muted waiting">${icon("hourglass-split")} Reading the books…</div></div></div>`;
   const output = document.getElementById("ppo");
   if (ppBusiness !== bizF) {
     ppBudget = 0;
@@ -2298,7 +2375,7 @@ reportPages.payplan = async (box) => {
                 (r) =>
                   `<tr><td class="b">${escapeHtml(r.name)}</td><td class="n b">${stNumber(r.balance)}</td>${B.map(([k]) => `<td class="n ${r[k] ? (k === "d90_plus" ? "neg b" : k === "d61_90" ? "neg" : "") : "muted"}">${r[k] ? stNumber(r[k]) : "—"}</td>`).join("")}<td>${escapeHtml(r.oldest ? formatDate(r.oldest) : "")} <span class="muted">(${r.daysOldest}d)</span></td><td>${escapeHtml(r.lastPaid ? formatDate(r.lastPaid) : "never")}</td><td class="n b pos">${r.pay ? stNumber(r.pay) : "—"}</td><td class="n">${stNumber(r.after)}</td><td><button class="link" onclick="partyLedgerModal(${r.party_id})">statement</button></td></tr>`,
               )
-              .join("") || '<tr><td colspan="11" class="empty">Nothing owed to suppliers.</td></tr>'
+              .join("") || '<tr><td colspan="12" class="empty">Nothing owed to suppliers.</td></tr>'
           }</tbody>
           ${p.rows.length ? `<tfoot><tr><td class="b">Total</td><td class="n b">${stNumber(p.owed)}</td>${B.map(([k]) => `<td class="n">${stNumber(tot(k))}</td>`).join("")}<td></td><td></td><td class="n b">${stNumber(p.planned)}</td><td class="n b">${stNumber(p.afterOwed)}</td><td></td></tr></tfoot>` : ""}
         </table>

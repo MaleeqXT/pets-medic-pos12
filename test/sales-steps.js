@@ -2,6 +2,33 @@
 // node test/ui-browser.js --sales uses a temporary database and an isolated browser profile.
 module.exports = [
   [
+    'Numbers: the counter finds an invoice, an order and a payment by number',
+    `
+    await window.db.unlock('1234'); mode='office'; bizF='pets_medic';
+    const must=async(p)=>{const r=await p;if(!r.ok)throw Error(r.error);return r.data;};
+    await must(window.db.saveParty({name:'Number Test',business:bizF,type:'customer',phone:'03001112229'}));
+    await must(window.db.saveProduct({name:'Number Food',code:'NF-1',business:bizF,unit:'PCS',sale_price:250}));
+    await refresh();
+    const c=appData.parties.find(p=>p.name==='Number Test').id, p=appData.products.find(x=>x.code==='NF-1').id;
+    const sid=await must(window.db.post('sale',{business:bizF,customer_id:c,payment_method:'Credit',paid:0,is_credit:true,lines:[{product_id:p,qty:2,unit_price:250}]}));
+    const pid=await must(window.db.post('payment',{business:bizF,party_id:c,direction:'in',amount:100,payment_method:'Cash'}));
+    mode='counter'; bizF='pets_medic'; await refresh(); cSub='sale'; render(); await sleep(150);
+    document.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true})); await sleep(120);
+    const q=document.getElementById('fdq'); if(!q) throw Error('Ctrl+K opens the search');
+    const look=(t)=>{q.value=t;drawDocHits();return document.getElementById('fdr').innerText;};
+    const inv=newNo('sales',sid), rec=newNo('payments',pid,{direction:'in'});
+    if(!/^INV-B\\d+-\\d{6}$/.test(inv)||!look(inv).includes(inv)||!look(inv).includes('Number Test')) throw Error('invoice '+look(inv));
+    if(!look(rec).includes('Payment received')) throw Error('payment '+look(rec));
+    if(docHits.length!==1) throw Error('one hit for a full number');
+    if(!look('INV-B9-000001').includes('Nothing found')) throw Error('nothing for a wrong number');
+    look(inv); openDocHit(0); await sleep(500);
+    if(!document.getElementById('modal').querySelector('.rcpt, iframe, [id^=rcp], div')||!document.getElementById('modalbg').classList.contains('show')) throw Error('opens the receipt');
+    closeModal(); await partyLedgerModal(c);
+    const t=document.getElementById('pltable').innerText;
+    if(!t.includes(inv)||!t.includes(rec)) throw Error('ledger '+t);
+    closeModal(); return true;`,
+  ],
+  [
     'Statement: a credit sale shows its items, barcode, date, time and the total credit',
     `
     await window.db.unlock('1234'); mode='office'; bizF='pets_medic';
@@ -26,10 +53,20 @@ module.exports = [
       if(!/1,100.*300.*800/.test(f)) throw Error('totals '+f); // the reversed bill is not counted
     }
     mode='counter'; bizF='pets_medic'; closeModal(); cSub='sale'; render(); await sleep(100);
-    const first=()=>document.querySelector('#res .rtr.recent');
-    if(!first()||!first().innerText.includes('Cat Food 1kg')||!/today \\d\\d:/.test(first().innerText)) throw Error('recently sold '+document.getElementById('res').innerText);
-    if(document.querySelectorAll('#res .rtr').length!==new Set(appData.sales.filter(s=>s.business===bizF&&!s.isReturn&&!s.isReversal&&!s.reversedBy).flatMap(s=>s.lines.map(l=>l.productId))).size) throw Error('each item once');
+    // nothing typed: name tiles, high runners (most bills in 30 days) first, each item once
+    const tiles=()=>[...document.querySelectorAll('#res .itile')], names=()=>tiles().map(x=>x.innerText.trim());
+    if(!names().includes('Cat Food 1kg')||/\\d\\d:\\d\\d|PCS|out/.test(names().join(' '))) throw Error('name tiles '+names());
+    if(new Set(names()).size!==names().length) throw Error('each item once');
+    const real=appData.sales, some=appData.products.filter(x=>x.business===bizF&&x.active!==false).slice(0,1)[0];
+    const many=Array.from({length:45},(_,i)=>({...some,id:900000+i,name:'Busy item '+i})); appData.products.push(...many);
+    appData.sales=many.flatMap((x,i)=>Array.from({length:i<3?5:1},(_,k)=>({...real[0],id:900000+i*10+k,business:bizF,isReturn:false,isReversal:false,reversedBy:null,date:today(),time:'10:'+String(i).padStart(2,'0'),lines:[{productId:x.id}]})));
+    const s=suggestedItems(); if(s.high.length!==3||s.high.some(x=>x.id>900002)||s.recent.length!==24||s.recent[0].id!==900044) throw Error('busy day: '+s.high.length+' high, '+s.recent.length+' recent');
+    drawRes(''); if(document.querySelector('#res .itile').className!=='itile high') throw Error('high runners on top');
+    appData.sales=real; appData.products=appData.products.filter(x=>x.id<900000); drawRes('');
+    const first=()=>tiles().find(x=>x.innerText.trim()==='Cat Food 1kg');
     first().click(); if(bill.lines.length!==1||bill.lines[0].productId!==p) throw Error('click adds the item');
+    first().click(); if(!first().classList.contains('on')||first().dataset.n!=='2') throw Error('the box shows how many are on the bill: '+first().dataset.n);
+    if(tiles().filter(x=>x.classList.contains('on')).length!==1) throw Error('only that box is marked');
     bill=null;
     const r=_reportData['Statement Udhar Test'], row=r.rows.find(x=>x[5]===4);
     if(row[4]!=='8961234567890'||row[7]!==1000||row[8]!==600) throw Error('excel '+JSON.stringify(row));
@@ -45,7 +82,7 @@ module.exports = [
     PBAR=null; await refresh();
     window.auditSales={
       el(s) {const e=document.querySelector(s); if(!e) throw Error('missing '+s); return e;},
-      async wait(s) {for(let i=0;i<100;i++){if(document.querySelector(s)) return this.el(s); await sleep(40);} throw Error('timeout '+s+' '+document.querySelector('#rb').innerText.slice(-170));},
+      async wait(s) {for(let i=0;i<150&&callsWaiting;i++)await sleep(40);for(let i=0;i<100;i++){if(document.querySelector(s)) return this.el(s); await sleep(40);} throw Error('timeout '+s+' '+document.querySelector('#rb').innerText.slice(-170));},
       async click(s,after) {this.el(s).click(); if(after)await this.wait(after);},
       set(s,v,event='input') {const e=this.el(s); e.value=v;e.dispatchEvent(new Event(event));},
       tab(k,after) {return this.click('#rt [data-r='+k+']',after);},
@@ -58,7 +95,7 @@ module.exports = [
           if(data.length!==count || !data[0].name.endsWith('.xlsx')) throw Error('export '+s);
           if(count===2 && await data[1].buf.slice(0,4).text()!=='%PDF') throw Error('PDF '+s);
           const wb=XLSX.read(data[0].buf,{type:'array'});
-          return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1});
+          return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames.find(n=>n!=='Sales summary')],{header:1});
         }finally{saveFile=old;}
       },
     };
@@ -125,13 +162,18 @@ module.exports = [
     await a.click('#saleClear');await a.click('#so .sb button','#insPeriods');
     await a.tab('opd','#opo');await a.click('#rb .pbar .btn');
     const visits=await a.files('#opo .exp');
-    return visits.some(r=>r[1]==='Sales test pet' && r[5]===75.25);`,
+    return visits.some(r=>r[2]==='Sales test pet' && r[6]===75.25);`,
   ],
   [
     'Customers: history dates, all views, bill details, Excel and collections',
     `
     const a=auditSales;
-    await a.click('#rg [data-g=c]','#chc'); a.set('#chc',a.c,'change');await a.wait('#chv');
+    chCust='';await a.click('#rg [data-g=c]','#agtable');
+    if(!document.querySelector('.chdates[hidden]')||!document.querySelector('#agall')||!document.querySelector('.ldbar'))throw Error('balances on Customers');
+    await a.files('#ago .exp');await a.click('#agbar [data-day]:nth-of-type(3)','#agtable,#agnone');agPick(today());await a.wait('#agtable');
+    await a.click('#agnew','#pf_name');await a.click('#modal .modal-x');
+    [...document.querySelectorAll('#agtable .agname')].find(b=>b.textContent==='Sales Test Customer').click();await a.wait('#chcard');
+    await a.click('#chcard [onclick*=chOpen]','#agtable'); a.set('#chc',a.c,'change');await a.wait('#chv');
     a.set('#chf',today());a.set('#cht',addDays(today(),-1));await a.click('#chgo','#chv');
     if(chData.totals.amount!==285)throw Error('history total '+chData.totals.amount);
     await a.click('#chv [onclick^=chProduct]','#modalbg.show');await a.click('#modal .modal-x');
@@ -149,20 +191,23 @@ module.exports = [
     return a.el('#collist').textContent.includes('Sales Test Customer');`,
   ],
   [
-    'Money owed: balances, date, statements, supplier plan, bank TID, downloads',
+    'Customers and suppliers: balances, date, statements, supplier plan, bank TID, downloads',
     `
     const a=auditSales;
-    ageSide='ar';agDate=today();
-    await a.click('#rg [data-g=o]','#agtable');
+    agDate=today();chCust='';
+    await a.click('#rg [data-g=c]','#agtable');
     for(let i=0;i<document.querySelectorAll('#agbar button').length;i++){
       document.querySelectorAll('#agbar button')[i].click(); await a.wait('#agtable,#agnone');
     }
-    await a.click('#agbar button','#agtable');
+    await a.click('#agbar [data-day="'+today()+'"]','#agtable');
     await a.click('#agnew','#pf_name');await a.click('#modal .modal-x');
-    await a.click([...document.querySelectorAll('#agtable .agname')].find(b=>b.textContent==='Sales Test Customer')?'#agtable [onclick="partyAccount('+a.c+')"]':'#none','#patable');
-    const led=(await window.db.partyLedger(a.c,{})).data, acc=accountEntries(led), net=acc.reduce((t,r)=>t+(r.bill||0)-(r.paid||0),0);
-    if(Math.abs(net-led.balance)>0.01||!/\\d\\d:\\d\\d/.test(a.el('#patable').innerText)||!document.querySelector('#patable .it'))throw Error('account '+net+' '+led.balance);
-    if(acc.length<appData.sales.filter(x=>x.customerId===a.c).length)throw Error('paid bills missing');
+    if(![...document.querySelectorAll('#agtable .agname')].find(b=>b.textContent==='Sales Test Customer'))throw Error('customer row');
+    if(!document.querySelector('#agtable [onclick^=reminderModal]'))throw Error('message button');
+    if(!/\\d+ days?/.test(a.el('#agtable tbody tr').innerText))throw Error('total days');
+    partyAccount(a.c);await a.wait('#altable');
+    const led=(await window.db.partyLedger(a.c,{})).data, net=ldOne.r.opening+ldOne.r.taken-ldOne.r.paid;
+    if(Math.abs(net-led.balance)>0.01||!/\\d\\d:\\d\\d/.test(a.el('#altable').innerText)||!document.querySelector('#altable .ldg')||!document.querySelector('#alitems tbody tr'))throw Error('account '+net+' '+led.balance);
+    if(ldOne.r.entries.length<appData.sales.filter(x=>x.customerId===a.c).length)throw Error('paid bills missing');
     await a.click('#modal .modal-x');
     if(!a.el('#agtable').innerText.includes('274.75'))throw Error('AR');
     await a.files('#ago .exp'); await a.click('#agtable [onclick^=partyLedgerModal]','#modalbg.show #plt');
@@ -173,12 +218,14 @@ module.exports = [
       await a.click('#stgo'); for(let i=0;!sheets&&i<60;i++)await sleep(60);
       if(sheets?.join()!=='Balances,Statements')throw Error('statement workbook');
     }finally{saveFile=old;}
-    await a.click('#ags [data-k=ap]','#agtable');await a.tab('payplan','#ppb');
+    await a.click('#rg [data-g=o]','#agnew');await a.wait('#agtable');if(ageSide!=='ap'||!a.el('#agnew').textContent.includes('supplier')||a.el('#rg .on').textContent!=='Suppliers')throw Error('Suppliers tab');
+    if(document.querySelector('#rt:not([hidden]),#rt [data-r=bank],#rt [data-r=ledgers],#rt [data-r=payplan]'))throw Error('Suppliers has one page');
+    rTab='payplan';render();await a.wait('#ppb');
     a.set('#ppb',33.25);await a.click('#ppo [onclick="ppRun()"]','#pptable');
     await a.files('#ppo .exp');
     if(!a.el('#pptable').textContent.includes('33.25'))throw Error('payment plan');
     await a.click('#pptable .link','#modalbg.show #plt');await a.click('#modal .modal-x');
-    await a.tab('bank','#bko .exp'); await a.click('#rb [data-q=today]','#bko .exp');
+    rTab='bank';render();await a.wait('#bko .exp'); await a.click('#rb [data-q=today]','#bko .exp');
     a.set('#bankQuery','sales-aud-001');const rows=await a.files('#bko .exp');
     if(!rows.some(r=>r[4]===10.25 && r[5]==='SALES-AUD-001'))throw Error('receipt');
     await a.click('.bizseg [data-k=khosa_traders]','#bko .exp');

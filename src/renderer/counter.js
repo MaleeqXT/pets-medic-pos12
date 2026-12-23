@@ -18,15 +18,11 @@ function counter(v) {
   COUNTER_SCREENS[cSub](v);
 }
 
-// Today screen. Every day starts fresh: the counter works on today. Earlier days can be
-// looked at (read only); a mistake found later is reversed today and listed under
+// Today screen: only today (owner, 2026-12-23). Earlier days and period reports are in the dashboard
+// (Owner report → Day-end report). A mistake found later is reversed today and listed under
 // "Corrections to earlier days", so a closed day keeps the figures it was closed with.
-let sumDay = null;
 function summaryScreen(v) {
-  const t = today();
-  if (!sumDay || sumDay > t) sumDay = t;
-  const d = sumDay,
-    isToday = d === t,
+  const d = today(),
     closed = isDayClosed(d);
   const on = (x) => x.date === d && x.business === shownBusiness();
   const sales = appData.sales.filter(on),
@@ -48,16 +44,11 @@ function summaryScreen(v) {
   v.appendChild(
     makeElement(`<div class="scr u-mb10">
         <div class="sb">
-          <div class="flex"><button class="btn sm sec" onclick="sumDay=addDays(sumDay,-1);render()">${icon("chevron-left")}</button>
-        <input type="date" value="${d}" max="${t}" onchange="sumDay=this.value||today();render()" class="u-w-auto">
-        <button class="btn sm sec" ${isToday ? "disabled" : ""} onclick="sumDay=addDays(sumDay,1);render()">${icon("chevron-right")}</button>
-        ${isToday ? "" : '<button class="btn sm sec" onclick="sumDay=today();render()">Today</button>'}
-          </div>
-          <div class="flex"><button class="btn sm" onclick="counterReportModal()" title="Figures for any period, as PDF or Excel, to send to the Admin">${icon("file-earmark-bar-graph")} Period report</button>
+          <div class="flex"><b>${icon("calendar3")} Today, ${escapeHtml(formatDate(d))}</b>
         ${closed ? `<span class="chip">${icon("lock")} Day closed</span>` : '<span class="chip ok">Open</span>'}
         ${closed ? `<button class="btn sm sec" onclick="reopenDayModal('${d}')">Reopen day</button>` : ""}</div>
+          <div class="flex"><button class="btn sm" id="daypdf" onclick="dayReportPdf(this)" title="Everything of today: sales, money, products sold, credit customers, every entry">${icon("filetype-pdf")} Today's report PDF</button></div>
         </div>
-    ${isToday ? "" : `<div class="hint" style="margin:8px 0 0">An earlier day: view only. Reversing an entry here records the correction <b>today</b>; this day's figures stay as they were.</div>`}
       </div>`),
   );
 
@@ -127,8 +118,8 @@ function summaryScreen(v) {
           </div>
         </div>`),
     );
-  if (isToday && !closed && !appData.meta.otherDrawer) v.appendChild(cashCountCard(t));
-  if (isToday) {
+  if (!closed && !appData.meta.otherDrawer) v.appendChild(cashCountCard(d));
+  {
     // Stock alerts: a sale is never blocked when stock shows 0 (deliveries are sometimes
     // entered late), but staff see what is running out so it can be ordered or entered.
     const counted = appData.products.filter(
@@ -204,7 +195,7 @@ function summaryScreen(v) {
     ),
   ].sort((a, b) => (b.x.time || "").localeCompare(a.x.time || ""));
 
-  const title = isToday ? "Today's entries" : "Entries of " + formatDate(d);
+  const title = "Today's entries";
   // A reversal made on this day of an entry from an earlier day is a correction to that day.
   const origDate = (a) => (a.x.isReversal ? findEntry(a.table, a.x.refId)?.date : null);
   const corrections = acts.filter((a) => {
@@ -217,7 +208,7 @@ function summaryScreen(v) {
       .map(
         (
           a,
-        ) => `<tr${revStyle(a.x)}><td>${escapeHtml(a.x.time || "")}</td><td><span class="chip">${escapeHtml(a.type)}</span></td>
+        ) => `<tr${revStyle(a.x)}><td>${escapeHtml(a.x.time || "")}</td><td><span class="chip">${escapeHtml(a.type)}</span></td><td class="u-nowrap">${escapeHtml(a.x.isReversal ? a.x.refNo : a.x.no)}</td>
       <td>${escapeHtml(a.who)}${a.type === "Sale" ? returnedMark(a.x) : ""}${a.x.isReversal ? " — " + escapeHtml(a.x.note) : ""}${showOrig ? ` <span class="muted">(entry of ${escapeHtml(origDate(a))})</span>` : ""}</td><td>${a.type === "Sale" || a.type === "OPD" ? payLabel(a.mop, a.x.total - a.x.paid) : escapeHtml(a.mop || "")}</td>
       <td class="n ${a.amt < 0 ? "neg" : ""}">${formatNumber(a.amt)}</td><td>${revCell(a.table, a.x, a.type.toLowerCase())}</td>
           </tr>`,
@@ -243,7 +234,7 @@ function summaryScreen(v) {
     makeElement(
       normal.length
         ? table(normal.slice(0, DAY_ROWS), false)
-        : `<div class="empty">No entries${isToday ? " yet today" : " on this day"}.</div>`,
+        : '<div class="empty">No entries yet today.</div>',
     ),
   );
   if (corrections.length)
@@ -259,7 +250,7 @@ function summaryScreen(v) {
 // The Today screen lists the latest 20 entries; full screen shows them all (owner, 2026-12-19).
 const DAY_ROWS = 20;
 const DAY_HEAD =
-  '<tr><th>Time</th><th>Type</th><th>Detail</th><th>Pay</th><th class="n">Amount</th><th></th></tr>';
+  '<tr><th>Time</th><th>Type</th><th>Number</th><th>Detail</th><th>Pay</th><th class="n">Amount</th><th></th></tr>';
 let dayEntries = null; // what the full-screen view shows: set each time the screen is drawn
 // Products by quantity sold, returns and reversed bills taken out.
 function topSold(sales, opd, max = 10) {
@@ -412,21 +403,21 @@ async function closeDayConfirmed(day) {
 async function daySummaryModal(day, justClosed = false) {
   const sum = await call("daySummary", day);
   if (!sum) return;
+  sum.credit = await loadCredit(day);
   const body = daySummaryDoc(day, sum);
   openModal(`<div class="sb u-mb8">
       <h3 class="u-m0">Day summary — ${escapeHtml(formatDate(day))}</h3>
-      <div class="flex"><button class="btn" id="dsSave">${icon("image")} Save as picture</button><button class="btn ${justClosed ? "" : "sec"}" ${can("counter.dayfiles", "admin.group") ? "" : "hidden"} onclick="sendBranchFile('${day}')" title="One Excel file: the day for people to read, and the full books inside for any other PC to bring in">${icon("file-earmark-spreadsheet")} Save day files</button><button class="btn sec" onclick="closeModal()">Close</button>
+      <div class="flex"><button class="btn" id="dsSave">${icon("image")} Save as picture</button><button class="btn sec" id="dsPdf">${icon("filetype-pdf")} PDF</button><button class="btn sec" id="dsXls">${icon("file-earmark-spreadsheet")} Excel</button><button class="btn ${justClosed ? "" : "sec"}" ${can("counter.dayfiles", "admin.group") ? "" : "hidden"} onclick="sendBranchFile('${day}')" title="One Excel file: the day for people to read, and the full books inside for any other PC to bring in">${icon("file-earmark-spreadsheet")} Save day files</button><button class="btn sec" onclick="closeModal()">Close</button>
       </div>
     </div>
     ${justClosed && can("counter.dayfiles", "admin.group") ? `<div class="hint u-mb8">${icon("check-circle")} Day closed. Press <b>Save day files</b> and send the Excel file to the owner or the other branches (USB or WhatsApp). It opens in Excel, and any PC can bring it in under All branches.</div>` : ""}
     <div class="stmtdoc" id="dsDoc"></div>`);
   document.getElementById("modal").classList.add("wide");
   showDoc(document.getElementById("dsDoc"), body);
-  document.getElementById("dsSave").onclick = () =>
-    saveDocPicture(
-      body,
-      `Day summary ${formatDate(day).replace(/\//g, "-")} ${appData.meta.branch}`,
-    );
+  const name = `Day summary ${formatDate(day).replace(/\//g, "-")} ${placeName()}`;
+  document.getElementById("dsSave").onclick = () => saveDocPicture(body, name);
+  document.getElementById("dsPdf").onclick = () => saveDocPdf(body, name);
+  document.getElementById("dsXls").onclick = () => docExcel(body, name);
 }
 
 function daySummaryDoc(day, sum) {
@@ -537,6 +528,7 @@ function daySummaryDoc(day, sum) {
       <tbody>${incomeRows}</tbody>
     </table>
     ${returnsText(returnsOf(returns)) ? `<ul class="notes"><li>${returnsText(returnsOf(returns))}</li></ul>` : ""}
+    ${soldHtml(soldFrom([...sales, ...returns], opd))}
     <h4>Money out</h4>
     <table>
       <thead><tr><th>What</th><th class="n">Entries</th><th class="n">Amount</th></tr></thead>
@@ -555,6 +547,7 @@ function daySummaryDoc(day, sum) {
       </tbody>
     </table>
     ${creditBills.length ? `<h4>Credit given today</h4><ul class="notes">${creditBills.map((b) => `<li class="neg">${escapeHtml(party(b.customerId)?.name || b.patientName || "?")} — ${money(b.total - b.paid)} (${escapeHtml(b.time)})</li>`).join("")}</ul>` : ""}
+    ${sum.credit ? creditTopHtml(sum.credit) : ""}
     <div class="doc-sign"><div>Cashier</div><div>Owner</div></div>
     ${docFooter()}`;
 }
@@ -719,7 +712,7 @@ function saleScreen(v) {
             ${
               kt
                 ? `<div class="rcust" id="rcname"></div>`
-                : `<div class="rcust"><span class="muted">Customer</span><select id="bc" data-search onchange="bill.customerId=this.value"></select><button class="btn sm sec" onclick="addCustQuick()">+ New</button>
+                : `<div class="rcust"><span class="muted">Customer</span><select id="bc" data-search onchange="bill.customerId=this.value;drawCustInfo()"></select><button class="btn sm sec" onclick="addCustQuick()">+ New</button><span id="bcaway"></span>
             </div>`
             }
           </div>
@@ -808,7 +801,7 @@ async function clearBill() {
   const draft = bill;
   if (draft.lines.length) {
     const message = draft.orderId
-      ? `Order #${draft.orderId} will stay open for invoicing later.`
+      ? `Order ${recNo("orders", draft.orderId)} will stay open for invoicing later.`
       : "The items, customer and payment details will be cleared.";
     const confirmed = await askConfirm(message, {
       title: "Clear draft?",
@@ -852,12 +845,15 @@ function custWarn(p) {
   return w.map(([c, t]) => ` <span class="chip ${c}" data-cw>${escapeHtml(t)}</span>`).join("");
 }
 function drawCustInfo() {
+  if (awayFor !== shownBusiness()) loadAway(drawCustInfo);
   const p = bill && bill.customerId ? party(bill.customerId) : null;
   const info = document.getElementById("bcinfo"),
     name = document.getElementById("rcname");
+  const away = document.getElementById("bcaway"); // The Pets Medic's bill
+  if (away) away.innerHTML = p ? awayChip(p) : "";
   if (info)
     info.innerHTML = p
-      ? `${p.balance > 0 ? `owes <b>${formatNumber(p.balance)}</b>` : p.balance < 0 ? `advance <b>${formatNumber(-p.balance)}</b>` : "nothing due"}${custWarn(p)} <button class="link" onclick="evaluationModal(${p.id})">evaluation</button>`
+      ? `${p.balance > 0 ? `owes <b>${formatNumber(p.balance)}</b>` : p.balance < 0 ? `advance <b>${formatNumber(-p.balance)}</b>` : "nothing due"}${awayChip(p)}${custWarn(p)} <button class="link" onclick="evaluationModal(${p.id})">evaluation</button>`
       : '<span class="neg">choose the customer first</span>';
   if (name)
     name.innerHTML = p
@@ -906,44 +902,90 @@ function matchP(qq) {
     .slice(0, 30)
     .map((x) => x[1]);
 }
-// The products sold last, newest first, each once: { p, when, id } (nothing typed in the search).
-function recentSold(max = 40) {
-  const seen = new Map();
+// Nothing typed: tiles with item names only (owner, 2026-12-23). The high runners stay at the top:
+// the items on the most bills of the last 30 days, today's included (bills, not quantity, so kg and
+// pieces compare). Below them the items sold last, newest first; as the day fills up with different
+// items the older ones drop off the end. 8 + 24 comes from the shops' own sales of Oct to Dec 2026:
+// it holds about 9 in 10 of the items sold next, and the busiest day had 31 different items.
+// While a shop has sold only a few items, its other products (A to Z) fill the space that is left.
+const HIGH_RUNNERS = 8,
+  RECENT_ITEMS = 24,
+  MORE_ITEMS = 60;
+function suggestedItems() {
   const bills = appData.sales
     .filter((s) => s.business === shownBusiness() && !s.isReturn && !s.isReversal && !s.reversedBy)
     .sort(
       (a, b) => (b.date + (b.time || "")).localeCompare(a.date + (a.time || "")) || b.id - a.id,
     );
+  const from = addDays(today(), -30);
+  const items = new Map(); // newest first
   for (const s of bills) {
-    for (const l of s.lines || []) {
-      const p = prod(l.productId);
-      if (p && p.active !== false && !seen.has(p.id))
-        seen.set(p.id, {
-          p,
-          when:
-            (s.date === today() ? "today" : formatDate(s.date)) + " " + (s.time || "").slice(0, 5),
-        });
-      if (seen.size >= max) return [...seen.values()];
+    for (const id of new Set((s.lines || []).map((l) => l.productId))) {
+      const p = prod(id);
+      if (!p || p.active === false) continue;
+      if (!items.has(id)) items.set(id, { p, bills: 0 });
+      if (s.date >= from) items.get(id).bills++;
     }
   }
-  return [...seen.values()];
+  const all = [...items.values()];
+  const high = all
+    .filter((x) => x.bills > 1)
+    .sort((x, y) => y.bills - x.bills)
+    .slice(0, HIGH_RUNNERS);
+  const recent = all.filter((x) => !high.includes(x)).slice(0, RECENT_ITEMS);
+  const more = appData.products
+    .filter((p) => p.active !== false && p.business === shownBusiness() && !items.has(p.id))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, MORE_ITEMS);
+  return { high: high.map((x) => x.p), recent: recent.map((x) => x.p), more };
 }
-// The list reaches down to the bottom of the bill beside it, with as many recent items as fit
-// (at least five). On a phone the bill is below the list, so it stays short.
+function itemTiles() {
+  const { high, recent, more } = suggestedItems();
+  // two products with one name (NOURVET twice): the code tells them apart
+  const shown = [...high, ...recent, ...more].map((p) => p.name.trim().toLowerCase());
+  const twin = (p) => shown.filter((n) => n === p.name.trim().toLowerCase()).length > 1;
+  const tile = (p, cls) =>
+    `<button type="button" class="itile ${cls}" data-id="${p.id}" onclick="addToBill(${p.id})" title="${escapeHtml(p.name)} · Rs ${formatNumber(p.retail)}${p.isService ? "" : ` · stock ${formatQty(p.qty)}`}"><span>${escapeHtml(p.name)}${twin(p) ? ` <small>${escapeHtml(p.code)}</small>` : ""}</span></button>`;
+  const part = (title, list, cls) =>
+    list.length
+      ? `<div class="rcap ${cls}">${title}</div><div class="itiles">${list.map((p) => tile(p, cls)).join("")}</div>`
+      : "";
+  return (
+    part(`${icon("graph-up-arrow")} High runners`, high, "high") +
+    part(`${icon("clock-history")} Recently sold`, recent, "recent") +
+    part(
+      `${icon("grid")} ${high.length || recent.length ? "More items" : "All items"}`,
+      more,
+      "more",
+    )
+  );
+}
+/** An item that is on the bill is marked, with how many (a tick for loose feed). */
+function markTiles() {
+  for (const t of document.querySelectorAll("#res .itile")) {
+    const l = bill?.lines.find((x) => x.productId === +t.dataset.id);
+    t.classList.toggle("on", !!l);
+    t.dataset.n = !l ? "" : prod(l.productId)?.sellByWeight ? "✓" : l.qty;
+  }
+}
+// The tiles reach down to the bottom of the bill beside them; what does not fit is left out (the
+// oldest first, at least eight stay). On a phone the bill is below the tiles, so they stay few.
 function fitRecent() {
   const res = document.getElementById("res");
   if (!res) return;
-  const rows = [...res.querySelectorAll(".rtr.recent")],
+  const tiles = [...res.querySelectorAll(".itile.recent, .itile.more")],
     section = res.closest("section"),
     box = res.closest(".restable"),
     bottom = (e) => e.getBoundingClientRect().bottom;
   box.style.minHeight = "";
-  res.classList.toggle("fit", rows.length > 0);
-  rows.forEach((r) => (r.hidden = false));
+  res.classList.toggle("fit", !!res.querySelector(".itile"));
+  tiles.forEach((r) => (r.hidden = false));
   const phone = innerWidth <= 900,
     end = bottom(section.parentElement.querySelector("aside"));
-  for (let i = rows.length - 1; i >= 5 && (phone || bottom(section) > end); i--)
-    rows[i].hidden = true;
+  for (let i = tiles.length - 1; i >= 8 && (phone || bottom(section) > end); i--)
+    tiles[i].hidden = true;
+  const more = res.querySelector(".rcap.more");
+  if (more) more.hidden = !res.querySelector(".itile.more:not([hidden])");
   if (!phone && bottom(section) < end)
     box.style.minHeight = box.offsetHeight + end - bottom(section) + "px";
 }
@@ -952,33 +994,35 @@ let resHi = 0; // which search result Enter adds (moved with ↑ ↓)
 function drawRes(qq) {
   const b = document.getElementById("res");
   if (!b) return;
-  const recent = qq ? [] : recentSold();
-  const list = qq ? matchP(qq) : recent.map((x) => x.p);
-  if (!qq && !list.length) {
-    b.innerHTML = `<div class="empty">Type a product name or code, or scan the barcode. F2 brings you back here from any screen.</div>`;
+  b.closest(".restable").classList.toggle("tiles", !qq);
+  if (!qq) {
+    b.innerHTML =
+      itemTiles() ||
+      `<div class="empty">Type a product name or code, or scan the barcode. F2 brings you back here from any screen.</div>`;
+    markTiles();
+    fitRecent();
     return;
   }
+  const list = matchP(qq);
   if (!list.length) {
     b.innerHTML = `<div class="empty">No product matches “${escapeHtml(qq)}”.</div>`;
     return;
   }
   // Company only matters to Khosa Traders (many makers of the same vaccine).
   const company = (p) => (isKT() ? `<span class="co">${escapeHtml(p.company || "")}</span>` : "");
-  b.innerHTML =
-    (qq ? "" : '<div class="rcap">Recently sold · click to add</div>') +
-    list
-      .map((p, i) => {
-        const st = p.isService ? '<span class="muted">service</span>' : formatQty(p.qty);
-        const w =
-          !p.isService && p.qty <= 0
-            ? ' <span class="chip danger">out</span>'
-            : !p.isService && p.qty <= lowOf(p)
-              ? ' <span class="chip warn">low</span>'
-              : "";
-        return `<div class="rtr ${qq ? (i === resHi ? "hot" : "") : "recent"}" onclick="addToBill(${p.id})"><span class="cd">${escapeHtml(p.code)}</span><span class="nm">${escapeHtml(p.name)}${p.sellByWeight ? ' <span class="chip">by weight</span>' : ""}${qq ? "" : ` <small class="sold">${recent[i].when}</small>`}</span>${company(p)}<span class="un">${escapeHtml(p.isService ? "" : p.unit || "PCS")}</span><span class="n">${st}${w}</span><span class="n b">${formatNumber(p.retail)}</span>
+  b.innerHTML = list
+    .map((p, i) => {
+      const st = p.isService ? '<span class="muted">service</span>' : formatQty(p.qty);
+      const w =
+        !p.isService && p.qty <= 0
+          ? ' <span class="chip danger">out</span>'
+          : !p.isService && p.qty <= lowOf(p)
+            ? ' <span class="chip warn">low</span>'
+            : "";
+      return `<div class="rtr ${i === resHi ? "hot" : ""}" onclick="addToBill(${p.id})"><span class="cd">${escapeHtml(p.code)}</span><span class="nm">${escapeHtml(p.name)}${p.sellByWeight ? ' <span class="chip">by weight</span>' : ""}</span>${company(p)}<span class="un">${escapeHtml(p.isService ? "" : p.unit || "PCS")}</span><span class="n">${st}${w}</span><span class="n b">${formatNumber(p.retail)}</span>
         </div>`;
-      })
-      .join("");
+    })
+    .join("");
   fitRecent();
 }
 function addToBill(id) {
@@ -1094,6 +1138,7 @@ function drawBill() {
   document.getElementById("bcount").textContent = bill.lines.length;
   drawCust();
   updateBillTotal();
+  markTiles();
   fitRecent(); // the bill grew or shrank
 }
 function stepQ(i, d) {
@@ -1318,6 +1363,21 @@ async function saveBillValidated() {
     return;
   }
   if (cust && !(await creditLimitOk(cust, total - paid))) return;
+  // Khosa Traders: who delivers it (owner, 2026-12-23). The invoice and the delivery are saved together.
+  let delivery = null;
+  if (billBiz() === "khosa_traders" && deliveriesOn()) {
+    delivery = await askDelivery(
+      appData.parties.find((p) => p.id == cust),
+      {
+        title: "Send to the delivery boy",
+        ok: "Send and save invoice",
+        none: "Save without delivery",
+        summary: `${lines.length} item${lines.length === 1 ? "" : "s"}, ${money(total)}`,
+      },
+    );
+    if (!delivery) return;
+    if (delivery.none) delivery = null;
+  }
   saving = true;
   let id;
   try {
@@ -1328,6 +1388,7 @@ async function saveBillValidated() {
       paid: bill.mop === "Credit" ? null : paid,
       note: (document.getElementById("bn")?.value || "").trim(),
       discount_reason: discountReason,
+      delivery,
       lines: lines.map((l) => ({
         product_id: l.productId,
         qty: lineBase(l),
@@ -1340,12 +1401,15 @@ async function saveBillValidated() {
     saving = false;
   }
   if (!id) return;
-  if (bill.orderId) await call("orderStatus", bill.orderId, "done", { done_ref: "sales #" + id });
+  if (bill.orderId)
+    await call("orderStatus", bill.orderId, "done", {
+      done_ref: newNo("sales", id),
+    });
   bill = null;
   sel = -1;
   toast(
-    change > 0 ? `✓ Sale saved — give change ${money(change)}` : "✓ Sale saved",
-    change > 0 ? 4000 : 1500,
+    `✓ Sale saved${delivery ? " and sent to the delivery boy" : ""} · ${newNo("sales", id)}${change > 0 ? ` — give change ${money(change)}` : ""}`,
+    change > 0 ? 4000 : 2500,
   );
   await refresh();
   render();
@@ -1366,6 +1430,7 @@ const RETURN_ROWS = 60;
 function returnRows(text, day) {
   const q = text.trim().toLowerCase();
   const digits = q.replace(/\D/g, "");
+  const asked = DOCNUMBERS.parse(q);
   const found = [];
   const bills = appData.sales
     .filter(
@@ -1381,7 +1446,7 @@ function returnRows(text, day) {
     const c = party(s.customerId);
     const whole =
       !q ||
-      q.replace("#", "") === String(s.id) ||
+      DOCNUMBERS.matches(asked, s) ||
       (c?.name || "walk-in").toLowerCase().includes(q) ||
       (digits.length >= 4 && (c?.phone || "").replace(/\D/g, "").includes(digits));
     const factor = s.subtotal > 0 ? s.total / s.subtotal : 1;
@@ -1402,7 +1467,7 @@ function askReturn() {
   returnPick = null;
   openModal(`<h3>${icon("arrow-return-left")} Return items</h3>
     <div class="row">
-      <div class="fld"><label for="rfind">1. Which item came back?</label><input id="rfind" type="search" autocomplete="off" placeholder="Item name, barcode, customer or phone" oninput="drawReturns()" onkeydown="if(event.key==='Enter'&&returnList.length)pickReturn(0)"></div>
+      <div class="fld"><label for="rfind">1. Which item came back?</label><input id="rfind" type="search" autocomplete="off" placeholder="Item name, barcode, customer, phone or invoice number" oninput="drawReturns()" onkeydown="if(event.key==='Enter'&&returnList.length)pickReturn(0)"></div>
       <div class="fld sm"><label for="rday">Day sold (if known)</label><input id="rday" type="date" max="${today()}" oninput="drawReturns()"></div>
     </div>
     <div class="tablewrap u-mt10" style="max-height:38vh" id="rlist"></div>
@@ -1440,7 +1505,7 @@ function drawReturns() {
               `<tr class="rpickrow${returnPick?.l.lineId === l.lineId ? " on" : ""}" onclick="pickReturn(${i})">
         <td class="u-nowrap">${s.date === today() ? "Today" : escapeHtml(formatDate(s.date))} <span class="muted u-fs11">${escapeHtml(s.time)}</span></td>
         <td><b>${escapeHtml(p.name)}</b></td>
-        <td>${escapeHtml(c?.name || "Walk-in")}</td>
+        <td>${escapeHtml(c?.name || "Walk-in")} <span class="muted u-fs11">${escapeHtml(s.no)}</span></td>
         <td class="n">${formatQty(l.left)} ${escapeHtml(p.unit || "PCS")}</td>
         <td class="n">${money(unit * l.left)}</td>
         <td class="n"><button class="btn sm sec">Choose</button></td></tr>`,
@@ -1533,7 +1598,7 @@ let saleReturnDraft = null;
 function returnModal(id) {
   const s = appData.sales.find((x) => x.business === billBiz() && !x.isReturn && x.id === id);
   if (!s) {
-    toast(`Bill #${id || "?"} not found`);
+    toast(`${recNo("sales", id)} not found`);
     return;
   }
   if (s.isReversal) {
@@ -1541,7 +1606,7 @@ function returnModal(id) {
     return;
   }
   if (s.reversedBy) {
-    toast(`Bill #${id} was reversed — nothing to return`);
+    toast(`${s.no} was reversed — nothing to return`);
     return;
   }
   const factor = s.subtotal > 0 ? s.total / s.subtotal : 1;
@@ -1555,7 +1620,7 @@ function returnModal(id) {
     })),
   };
   if (!saleReturnDraft.lines.some((l) => l.left > 0)) {
-    toast(`Everything on bill #${id} has already been returned`);
+    toast(`Everything on ${s.no} has already been returned`);
     return;
   }
   const modes =
@@ -1566,7 +1631,7 @@ function returnModal(id) {
       ? `<option value="Account">Take off ${escapeHtml(party(s.customerId)?.name || "customer")}'s balance</option>`
       : "");
   const olderSale = s.date < today();
-  openModal(`<h3>${icon("arrow-return-left")} Return from bill #${s.id}</h3>
+  openModal(`<h3>${icon("arrow-return-left")} Return from ${escapeHtml(s.no)}</h3>
     <p class="muted u-fs12">${escapeHtml(formatDate(s.date))} ${escapeHtml(s.time)} · ${escapeHtml(party(s.customerId)?.name || "Walk-in")} · paid ${escapeHtml(s.mop)} · total ${money(s.total)}</p>
     <div class="tablewrap" style="max-height:40vh">
       <table>
@@ -1675,6 +1740,8 @@ function opdScreen(v) {
       petId: "",
       nextDue: "",
       nextDueFor: "",
+      owner: { name: "", phone: "", address: "" },
+      pet: { ...NO_PET },
       weight: "",
       vaccines: "",
       treatment: "",
@@ -1685,7 +1752,6 @@ function opdScreen(v) {
           <h2>${icon("heart-pulse")} OPD visit</h2>
         </div>
         <div class="row">
-          <div class="fld"><label>Patient / pet</label><input id="op" value="${escapeHtml(visit.patientName)}" placeholder="optional"></div>
           <div class="fld"><label>Doctor</label><select id="od">${appData.settings.doctors.map((d) => `<option ${d === visit.doctor ? "selected" : ""}>${escapeHtml(d)}</option>`).join("")}</select>
           </div>
           <div class="fld sm"><label>Consultation</label><input id="oc" type="number" value="${visit.consultFee}"></div>
@@ -1699,48 +1765,61 @@ function opdScreen(v) {
         <div class="tot" style="margin-top:8px;border-radius:7px"><span>Total</span><span id="ot">${currencySymbol()} 0</span>
         </div>
         <div class="pay" id="opay" style="padding:6px 0"></div>
-        <div class="row">
-          <div class="fld"><label>Customer (needed for credit)</label><select id="ocu" data-search><option value="">Walk-in</option>${customersFor(
-            "pets_medic",
-          )
-            .map(
-              (c) =>
-                `<option value="${c.id}" ${c.id == visit.customerId ? "selected" : ""}>${escapeHtml(c.name)}</option>`,
+        <details class="opdmore" id="opdwho" ${visit.who ? "open" : ""} ontoggle="if(visit){visit.who=this.open;drawWhoLine()}">
+          <summary>Customer and pet details <span id="owho"></span></summary>
+        <div class="opdwho">
+          <div class="opdbox">
+            <h4>${icon("person")} Customer</h4>
+            <div class="fld"><label>Find customer</label><select id="ocu" data-search><option value="">New / walk-in</option>${customersFor(
+              "pets_medic",
             )
-            .join("")}</select>
+              .map(
+                (c) =>
+                  `<option value="${c.id}" ${c.id == visit.customerId ? "selected" : ""}>${escapeHtml(c.name)}</option>`,
+              )
+              .join("")}</select>
           </div>
-          <div class="fld" id="opet"></div>
+            <div class="row" id="oown"></div>
+          </div>
+          <div class="opdbox">
+            <h4>${icon("heart")} Pet</h4>
+            <div id="opet"></div>
+          </div>
+        </div>
+        </details>
+        <details class="opdmore" ${visit.more || visit.vaccines || visit.treatment || visit.nextDue ? "open" : ""} ontoggle="visit&&(visit.more=this.open)">
+          <summary>Vaccine, treatment, next visit</summary>
+          <div class="row">
+            <div class="fld"><label for="ova">Vaccine given</label><input id="ova" list="oval" value="${escapeHtml(visit.vaccines)}" placeholder="e.g. Rabies, DHPPi"><datalist id="oval">${VACCINES.map((s) => `<option value="${s}">`).join("")}</datalist>
+            </div>
+            <div class="fld"><label for="otr">Treatment</label><input id="otr" value="${escapeHtml(visit.treatment)}"></div>
+            <div class="fld"><label for="ond">Next visit on</label><input id="ond" type="date" value="${escapeHtml(visit.nextDue)}"></div>
+            <div class="fld"><label for="onf">Next visit for</label><input id="onf" list="onfl" value="${escapeHtml(visit.nextDueFor)}" placeholder="e.g. Rabies vaccine"><datalist id="onfl">${["Vaccination", "Rabies vaccine", "Deworming", "Booster", "Check-up", "Stitches removal"].map((s) => `<option value="${s}">`).join("")}</datalist>
+            </div>
+          </div>
+        </details>
+        <div class="row u-mt8">
+          <div class="fld"><label for="on">Problem / note</label><input id="on" value="${escapeHtml(visit.note ?? "")}" oninput="visit.note=this.value"></div>
           <div class="fld xs"><label for="opd_paid">Received</label><input id="opd_paid" type="number" min="0" step="0.01" value="${escapeHtml(visit.received ?? "")}" placeholder="full" oninput="visit.received=this.value"></div>
-        </div>
-        <div class="row">
-          <div class="fld xs"><label>Weight (kg)</label><input id="ow" type="number" step="0.1" min="0" value="${escapeHtml(visit.weight)}"></div>
-          <div class="fld"><label>Vaccines given (comma between)</label><input id="ova" list="oval" value="${escapeHtml(visit.vaccines)}" placeholder="e.g. Rabies, DHPPi"><datalist id="oval">${VACCINES.map((s) => `<option value="${s}">`).join("")}</datalist>
-          </div>
-          <div class="fld"><label>Treatment</label><input id="otr" value="${escapeHtml(visit.treatment)}" placeholder="what was done / prescribed"></div>
-        </div>
-        <div class="row">
-          <div class="fld"><label for="on">Note / diagnosis</label><input id="on" value="${escapeHtml(visit.note ?? "")}" oninput="visit.note=this.value"></div>
-          <div class="fld sm"><label>Next visit / vaccine due</label><input id="ond" type="date" value="${escapeHtml(visit.nextDue)}"></div>
-          <div class="fld sm"><label>Due for</label><input id="onf" list="onfl" value="${escapeHtml(visit.nextDueFor)}" placeholder="e.g. Rabies vaccine"><datalist id="onfl">${["Vaccination", "Rabies vaccine", "Deworming", "Booster", "Check-up", "Stitches removal"].map((s) => `<option value="${s}">`).join("")}</datalist>
-          </div>
           <div class="fld xs u-self-end"><button class="btn o" onclick="saveVisit()">${icon("floppy")} Save</button>
           </div>
         </div>
       </div>`),
   );
-  document.getElementById("op").oninput = (e) => (visit.patientName = e.target.value);
   document.getElementById("od").onchange = (e) => (visit.doctor = e.target.value);
   document.getElementById("ocu").onchange = (e) => {
     visit.customerId = e.target.value;
-    visit.petId = "";
-    drawVisitPet();
+    fillOwner();
+    pickVisitPet("", !!visit.petId);
+    drawVisitOwner();
   };
   document.getElementById("ond").onchange = (e) => (visit.nextDue = e.target.value);
   document.getElementById("onf").oninput = (e) => (visit.nextDueFor = e.target.value);
-  document.getElementById("ow").oninput = (e) => (visit.weight = e.target.value);
   document.getElementById("ova").oninput = (e) => (visit.vaccines = e.target.value);
   document.getElementById("otr").oninput = (e) => (visit.treatment = e.target.value);
+  drawVisitOwner();
   drawVisitPet();
+  drawWhoLine();
   document.getElementById("oc").oninput = (e) => {
     visit.consultFee = +e.target.value || 0;
     updateVisitTotal();
@@ -1781,34 +1860,193 @@ function visitCount(list) {
   const n = list.filter((o) => !o.isReversal && !o.reversedBy).length;
   return `${n} visit${n === 1 ? "" : "s"}`;
 }
-// Optional: which of the customer's pets this visit is for (fills the patient name).
+/* The customer and the pet of the visit (owner, 2026-12-23). A saved one is picked and its details
+   fill in; a new one is typed and is saved with the visit. Everything is optional for a walk-in. */
+// They stay folded until the arrow is pressed (owner, 2026-12-23). The closed line says who is chosen;
+// credit, and anything missing in there, opens it.
+function drawWhoLine() {
+  const line = document.getElementById("owho");
+  if (!line) return;
+  const names = [visit.owner.name, visit.patientName].map((x) => String(x || "").trim());
+  line.textContent = visit.who ? "" : names.filter(Boolean).join(" · ");
+}
+function openVisitWho() {
+  visit.who = true;
+  const box = document.getElementById("opdwho");
+  if (box) box.open = true;
+}
+const NO_PET = { species: "", sex: "", age: "", unit: "years" };
+// The visit's boxes as the saved customer has them.
+function fillOwner() {
+  const c = visit.customerId ? party(visit.customerId) : null;
+  visit.owner = { name: c?.name || "", phone: c?.phone || "", address: c?.address || "" };
+}
+function drawVisitOwner() {
+  const b = document.getElementById("oown");
+  const o = visit.owner,
+    saved = !!visit.customerId;
+  b.innerHTML = `<div class="fld" ${saved ? "hidden" : ""}><label for="oname">Name</label><input id="oname" value="${escapeHtml(o.name)}"></div>
+    <div class="fld"><label for="ophone">Phone</label><input id="ophone" inputmode="tel" value="${escapeHtml(o.phone)}" placeholder="03xx xxxxxxx"></div>
+    <div class="fld"><label for="oaddr">Address</label><input id="oaddr" value="${escapeHtml(o.address)}"></div>`;
+  document.getElementById("oname").oninput = (e) => (o.name = e.target.value);
+  document.getElementById("ophone").oninput = (e) => (o.phone = e.target.value);
+  document.getElementById("oaddr").oninput = (e) => (o.address = e.target.value);
+}
+// A birth date as one plain number (months for a young pet, else years), and back.
+function petAge(birth) {
+  if (!birth) return { age: "", unit: "years" };
+  const [y, m, d] = birth.split("-").map(Number),
+    [ty, tm, td] = today().split("-").map(Number);
+  const n = Math.max(0, (ty - y) * 12 + tm - m - (td < d ? 1 : 0));
+  return n < 12
+    ? { age: String(n), unit: "months" }
+    : { age: String(Math.floor(n / 6) / 2), unit: "years" };
+}
+function birthFromAge(age, unit) {
+  if (age === "") return "";
+  const [y, m, d] = today().split("-").map(Number);
+  const n = y * 12 + (m - 1) - Math.round(+age * (unit === "months" ? 1 : 12));
+  const year = Math.floor(n / 12),
+    month = (n % 12) + 1;
+  const day = Math.min(d, new Date(Date.UTC(year, month, 0)).getUTCDate());
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+// Chooses a saved pet, or none; the typed details of a new pet stay unless a saved one was showing.
+function pickVisitPet(id, clear = true) {
+  visit.petId = id;
+  const x = id ? appData.pets.find((p) => p.id == id) : null;
+  if (x) {
+    visit.patientName = x.name;
+    const { species, sex } = x;
+    visit.pet = { species, sex, ...petAge(x.birthDate) };
+  } else if (clear) {
+    visit.patientName = "";
+    visit.pet = { ...NO_PET };
+  }
+  drawVisitPet();
+}
 function drawVisitPet() {
   const b = document.getElementById("opet");
   if (!b) return;
-  if (!visit.customerId) {
-    b.innerHTML = "";
-    return;
+  const x = visit.pet,
+    saved = !!visit.petId,
+    list = visit.customerId ? petsOf(visit.customerId) : [];
+  const options = (all, now) =>
+    all.map((s) => `<option ${s === now ? "selected" : ""}>${escapeHtml(s)}</option>`).join("");
+  const kinds = [...new Set(["", ...SPECIES, x.species])];
+  b.innerHTML = `${
+    list.length
+      ? `<div class="fld"><label for="opp">Which pet?</label>
+      <div class="flex"><select id="opp" class="u-flex1"><option value="">— new pet —</option>${list.map((p) => `<option value="${p.id}" ${p.id == visit.petId ? "selected" : ""}>${escapeHtml(p.name)}${p.species ? " (" + escapeHtml(p.species) + ")" : ""}</option>`).join("")}</select>${saved ? `<button class="btn sm sec" title="Earlier visits, weight and vaccines" onclick="petHistoryModal(${+visit.petId})">${icon("clock-history")} History</button>` : ""}</div></div>`
+      : ""
   }
-  const list = petsOf(visit.customerId);
-  b.innerHTML = `<label>Pet (optional)</label>
-    <div class="flex"><select id="opp" class="u-flex1"><option value="">—</option>${list.map((x) => `<option value="${x.id}" ${x.id == visit.petId ? "selected" : ""}>${escapeHtml(x.name)}${x.species ? " (" + escapeHtml(x.species) + ")" : ""}</option>`).join("")}</select><button class="btn sm sec" title="Add a pet to this customer" onclick="petModal(null,${+visit.customerId},'visit')">+ Pet</button>${visit.petId ? `<button class="btn sm sec" title="Earlier visits, weight and vaccines" onclick="petHistoryModal(${+visit.petId})">${icon("clock-history")} History</button>` : ""}
+    <div class="row">
+      <div class="fld" ${saved ? "hidden" : ""}><label for="op">Pet's name</label><input id="op" value="${escapeHtml(visit.patientName)}"></div>
+      <div class="fld"><label for="opsp">Animal</label><select id="opsp">${options(kinds, x.species)}</select></div>
+    </div>
+    <div class="row">
+      <div class="fld"><label for="opy">Age</label><div class="flex opdage"><input id="opy" type="number" min="0" step="0.5" value="${escapeHtml(x.age)}" placeholder="e.g. 2"><select id="opu" aria-label="Age in years or months">${options(["years", "months"], x.unit)}</select></div></div>
+      <div class="fld"><label for="opsx">Male / female</label><select id="opsx">${options(["", "Male", "Female"], x.sex)}</select></div>
+      <div class="fld"><label for="ow">Weight (kg)</label><input id="ow" type="number" step="0.1" min="0" value="${escapeHtml(visit.weight)}"></div>
     </div>`;
-  document.getElementById("opp").onchange = (e) => {
-    visit.petId = e.target.value;
-    const x = appData.pets.find((p) => p.id == e.target.value);
-    if (x) {
-      visit.patientName = x.name;
-      document.getElementById("op").value = x.name;
-    }
-    drawVisitPet();
-  };
+  const on = (id, fn) => (document.getElementById(id).oninput = (e) => fn(e.target.value));
+  on("op", (v) => (visit.patientName = v));
+  on("opsp", (v) => (x.species = v));
+  on("opsx", (v) => (x.sex = v));
+  on("opy", (v) => (x.age = v));
+  on("opu", (v) => (x.unit = v));
+  on("ow", (v) => (visit.weight = v));
+  const pick = document.getElementById("opp");
+  if (pick) pick.onchange = (e) => pickVisitPet(e.target.value);
+}
+// What was typed about the customer and the pet, and what is still missing.
+function visitWho() {
+  const t = (v) => String(v ?? "").trim();
+  const typed = Object.fromEntries(Object.entries(visit.owner).map(([k, v]) => [k, t(v)]));
+  const owner = !visit.customerId && typed.name ? typed : null;
+  const pet = Object.fromEntries(Object.entries(visit.pet).map(([k, v]) => [k, t(v)]));
+  const petTyped = !!(pet.species || pet.sex || pet.age);
+  let missing = "";
+  if (!visit.customerId && !typed.name && (typed.phone || typed.address))
+    missing = "Write the customer's name too";
+  else if (petTyped && !t(visit.patientName)) missing = "Write the pet's name too";
+  else if (petTyped && !visit.customerId && !owner)
+    missing = "Write the customer's name, so the pet's details are kept";
+  else if (pet.age !== "" && !(+pet.age >= 0 && +pet.age <= (pet.unit === "months" ? 240 : 80)))
+    missing = "Check the pet's age";
+  return { owner, typed, pet, missing };
+}
+// 0300-1234567 and +92 300 1234567 are the same phone.
+const phoneDigits = (v) =>
+  String(v || "")
+    .replace(/\D/g, "")
+    .replace(/^92/, "")
+    .replace(/^0/, "");
+// A saved customer with the same phone number, else the same name.
+function sameCustomer(o) {
+  const list = customersFor("pets_medic");
+  const phone = phoneDigits(o.phone);
+  return (
+    (phone.length >= 9 &&
+      list.find((c) => phoneDigits(c.phone) === phone || phoneDigits(c.whatsapp) === phone)) ||
+    list.find((c) => c.name.trim().toLowerCase() === o.name.toLowerCase()) ||
+    null
+  );
+}
+// Saves a new customer or pet, or the details changed on a saved one. False = something was refused.
+async function saveVisitWho() {
+  const { typed, pet } = visitWho();
+  const old = visit.customerId ? party(visit.customerId) : null;
+  if (old ? typed.phone !== old.phone || typed.address !== old.address : typed.name) {
+    const id = await call("saveParty", {
+      id: old?.id,
+      type: old?.type || "customer",
+      business: "pets_medic",
+      active: old ? old.active : true,
+      name: old?.name || typed.name,
+      phone: typed.phone,
+      address: typed.address,
+      ...(!old || !old.whatsapp || old.whatsapp === old.phone ? { whatsapp: typed.phone } : {}),
+    });
+    if (!id) return false;
+    visit.customerId = String(id);
+  }
+  const name = visit.patientName.trim();
+  if (!visit.customerId || !name) return true;
+  const known = visit.petId
+    ? appData.pets.find((p) => p.id == visit.petId)
+    : petsOf(visit.customerId).find((p) => p.name.toLowerCase() === name.toLowerCase());
+  const next = {};
+  for (const k of ["species", "sex"])
+    // a pet found by its name keeps what was left blank here
+    next[k] = pet[k] || (known && !visit.petId ? known[k] : "");
+  const was = petAge(known?.birthDate);
+  const sameAge = pet.age === was.age && (pet.age === "" || pet.unit === was.unit);
+  const blankAge = !visit.petId && !pet.age;
+  const birth = known && (sameAge || blankAge) ? known.birthDate : birthFromAge(pet.age, pet.unit);
+  if (!known || birth !== known.birthDate || ["species", "sex"].some((k) => next[k] !== known[k])) {
+    const id = await call("savePet", {
+      id: known?.id,
+      party_id: +visit.customerId,
+      name: known?.name || name,
+      ...next,
+      breed: known?.breed || "",
+      colour: known?.colour || "",
+      birth_date: birth,
+      notes: known?.notes || "",
+      active: true,
+    });
+    if (!id) return false;
+    visit.petId = String(id);
+  } else visit.petId = String(known.id);
+  return true;
 }
 function opdScreenRepay() {
   document.getElementById("opd_paid").disabled = visit.mop === "Credit";
   document.getElementById("opay").innerHTML = appData.settings.paymentModes
     .map(
       (m, i) =>
-        `<button class="${m === visit.mop ? "on" : ""}" onclick="visit.mop=appData.settings.paymentModes[${i}];opdScreenRepay()">${escapeHtml(m)}</button>`,
+        `<button class="${m === visit.mop ? "on" : ""}" onclick="visit.mop=appData.settings.paymentModes[${i}];opdScreenRepay();if(visit.mop==='Credit')openVisitWho()">${escapeHtml(m)}</button>`,
     )
     .join("");
 }
@@ -1924,14 +2162,37 @@ async function saveVisitValidated() {
     change = paid - total;
     paid = total;
   }
-  const cust = document.getElementById("ocu").value;
+  let cust = document.getElementById("ocu").value;
+  const who = visitWho();
+  if (who.missing) {
+    openVisitWho();
+    toast(who.missing, 3000);
+    return;
+  }
   if (visit.nextDue && visit.nextDue <= today()) {
     toast("The next due date should be after today", 2500);
     return;
   }
-  if (paid < total && !cust) {
+  if (paid < total && !cust && !who.owner) {
+    openVisitWho();
     toast("Credit OPD needs a named customer — pick or add one", 2500);
     return;
+  }
+  if (!cust && who.owner) {
+    const same = sameCustomer(who.owner);
+    if (
+      same &&
+      (await askConfirm(
+        `${same.name}${same.phone ? " (" + same.phone + ")" : ""} is already a saved customer. Use that account?`,
+        { title: "Same customer?", ok: "Yes, use it", cancel: "No, new customer" },
+      ))
+    ) {
+      visit.customerId = String(same.id);
+      visit.owner.address = visit.owner.address.trim() || same.address;
+      if (!who.owner.phone || phoneDigits(who.owner.phone) === phoneDigits(same.phone))
+        visit.owner.phone = same.phone;
+      cust = visit.customerId;
+    }
   }
   if (cust && !(await creditLimitOk(cust, total - paid))) return;
   const changedMeds = meds.filter((l) => {
@@ -1956,6 +2217,11 @@ async function saveVisitValidated() {
     if (medReason === null) return;
   }
   saving = true;
+  if (!(await saveVisitWho())) {
+    saving = false;
+    return;
+  }
+  cust = visit.customerId;
   const id = await call("post", "opd", {
     business: "pets_medic",
     patient: visit.patientName,
@@ -1979,10 +2245,15 @@ async function saveVisitValidated() {
     treatment: visit.treatment,
   });
   saving = false;
-  if (!id) return;
+  if (!id) {
+    // the customer and pet are saved already: show them as chosen, so a second try adds nobody twice
+    await refresh();
+    render();
+    return;
+  }
   visit = null;
   toast(
-    change > 0 ? `✓ OPD saved — give change ${money(change)}` : "✓ OPD saved",
+    `✓ OPD saved · ${newNo("opd", id)}${change > 0 ? ` — give change ${money(change)}` : ""}`,
     change > 0 ? 4000 : 1500,
   );
   await refresh();
@@ -2070,7 +2341,7 @@ async function saveExp() {
   });
   saving = false;
   if (!id) return;
-  toast("✓ Expense saved");
+  toast(`✓ Expense saved · ${newNo("expenses", id)}`, 2500);
   await refresh();
   render();
 }
@@ -2191,8 +2462,9 @@ function supplierPage(v, p) {
         <div class="scr stmtcard">
           <div class="sb">
             <h3 class="u-m0">${icon("journal-text")} Purchases and payments</h3>
+            <div class="exp"><button class="btn sm sec" onclick="statementExcel(${p.id})">${icon("file-earmark-spreadsheet")} Excel</button><button class="btn sm sec" onclick="statementPdf(${p.id})">${icon("filetype-pdf")} PDF</button><button class="btn sm sec" onclick="printStatement(${p.id},'','')">${icon("printer")} Print</button></div>
           </div>
-          <div id="sstmt"><div class="empty">Loading…</div></div>
+          <div id="sstmt"><div class="empty waiting">Loading…</div></div>
         </div>
       </aside>
     </div>`);
@@ -2212,7 +2484,7 @@ function supplierPage(v, p) {
           .reverse()
           .map(
             (x) =>
-              `<tr${revStyle(x)}><td>${escapeHtml(x.time)}</td><td><span class="muted">${escapeHtml(x.note || "")}</span></td><td>${escapeHtml(x.mop)}</td><td class="n">${formatNumber(x.amount)}${x.discount ? ' <span class="chip">disc ' + formatNumber(x.discount) + "</span>" : ""}</td><td class="u-nowrap">${revCell("payments", x, "supplier payment")} ${printLink("payments", x)}</td>
+              `<tr${revStyle(x)}><td>${escapeHtml(x.time)}</td><td>${escapeHtml(x.isReversal ? x.refNo : x.no)} <span class="muted">${escapeHtml(x.note || "")}</span></td><td>${escapeHtml(x.mop)}</td><td class="n">${formatNumber(x.amount)}${x.discount ? ' <span class="chip">disc ' + formatNumber(x.discount) + "</span>" : ""}</td><td class="u-nowrap">${revCell("payments", x, "supplier payment")} ${printLink("payments", x)}</td>
               </tr>`,
           )
           .join("")}</tbody>
@@ -2303,7 +2575,7 @@ function supPayScreen(v) {
           .reverse()
           .map(
             (p) =>
-              `<tr${revStyle(p)}><td>${escapeHtml(p.time)}</td><td>${escapeHtml(party(p.partyId)?.name || "-")} <span class="muted">${escapeHtml(p.note || "")}</span></td><td>${escapeHtml(p.mop)}</td><td class="n">${formatNumber(p.amount)}${p.discount ? ' <span class="chip">disc ' + formatNumber(p.discount) + "</span>" : ""}</td><td class="u-nowrap">${revCell("payments", p, "supplier payment")} ${printLink("payments", p)}</td>
+              `<tr${revStyle(p)}><td>${escapeHtml(p.time)}</td><td>${escapeHtml(party(p.partyId)?.name || "-")} <span class="muted">${escapeHtml(p.isReversal ? p.refNo : p.no)} ${escapeHtml(p.note || "")}</span></td><td>${escapeHtml(p.mop)}</td><td class="n">${formatNumber(p.amount)}${p.discount ? ' <span class="chip">disc ' + formatNumber(p.discount) + "</span>" : ""}</td><td class="u-nowrap">${revCell("payments", p, "supplier payment")} ${printLink("payments", p)}</td>
               </tr>`,
           )
           .join("")}</tbody>
@@ -2342,10 +2614,11 @@ async function saveSupPayValidated() {
     return;
   }
   const p = party(id);
+  if (awayFor !== p.business) await loadAway();
   if (
     amt + disc > Math.max(0, p.balance) &&
     !(await askConfirm(
-      `${p.name}: paying ${formatNumber(amt)} but only ${formatNumber(Math.max(0, p.balance))} is owed.\nThe extra becomes an advance. Continue?`,
+      `${p.name}: paying ${formatNumber(amt)} but only ${formatNumber(Math.max(0, p.balance))} is owed.\nThe extra becomes an advance.${awayText(p) ? `\n\n${p.name}: ${awayText(p)}. A payment of that is entered on that branch's PC.` : ""} Continue?`,
     ))
   )
     return;
@@ -2360,14 +2633,14 @@ async function saveSupPayValidated() {
   });
   saving = false;
   if (!r) return;
-  toast("✓ Supplier paid");
+  toast(`✓ Supplier paid · ${newNo("payments", r, { direction: "out" })}`, 2500);
   await refresh();
   render();
   if (appData.settings.receipt.autoPrint) printReceipt("payments", r);
 }
 // Recovery: money received from a customer against their balance.
-// Left: the form, who owes (oldest bills flagged after a week), today's recoveries and insights.
-// Right: the selected customer's full statement as a document that can be saved as a picture.
+// Left: the form and insights about the chosen customer (owner, 2026-12-23: nothing else there).
+// Right: the same customer's full statement as a document that can be saved as a picture.
 const OVERDUE_DAYS = 7;
 let recAges = new Map(); // party id → { daysOldest, oldest } from the ageing report
 
@@ -2381,23 +2654,14 @@ async function recoveryScreen(v) {
     return accountsScreen(v);
   }
   const seq = renderSeq;
-  const ages = await call("ageing", { side: "ar", business: shownBusiness() });
+  const [ages] = await Promise.all([
+    call("ageing", { side: "ar", business: shownBusiness() }),
+    loadAway(), // what the same customers owe in another branch's books
+  ]);
   if (seq !== renderSeq) return; // the cashier moved to another screen while this loaded
   recAges = new Map((ages || []).map((a) => [a.party_id, a]));
 
   const eligible = customersFor(shownBusiness());
-  const cust = appData.parties
-    .filter(
-      (p) =>
-        (p.type === "customer" || p.type === "both") &&
-        p.balance > 0 &&
-        p.business === shownBusiness(),
-    )
-    .sort((a, b) => b.balance - a.balance);
-  const totRec = cust.reduce((a, p) => a + p.balance, 0);
-  const daysOf = (p) => recAges.get(p.id)?.daysOldest || 0;
-  const overdue = cust.filter((p) => daysOf(p) > OVERDUE_DAYS);
-
   const grid = makeElement(`<div class="recgrid">
       <div class="recleft"></div>
       <aside class="recright">
@@ -2415,29 +2679,12 @@ async function recoveryScreen(v) {
   v.appendChild(grid);
   const left = grid.querySelector(".recleft");
 
-  if (overdue.length && !page)
-    left.appendChild(
-      makeElement(`<div class="alertbar">${icon("exclamation-triangle-fill")}
-          <div><b>${overdue.length} customer(s) have not paid for more than a week</b> — ${money(overdue.reduce((a, p) => a + p.balance, 0))} waiting.
-            <span class="muted">Oldest first: ${overdue
-              .slice()
-              .sort((a, b) => daysOf(b) - daysOf(a))
-              .slice(0, 3)
-              .map((p) => `${escapeHtml(p.name)} (${daysOf(p)} days)`)
-              .join(", ")}</span>
-          </div>
-        </div>`),
-    );
-
   const pick = page
     ? `<input type="hidden" id="rc" value="${open.id}">`
     : `<div class="fld"><div class="lblrow"><label for="rc">Customer</label><button class="link" id="rcnew" onclick="newRecoveryCustomer()">+ New customer</button></div><select id="rc" data-search onchange="rcBal()"><option value="">${eligible.length ? "Choose a customer" : "No active customers"}</option>${eligible
         .slice()
-        .sort((a, b) => (b.balance > 0) - (a.balance > 0) || a.name.localeCompare(b.name))
-        .map(
-          (c) =>
-            `<option value="${c.id}">${escapeHtml(c.name)} — ${c.balance > 0 ? "owes " + stMoney(c.balance) : c.balance < 0 ? "advance " + stMoney(-c.balance) : "no balance"}</option>`,
-        )
+        .sort((a, b) => owedAll(b) - owedAll(a) || a.name.localeCompare(b.name))
+        .map((c) => `<option value="${c.id}">${escapeHtml(c.name)} — ${balanceText(c)}</option>`)
         .join("")}</select>
           </div>`;
   const head = page
@@ -2479,21 +2726,16 @@ async function recoveryScreen(v) {
       </div>`),
   );
 
-  const t = today(),
-    list = appData.payments.filter(
-      (p) =>
-        p.direction === "in" &&
-        p.date === t &&
-        p.business === shownBusiness() &&
-        (!page || p.partyId === open.id),
-    );
   if (page) {
     // only this customer's receipts of today (to print or reverse); the day's total is on Today
+    const list = appData.payments.filter(
+      (p) => p.direction === "in" && p.date === today() && p.partyId === open.id,
+    );
     left.appendChild(
       makeElement(
         `<div class="scr u-mt10">
           <h3 class="u-m0">Received from this customer today — ${money(list.reduce((a, p) => a + p.amount, 0))}</h3>
-          ${list.length ? `<div class="tablewrap" style="max-height:30vh;margin-top:6px"><table><tbody>${recRows(list.slice().reverse(), false)}</tbody></table></div>` : '<div class="empty">Nothing received from this customer today.</div>'}
+          ${list.length ? `<div class="tablewrap" style="max-height:30vh;margin-top:6px"><table><tbody>${recRows(list.slice().reverse())}</tbody></table></div>` : '<div class="empty">Nothing received from this customer today.</div>'}
         </div>`,
       ),
     );
@@ -2502,43 +2744,15 @@ async function recoveryScreen(v) {
     setTimeout(() => document.getElementById("ra")?.focus(), 50);
     return;
   }
-  const expand = (fn) =>
-    `<button class="iconbtn" title="Open full screen" aria-label="Open full screen" onclick="${fn}">${icon("arrows-fullscreen")}</button>`;
-  left.appendChild(
-    makeElement(`<div class="scr u-mt10">
-        <div class="sb">
-          <h3 class="u-m0">Who owes</h3>
-          <div class="flex"><span class="b">Total ${money(totRec)}</span>${expand("owesFull()")}</div>
-        </div>
-        ${
-          cust.length
-            ? `<div class="tablewrap" style="max-height:34vh;margin-top:8px">
-            <table>
-              <thead>${OWES_HEAD}</thead>
-              <tbody>${owesRows(cust)}</tbody>
-            </table>
-          </div>`
-            : `<div class="empty">No customer owes a balance. Credit sales appear here automatically.</div>`
-        }
-      </div>`),
-  );
-
-  left.appendChild(
-    makeElement(
-      `<div class="scr u-mt10">
-          <div class="sb">
-            <h3 class="u-m0">Recoveries today — ${money(list.reduce((a, p) => a + p.amount, 0))}</h3>${expand("recFull()")}
-          </div>
-          ${list.length ? `<div class="tablewrap" style="max-height:30vh;margin-top:6px"><table><tbody>${recRows(list.slice().reverse(), false)}</tbody></table></div>` : '<div class="empty">No recovery yet today.</div>'}
-        </div>`,
-    ),
-  );
-
-  left.appendChild(recoveryInsights(cust, overdue, daysOf));
+  left.appendChild(makeElement('<div class="scr u-mt10" id="recins"></div>'));
   // opened from Accounts with a customer chosen: pick them
   const selectable = eligible.some((c) => c.id === Number(acOpen));
-  const defaultCustomer = cust.find((c) => c.active);
-  document.getElementById("rc").value = selectable ? acOpen : (defaultCustomer?.id ?? "");
+  const most = eligible.slice().sort((a, b) => owedAll(b) - owedAll(a))[0];
+  document.getElementById("rc").value = selectable
+    ? acOpen
+    : most && owedAll(most) > 0
+      ? most.id
+      : "";
   acOpen = null;
   makeSearchable(document.getElementById("rc"));
   rcBal();
@@ -2556,28 +2770,21 @@ function newRecoveryCustomer() {
   });
 }
 
-// ---- Recovery lists: the same rows on the screen and in the full-screen view ----
-const OWES_HEAD = '<tr><th>Customer</th><th class="n">Owes</th><th>Unpaid since</th><th></th></tr>';
-function owesRows(cust, inPopup = false) {
-  return cust
-    .map((p) => {
-      const d = recAges.get(p.id)?.daysOldest || 0;
-      const since = recAges.get(p.id)?.oldest;
-      const age =
-        d > OVERDUE_DAYS
-          ? `<span class="chip danger">${d} days</span>`
-          : since
-            ? `<span class="muted">${d} day(s)</span>`
-            : "";
-      return `<tr><td>${escapeHtml(p.name)}${inPopup && p.phone ? ` <span class="muted">${escapeHtml(p.whatsapp || p.phone)}</span>` : ""}</td><td class="n b">${formatNumber(p.balance)}</td><td>${age}${inPopup && since ? ` <span class="muted">since ${formatDate(since)}</span>` : ""}</td><td><button class="link" onclick="${inPopup ? "closeModal();" : ""}pickRec(${p.id})">recover</button></td></tr>`;
-    })
-    .join("");
+/** What a customer owes here and in the other branches' books together. */
+const owedAll = (p) => p.balance + awayOf(p).reduce((a, r) => a + r.balance, 0);
+function balanceText(p) {
+  const n = owedAll(p);
+  const places = awayOf(p)
+    .filter((r) => Math.abs(r.balance) >= 0.5)
+    .map((r) => r.srcName);
+  if (Math.abs(n) < 0.5) return "no balance";
+  return `${n > 0 ? "owes " + stMoney(n) : "advance " + stMoney(-n)}${places.length ? ` (${escapeHtml(places.join(", "))})` : ""}`;
 }
-function recRows(list, withDate) {
+function recRows(list) {
   return list
     .map(
       (p) =>
-        `<tr${revStyle(p)}><td>${withDate ? escapeHtml(formatDate(p.date)) + " " : ""}${escapeHtml(p.time)}</td><td>${escapeHtml(party(p.partyId)?.name || "-")} <span class="muted">${escapeHtml(p.note || "")}</span></td><td>${escapeHtml(p.mop)}${p.bankRef ? ' <span class="muted">' + escapeHtml(p.bankRef) + "</span>" : ""}${p.hasReceipt ? ` <button class="link" title="Receipt photo" onclick="call('openReceipt',${p.id})">${icon("paperclip")}</button>` : ""}</td><td class="n">${formatNumber(p.amount)}${p.discount ? ' <span class="chip">disc ' + formatNumber(p.discount) + "</span>" : ""}</td><td class="u-nowrap">${revCell("payments", p, "recovery")} ${printLink("payments", p)}</td></tr>`,
+        `<tr${revStyle(p)}><td>${escapeHtml(p.time)}</td><td>${escapeHtml(party(p.partyId)?.name || "-")} <span class="muted">${escapeHtml(p.isReversal ? p.refNo : p.no)} ${escapeHtml(p.note || "")}</span></td><td>${escapeHtml(p.mop)}${p.bankRef ? ' <span class="muted">' + escapeHtml(p.bankRef) + "</span>" : ""}${p.hasReceipt ? ` <button class="link" title="Receipt photo" onclick="call('openReceipt',${p.id})">${icon("paperclip")}</button>` : ""}</td><td class="n">${formatNumber(p.amount)}${p.discount ? ' <span class="chip">disc ' + formatNumber(p.discount) + "</span>" : ""}</td><td class="u-nowrap">${revCell("payments", p, "recovery")} ${printLink("payments", p)}</td></tr>`,
     )
     .join("");
 }
@@ -2605,82 +2812,115 @@ function fullList(title, tools, head, rows, total) {
   };
   setTimeout(() => q.focus(), 30);
 }
-function owesFull() {
-  const cust = appData.parties
-    .filter(
-      (p) =>
-        (p.type === "customer" || p.type === "both") &&
-        p.balance > 0 &&
-        p.business === shownBusiness(),
-    )
-    .sort((a, b) => b.balance - a.balance);
-  fullList(
-    "Who owes",
-    "",
-    OWES_HEAD,
-    owesRows(cust, true),
-    `<span class="b">${cust.length} customer(s) · ${money(cust.reduce((a, p) => a + p.balance, 0))}</span>`,
-  );
+// Below the recovery form: how the chosen customer buys on credit and pays, read from the statement
+// beside it, so another branch's entries count too. age = their oldest unpaid bill.
+function customerInsights(L, age) {
+  const undone = new Set(L.rows.map((r) => r.reverses).filter(Boolean));
+  const rows = L.rows.filter((r) => !r.reversal && !undone.has(r.ledgerId));
+  const isPaid = (r) =>
+    r.decrease > 0 && (r.refTable === "payments" || (r.old && !r.lines?.length));
+  const isBill = (r) => r.increase > 0 && ["sales", "opd", "retailplus"].includes(r.refTable);
+  const day = (r) => r.datetime.slice(0, 10);
+  const daysFrom = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+  const ago = (d) => {
+    const n = daysFrom(d, today());
+    return n <= 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`;
+  };
+  const sum = (list, k) => list.reduce((a, r) => a + r[k], 0);
+  // the entries of the latest document of a kind (a payment with a discount can be two rows)
+  const latest = (list, k) => {
+    const last = list.at(-1);
+    if (!last) return null;
+    const same = list.filter((r) => r.refTable === last.refTable && r.refId === last.refId);
+    return {
+      row: last,
+      amount: sum(
+        same.filter((r) => day(r) === day(last)),
+        k,
+      ),
+      day: day(last),
+    };
+  };
+  const paid = rows.filter(isPaid),
+    bills = rows.filter(isBill);
+  const lastPaid = latest(paid, "decrease"),
+    lastBill = latest(bills, "increase");
+  const from = addDays(today(), -29);
+  const paid30 = sum(
+      paid.filter((r) => day(r) >= from),
+      "decrease",
+    ),
+    credit30 = sum(
+      bills.filter((r) => day(r) >= from),
+      "increase",
+    );
+  const paidAll = sum(paid, "decrease");
+  // what there was to pay: bills and opening balance, less goods returned and other corrections
+  const owedInAll = sum(rows, "increase") - (sum(rows, "decrease") - paidAll);
+  const days = [...new Set(paid.map(day))],
+    gaps = days
+      .slice(1)
+      .map((d, i) => daysFrom(days[i], d))
+      .sort((a, b) => a - b);
+  const bought = new Map();
+  for (const r of bills)
+    for (const l of entryLines(r)) bought.set(l.name, (bought.get(l.name) || 0) + l.amount);
+  const top = [...bought].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const owes = L.balance > 0.5;
+  const late = owes && age ? age.daysOldest : 0;
+  const item = (label, value, small = "", bad = false) =>
+    `<div class="insight ${bad ? "bad" : ""}"><span>${label}</span><b>${value}</b>${small ? `<small class="muted">${small}</small>` : ""}</div>`;
+  return [
+    item(
+      "Oldest unpaid bill",
+      !owes ? "Nothing owed" : age ? `${late} day${late === 1 ? "" : "s"}` : "—",
+      owes && age ? `since ${formatDate(age.oldest)}` : "",
+      late > OVERDUE_DAYS,
+    ),
+    item(
+      "Last payment",
+      lastPaid ? stMoney(lastPaid.amount) : "Never paid",
+      lastPaid ? `${formatDate(lastPaid.day)} · ${ago(lastPaid.day)}` : "",
+      owes && !lastPaid,
+    ),
+    item(
+      "Last credit bill",
+      lastBill ? stMoney(lastBill.amount) : "None",
+      lastBill ? `${formatDate(lastBill.day)} · ${ago(lastBill.day)}` : "",
+    ),
+    item(
+      "Usually pays",
+      gaps.length > 1
+        ? `every ${gaps[Math.floor(gaps.length / 2)]} days`
+        : "Not enough payments yet",
+      days.length ? `paid on ${days.length} day${days.length === 1 ? "" : "s"} so far` : "",
+    ),
+    item("New credit, last 30 days", stMoney(credit30), "", credit30 > paid30),
+    item("Paid, last 30 days", stMoney(paid30)),
+    item(
+      "Paid so far",
+      stMoney(paidAll),
+      owedInAll > 0.5
+        ? `${paidAll <= owedInAll ? Math.floor((paidAll / owedInAll) * 100) + "% " : ""}of ${stMoney(owedInAll)}`
+        : "",
+    ),
+    top.length
+      ? item(
+          "Buys most on credit",
+          top
+            .map(
+              ([name, amount]) =>
+                `${escapeHtml(name)} <small class="muted">${stMoney(amount)}</small>`,
+            )
+            .join("<br>"),
+        )
+      : "",
+  ].join("");
 }
-let recFullDays = 1;
-function recFull(days = recFullDays) {
-  recFullDays = days;
-  const from = days ? addDays(today(), -(days - 1)) : "";
-  const list = appData.payments
-    .filter(
-      (p) => p.direction === "in" && p.business === shownBusiness() && (!from || p.date >= from),
-    )
-    .slice()
-    .reverse();
-  const choice = [
-    [1, "Today"],
-    [7, "Last 7 days"],
-    [30, "Last 30 days"],
-    [0, "All"],
-  ];
-  fullList(
-    "Recoveries",
-    `<div class="fld" style="flex:0 0 auto"><div class="seg">${choice.map(([d, l]) => `<button class="${d === days ? "on" : ""}" onclick="recFull(${d})">${l}</button>`).join("")}</div></div>`,
-    '<tr><th>When</th><th>Customer</th><th>Method</th><th class="n">Amount</th><th></th></tr>',
-    recRows(list, true),
-    `<span class="b">${list.length} · ${money(list.reduce((a, p) => a + p.amount, 0))}</span>`,
-  );
-}
-
-// Bottom of the recovery screen: how collection is going, in plain numbers.
-function recoveryInsights(cust, overdue, daysOf) {
-  const t = today(),
-    weekAgo = addDays(t, -6),
-    twoWeeksAgo = addDays(t, -13);
-  const ins = appData.payments.filter(
-    (p) => p.direction === "in" && p.business === shownBusiness() && !p.isReversal,
-  );
-  const sumBetween = (from, to) =>
-    ins.filter((p) => p.date >= from && p.date <= to).reduce((a, p) => a + p.amount, 0);
-  const thisWeek = sumBetween(weekAgo, t),
-    lastWeek = sumBetween(twoWeeksAgo, addDays(weekAgo, -1));
-  const month = cust.filter((p) => daysOf(p) > 30);
-  const biggest = cust[0];
-  const creditWeek = [...appData.sales, ...appData.opd]
-    .filter((b) => b.business === shownBusiness() && b.date >= weekAgo)
-    .reduce((a, b) => a + (b.total - b.paid), 0);
-  const item = (label, value, cls = "") =>
-    `<div class="insight ${cls}"><span>${label}</span><b>${value}</b></div>`;
-  const trend =
-    lastWeek > 0
-      ? ` <small class="${thisWeek >= lastWeek ? "pos" : "neg"}">${thisWeek >= lastWeek ? "▲" : "▼"} vs ${formatNumber(lastWeek)} last week</small>`
-      : "";
-  return makeElement(`<div class="scr u-mt10">
-      <h3 class="u-m-0-0-8">${icon("lightbulb")} Insights</h3>
-      <div class="insights">
-        ${item("Collected in the last 7 days", money(thisWeek) + trend)}
-        ${item("New credit given in the last 7 days", money(creditWeek), creditWeek > thisWeek ? "bad" : "")}
-        ${item(`Late more than ${OVERDUE_DAYS} days`, `${overdue.length} · ${money(overdue.reduce((a, p) => a + p.balance, 0))}`, overdue.length ? "bad" : "")}
-        ${item("Late more than 30 days", `${month.length} · ${money(month.reduce((a, p) => a + p.balance, 0))}`, month.length ? "bad" : "")}
-        ${item("Biggest balance", biggest ? `${escapeHtml(biggest.name)} · ${money(biggest.balance)}` : "—")}
-      </div>
-      ${creditWeek > thisWeek ? '<div class="muted u-fs12 u-mt6">More credit went out this week than came back in. Follow up the late customers first.</div>' : ""}
-    </div>`);
+function drawInsights(L, age) {
+  const box = document.getElementById("recins");
+  if (box)
+    box.innerHTML = `<h3 class="u-m-0-0-8">${icon("lightbulb")} Insights${L ? ` · ${escapeHtml(L.party.name)}` : ""}</h3>${L ? `<div class="insights">${customerInsights(L, age)}</div>` : '<div class="empty">Choose a customer to see how they buy and pay.</div>'}`;
 }
 
 // The selected customer's statement, drawn as a document on the right.
@@ -2692,29 +2932,40 @@ async function loadRecStatement(id) {
   if (!id) {
     host.innerHTML = '<div class="empty">Pick a customer to see every bill and payment.</div>';
     buttons.innerHTML = "";
+    stmtSeq++;
+    drawInsights(null);
     return;
   }
   const mine = ++stmtSeq;
   const L = await call("partyLedger", +id, {});
   if (!L || mine !== stmtSeq || !document.getElementById("rstmt")) return;
-  const body = statementDoc(L, recAges.get(+id));
+  // the oldest unpaid bill, here or in another branch's books
+  const ages = [
+    recAges.get(+id),
+    ...awayOf(party(+id)).map((r) => ({ daysOldest: r.days, oldest: r.since })),
+  ];
+  const age = ages.filter((a) => a?.oldest).sort((a, b) => b.daysOldest - a.daysOldest)[0];
+  drawInsights(L, age);
+  const body = statementDoc(L, age);
   host.innerHTML = `<div class="phoneonly"><div class="kpi ${L.balance > 0 ? "d" : ""}"><div class="l">${L.balance < 0 ? "Paid ahead" : "Balance due"}</div><div class="v s">${money(Math.abs(L.balance))}</div></div>${stmtCards(L, entryItems, "On credit", "Paid")}${slabGrid(L)}</div><div class="pconly"></div>`;
   showDoc(host.querySelector(".pconly"), body);
   window.__stmtDoc = {
     body,
     name: `Statement ${L.party.name} ${formatDate(today()).replace(/\//g, "-")}`,
   };
-  buttons.innerHTML = `<button class="btn sm" onclick="statementPdf(${+id})">${icon("filetype-pdf")} PDF</button><button class="btn sm sec" onclick="statementPicture(${+id})">${icon("image")} Save as picture</button><button class="btn sm sec" onclick="printStatement(${+id},'','')">${icon("printer")} Print</button><button class="btn sm sec" onclick="reminderModal('balance',${+id})">${icon("chat-dots")} Reminder</button>`;
+  buttons.innerHTML = `<button class="btn sm" onclick="statementPdf(${+id})">${icon("filetype-pdf")} PDF</button><button class="btn sm sec" onclick="statementExcel(${+id})">${icon("file-earmark-spreadsheet")} Excel</button><button class="btn sm sec" onclick="statementPicture(${+id})">${icon("image")} Save as picture</button><button class="btn sm sec" onclick="printStatement(${+id},'','')">${icon("printer")} Print</button><button class="btn sm sec" onclick="reminderModal('balance',${+id})">${icon("chat-dots")} Reminder</button>`;
 }
 
 // The saved record behind a statement line (a bill, return or visit), if this screen holds it.
 function entryDoc(r) {
+  if (r.away) return null; // another branch's entry: its number means another bill here
   if (r.refTable === "sales" || r.refTable === "sale_returns")
     return appData.sales.find((x) => x.id === r.refId && (x.table || "sales") === r.refTable);
   return r.refTable === "opd" ? appData.opd.find((x) => x.id === r.refId) : null;
 }
 // The products and services on a statement line. code = the barcode / code the item is sold by.
 function entryLines(r) {
+  if (r.away) return r.goods.map((g) => ({ ...g, code: g.code || "" }));
   const doc = entryDoc(r);
   if (!doc) return [];
   const product = (l) => ({
@@ -2741,6 +2992,15 @@ function entryItems(r) {
   // an old Retail Plus entry: its items are already written out, one per line
   if (r.old && r.lines && r.lines.length)
     return r.lines.map((l) => `<div class="it"><span>${escapeHtml(l)}</span></div>`).join("");
+  if (r.away)
+    return (
+      entryLines(r)
+        .map(
+          (l) =>
+            `<div class="it"><span>${escapeHtml(l.name)}</span><span class="q">${formatQty(l.qty)} × ${formatNumber(l.price)} = ${formatNumber(l.amount)}</span></div>`,
+        )
+        .join("") + note
+    );
   const doc = entryDoc(r);
   if (doc) {
     const owed = Math.abs(doc.total) - Math.abs(doc.paid);
@@ -2811,6 +3071,10 @@ function statementDoc(L, age) {
   notes.push(
     `<li>Last 30 days: billed ${money(billed30)}, paid ${money(paid30)}${billed30 > paid30 ? ' — <span class="neg">balance is growing</span>' : ""}.</li>`,
   );
+  if (L.places)
+    notes.push(
+      `<li>${L.places.map((x) => `${escapeHtml(x.name)}'s books: ${money(x.balance)}`).join("; ")}.</li>`,
+    );
   if (stmtHistoryNote(L)) notes.push(`<li>${escapeHtml(stmtHistoryNote(L))}</li>`);
   if (L.balance < 0)
     notes.push(`<li class="ok">Customer has an advance of ${money(-L.balance)}.</li>`);
@@ -2885,12 +3149,6 @@ async function rcPickReceipt() {
   rcReceipt.customerId = customerId;
   label.textContent = r.name;
 }
-function pickRec(id) {
-  const s = document.getElementById("rc");
-  if (s) s.value = id;
-  rcBal();
-  document.getElementById("ra")?.focus();
-}
 function rcBal() {
   const id = document.getElementById("rc")?.value,
     info = document.getElementById("rbi");
@@ -2901,12 +3159,16 @@ function rcBal() {
     if (label) label.textContent = "optional";
   }
   const p = party(id);
+  if (p && awayFor !== p.business) loadAway(() => info.isConnected && rcBal());
   const late = p && (recAges.get(p.id)?.daysOldest || 0) > OVERDUE_DAYS;
   document.getElementById("rcSave").disabled = !p;
   info.innerHTML = p
-    ? p.balance > 0
-      ? `Balance owed by <b>${escapeHtml(p.name)}</b>: <b>${stMoney(p.balance)}</b>${late ? ` <span class="chip danger">late ${recAges.get(p.id).daysOldest} days</span>` : ""}`
-      : `${p.balance < 0 ? "Advance held: " + stMoney(-p.balance) + ". " : "No outstanding balance. "}A new payment will be recorded as an advance.`
+    ? (p.balance > 0
+        ? `Balance owed by <b>${escapeHtml(p.name)}</b>: <b>${stMoney(p.balance)}</b>${awayText(p) ? " on this PC" : ""}${late ? ` <span class="chip danger">late ${recAges.get(p.id).daysOldest} days</span>` : ""}`
+        : awayText(p)
+          ? `<b>${escapeHtml(p.name)}</b> ${escapeHtml(awayText(p))}${p.balance < 0 ? `, and has an advance of ${stMoney(-p.balance)} here` : ""}. Enter the payment on that branch's PC; saved here it stays an advance in this PC's books.`
+          : `${p.balance < 0 ? "Advance held: " + stMoney(-p.balance) + ". " : "No outstanding balance. "}A new payment will be recorded as an advance.`) +
+      (p.balance > 0 ? awayChip(p) : "")
     : "Choose a customer to record a payment.";
   loadRecStatement(p ? p.id : null);
 }
@@ -2968,7 +3230,7 @@ async function saveRecoveryValidated() {
   if (
     amt + disc > p.balance &&
     !(await askConfirm(
-      `${p.name} owes ${formatNumber(p.balance)} but you entered ${formatNumber(amt)}.\nThe extra becomes an advance. Continue?`,
+      `${p.name} owes ${formatNumber(p.balance)} but you entered ${formatNumber(amt)}.\nThe extra becomes an advance.${awayText(p) ? `\n\n${p.name}: ${awayText(p)}. A payment of that is entered on that branch's PC.` : ""} Continue?`,
     ))
   )
     return;
@@ -2982,8 +3244,9 @@ async function saveRecoveryValidated() {
   }
   if (!r) return;
   rcReceipt = null;
-  toast("✓ Recovery saved");
+  toast(`✓ Recovery saved · ${newNo("payments", r, { direction: "in" })}`, 2500);
   await refresh();
+  acOpen = +id; // the same customer stays chosen
   render();
   if (appData.settings.receipt.autoPrint) printReceipt("payments", r);
 }

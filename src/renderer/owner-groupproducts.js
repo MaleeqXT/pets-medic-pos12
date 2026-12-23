@@ -39,7 +39,10 @@ async function productsAcrossCard(host, opts) {
   const seq = renderSeq;
   const request = Symbol();
   host.request = request;
-  host.innerHTML = `<div class="card"><h3>${icon("boxes")} ${escapeHtml(opts.title)}</h3><div class="empty">Adding up every branch…</div></div>`;
+  waitText(
+    host,
+    `<div class="card"><h3>${icon("boxes")} ${escapeHtml(opts.title)}</h3><div class="empty waiting">Adding up every branch…</div></div>`,
+  );
   const r = await call("groupProducts", { from: opts.from, to: opts.to, business: opts.business });
   if (!host.isConnected || host.request !== request || seq !== renderSeq) return;
   if (!r) {
@@ -93,14 +96,15 @@ function gpDraw(host, opts) {
       )
       .join("")}</tbody>`;
   const picker = opts.monthPicker
-    ? `<div class="fld sm"><label>Month</label><input id="gpm" type="month" value="${gpMonth}" max="${today().slice(0, 7)}" onchange="if(this.value && this.checkValidity()){gpMonth=this.value;gpInsightsCard()}else{this.value=gpMonth}"></div>
+    ? `<div class="fld sm"><label>Month</label><input id="gpm" type="month" value="${gpMonth}" max="${today().slice(0, 7)}"></div>
+       ${searchBtn("gpSearch()")}
        <button class="btn sec sm" onclick="gpMonth=gpLastMonth();gpInsightsCard()">Last month</button>
        <button class="btn sec sm" onclick="gpMonth=today().slice(0,7);gpInsightsCard()">This month</button>`
     : "";
   host.innerHTML = `<div class="card" id="gpcard">
       <div class="sb">
         <h3 class="u-m0">${icon("boxes")} ${escapeHtml(opts.title)}</h3>
-        <div class="flex" style="gap:6px;align-items:flex-end">${picker}<button class="btn sm sec" id="gpxl" onclick="gpExcel()">${icon("download")} Excel</button></div>
+        <div class="flex" style="gap:6px;align-items:flex-end">${picker}<button class="btn sm sec" id="gpxl" onclick="gpExcel()">${icon("download")} Excel</button><button class="btn sm sec" onclick="gpExcel('pdf')">${icon("filetype-pdf")} PDF</button></div>
       </div>
       <p class="muted" style="font-size:12px;margin:4px 0 8px">${escapeHtml(formatDate(r.from))} – ${escapeHtml(formatDate(r.to))} compared with ${escapeHtml(formatDate(r.prev.from))} – ${escapeHtml(formatDate(r.prev.to))} · ${multi ? "branches: " + escapeHtml(r.branches.map((b) => b.name).join(", ")) : escapeHtml(r.branches[0]?.name || "")} · bills, OPD medicines, returns taken off</p>
       <div class="kpi-row">
@@ -128,6 +132,12 @@ function gpDraw(host, opts) {
 }
 
 // Sales & insights → Insights: a calendar month for the business on screen.
+function gpSearch() {
+  const box = document.getElementById("gpm");
+  if (box.value && box.checkValidity()) gpMonth = box.value;
+  else box.value = gpMonth;
+  gpInsightsCard();
+}
 function gpInsightsCard() {
   const host = document.getElementById("gpbox");
   if (!host) return;
@@ -143,7 +153,7 @@ function gpInsightsCard() {
 }
 
 /** The workbook: a summary sheet, then one sheet per list and every product. */
-function gpWorkbook(r) {
+function gpWorkbook(r, make = reportExcel) {
   const multi = r.branches.length > 1;
   const codes = r.branches.map((b) => b.code);
   const biz = bizName(r.business);
@@ -294,15 +304,15 @@ function gpWorkbook(r) {
       "every product",
     ),
   ];
-  return XLSX_STYLED.build({ accent: docAccent(), sheets });
+  return make({ sheets, letter: REPORT_HEAD[r.business] });
 }
 
-function gpExcel() {
+function gpExcel(as = "xlsx") {
   if (!gpData) return;
   const r = gpData;
   saveFile(
-    `${safeName(bizName(r.business)).replace(/\s+/g, "_")}_products_${r.from}_to_${r.to}.xlsx`,
-    gpWorkbook(r),
+    `${safeName(bizName(r.business)).replace(/\s+/g, "_")}_products_${r.from}_to_${r.to}.${as}`,
+    gpWorkbook(r, as === "pdf" ? reportPdf : reportExcel),
   );
-  toast("✓ Excel saved");
+  toast(as === "pdf" ? "✓ PDF saved" : "✓ Excel saved");
 }

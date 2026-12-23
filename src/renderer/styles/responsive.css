@@ -179,6 +179,9 @@
   /* phones: one column everywhere, bigger touch targets */
   /* product results on the sale screen: two lines per product. Name and price on top,
      code · company · unit · stock in small grey text under it; no column headings */
+  .itiles {
+    grid-template-columns: 1fr 1fr;
+  }
   .restable .rth {
     display: none;
   }
@@ -592,9 +595,18 @@
 
 /* phones: everything lines up to the same two edges */
 @media (max-width: 599px) {
-  /* header buttons share one line in equal widths */
-  .chead .cbrand {
-    flex: 1 1 100%;
+  /* logo and name left, search right; the other buttons share the line below in equal widths
+     (owner, 2026-12-23) */
+  .chead > .cbrand {
+    order: -2;
+    flex: 1 1 calc(100% - 44px);
+    min-width: 0;
+  }
+
+  .chead > .obtn.findbtn {
+    order: -1;
+    flex: 0 0 38px;
+    padding: 0;
   }
 
   .chead > .obtn,
@@ -653,5 +665,12 @@
   .fld:has(> #rday),
   .fld:has(> #rwhy) {
     flex-basis: 100% !important;
+  }
+}
+
+/* fingers need a bigger box than a mouse */
+@media (max-width: 899px) {
+  .itile {
+    min-height: 42px;
   }
 }

@@ -71,7 +71,8 @@ return [
             'prefix' => '',
             'prefix_indexes' => true,
             'strict' => true,
-            'engine' => null,
+            // WAMP makes MyISAM tables unless told otherwise, and those refuse the permission keys
+            'engine' => 'InnoDB',
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 (PHP_VERSION_ID >= 80500 ? Mysql::ATTR_SSL_CA : PDO::MYSQL_ATTR_SSL_CA) => env('MYSQL_ATTR_SSL_CA'),
                 (PHP_VERSION_ID >= 80500 ? Mysql::ATTR_SERVER_PUBLIC_KEY : PDO::MYSQL_ATTR_SERVER_PUBLIC_KEY) => env('MYSQL_SERVER_PUBLIC_KEY'),

@@ -30,7 +30,7 @@ const TYPE_NAME = {
   'customer reciept': 'Customer Receipt',
   'customer receipt': 'Customer Receipt',
   'opening balance': 'Opening Balance',
-  'purchase invoice': 'Purchase Invoice',
+  'purchase invoice': 'Purchase Order',
   'supplier payment': 'Supplier Payment',
 };
 const tidy = (s) =>

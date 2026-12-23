@@ -126,7 +126,8 @@ function partOf(src, business, r) {
   // but no money leaves for it.
   const moneyOut = (tables) =>
     one(`SELECT round(coalesce(sum(x.credit - x.debit), 0), 2) AS v FROM ledger x
-      WHERE x.account LIKE 'money:%' AND x.ref_table IN (${tables}) AND ${when()}`).v;
+      WHERE x.account >= 'money:' AND x.account < 'money;' AND x.ref_table IN (${tables}) AND ${when()}`)
+      .v;
   const cashBought = moneyOut("'purchases', 'purchase_returns'");
   // The cash drawer over the period. What was in it when the books began counts as the start.
   const cash = (cond) =>
@@ -145,11 +146,11 @@ function partOf(src, business, r) {
   drawer.out = r2(drawer.start + drawer.sales + drawer.recovered - drawer.returns - drawer.end);
   // Goods brought back, as they were taken off the sales.
   const returned = one(`SELECT round(coalesce(sum(x.debit - x.credit), 0), 2) AS v FROM ledger x
-    WHERE x.account LIKE 'revenue:%' AND x.ref_table = 'sale_returns' AND ${when()}`).v;
+    WHERE x.account >= 'revenue:' AND x.account < 'revenue;' AND x.ref_table = 'sale_returns' AND ${when()}`).v;
   // Taken from customers by bank or wallet: on bills and visits, and old credit paid back.
   const online = all(`SELECT substr(x.account, 7) AS method, x.ref_table = 'payments' AS recovery,
       round(sum(x.debit - x.credit), 2) AS v
-    FROM ledger x WHERE x.account LIKE 'money:%' AND x.account <> 'money:Cash' AND ${when()}
+    FROM ledger x WHERE x.account >= 'money:' AND x.account < 'money;' AND x.account <> 'money:Cash' AND ${when()}
       AND (x.ref_table IN ('sales', 'opd') OR (x.ref_table = 'payments'
         AND EXISTS (SELECT 1 FROM payments y WHERE y.id = x.ref_id AND y.direction = 'in')))
     GROUP BY 1, 2`).filter((o) => o.v);
@@ -914,8 +915,9 @@ function ownerReport(db, dir, { month, cur: c0, prev: p0, today, branch } = {}) 
       ready: true,
     }));
     const missing = db
-      .prepare('SELECT code, name FROM branches ORDER BY id')
+      .prepare('SELECT code, name, business FROM branches ORDER BY id')
       .all()
+      .filter((b) => !dir?.view || b.business === dir.view)
       .filter((b) => !have.some((h) => h.code === b.code) && branches.maySee(dir, db, b.code))
       .map((b) => ({ code: b.code, name: b.name, self: false, exportedAt: null, ready: false }));
     // One branch picked: the whole report is that branch's books only. A branch with no books
@@ -932,6 +934,7 @@ function ownerReport(db, dir, { month, cur: c0, prev: p0, today, branch } = {}) 
       sources: [],
       customers: {},
       prices: {},
+      sold: { [PM]: [], [KT]: [] }, // each product: how much of it was sold in the period
     };
     const parts = { [PM]: { cur: [], prev: [] }, [KT]: { cur: [], prev: [] } };
     const exc = [];
@@ -940,12 +943,24 @@ function ownerReport(db, dir, { month, cur: c0, prev: p0, today, branch } = {}) 
       const info = s.info;
       const one = { cur: {}, prev: {} };
       for (const biz of [PM, KT]) {
-        one.cur[biz] = partOf(s.db, biz, cur);
-        one.prev[biz] = partOf(s.db, biz, prev);
+        const part = (r) =>
+          branches.remember(s, `part|${biz}|${r.from}|${r.to}`, () => partOf(s.db, biz, r));
+        one.cur[biz] = part(cur);
+        one.prev[biz] = part(prev);
+        const sold = branches.remember(s, `sold|${biz}|${cur.from}|${cur.to}`, () =>
+          require('./drill').soldProducts(s.db, {
+            from: cur.from,
+            to: `${cur.to} 23:59:59.999`,
+            business: biz,
+          }),
+        );
+        rep.sold[biz].push(...sold.map((x) => ({ ...x, branch: info.name })));
         parts[biz].cur.push({ branch: info.name, code: info.code, part: one.cur[biz] });
         parts[biz].prev.push({ branch: info.name, code: info.code, part: one.prev[biz] });
       }
-      const bs = reports.balanceSheet(s.db, { to: cur.to });
+      const bs = branches.remember(s, `bs|${cur.to}`, () =>
+        reports.balanceSheet(s.db, { to: cur.to }),
+      );
       rep.sources.push({
         code: info.code,
         name: info.name,
@@ -956,7 +971,9 @@ function ownerReport(db, dir, { month, cur: c0, prev: p0, today, branch } = {}) 
       });
       exc.push({
         branch: info.name,
-        list: reports.exceptions(s.db, { from: cur.from, to: cur.to, branch_id: info.branch_id }),
+        list: branches.remember(s, `exceptions|${cur.from}|${cur.to}`, () =>
+          reports.exceptions(s.db, { from: cur.from, to: cur.to, branch_id: info.branch_id }),
+        ),
       });
       // The clinics, branch by branch.
       const c = one.cur[PM],

@@ -40,7 +40,7 @@ class PosAccessTest extends TestCase
         // A blank password keeps the old one; the username and role can change.
         $this->putJson("/pos/users/{$id}", ['name' => 'Imran Khan', 'username' => 'imran', 'password' => '', 'role' => $this->roleId('Manager')])
             ->assertOk()->assertJsonPath('role', 'Manager');
-        $this->getJson('/pos/access')->assertOk()->assertJsonCount(2, 'users')->assertJsonCount(5, 'roles');
+        $this->getJson('/pos/access')->assertOk()->assertJsonCount(2, 'users')->assertJsonCount(6, 'roles');
         $this->postJson('/logout')->assertNoContent();
         $this->postJson('/login', ['username' => 'imran', 'password' => 'till-two-9'])->assertOk();
         $this->postJson('/logout')->assertNoContent();
@@ -249,5 +249,22 @@ class PosAccessTest extends TestCase
         $till->fresh()->update(['password' => 'reset-by-admin']);
         $this->app['auth']->forgetGuards();
         $this->getJson('/pos/session')->assertUnauthorized();
+    }
+
+    public function test_the_delivery_boys_an_invoice_can_be_sent_to(): void
+    {
+        $bilal = $this->account('bilal', 'Delivery boy');
+        $this->account('off', 'Delivery boy')->update(['active' => false]);
+        $this->account('till', 'Khosa Traders Cashier');
+        $this->assertSame([PosAccess::DELIVERY], $bilal->posPermissions());
+        $this->assertSame('khosa_traders', $bilal->posBusiness());
+
+        foreach (['boss' => PosAccess::ADMIN, 'asif' => 'Khosa Traders Cashier'] as $name => $role) {
+            $this->actingAs($this->account($name, $role))->getJson('/pos/riders')->assertOk()
+                ->assertExactJson(['riders' => [['key' => $bilal->pos_key, 'name' => 'Bilal', 'username' => 'bilal']]]);
+        }
+        $this->actingAs($this->account('clinic', 'Cashier'))->getJson('/pos/riders')->assertForbidden();
+        $this->actingAs($bilal)->getJson('/pos/riders')->assertForbidden();
+        $this->actingAs($bilal)->getJson('/pos/access')->assertForbidden();
     }
 }

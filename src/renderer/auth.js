@@ -11,7 +11,8 @@ function showSignIn(error = "") {
   closeModal();
   document.getElementById("moremenu")?.remove();
   renderSeq++;
-  document.body.classList.remove("office", "kt");
+  document.body.classList.remove("office", "kt", "rider");
+  document.getElementById("dlnews")?.remove();
   document.body.classList.add("auth-page");
   document.getElementById("side").replaceChildren();
   document.getElementById("bar").replaceChildren();
@@ -54,7 +55,7 @@ function showSignIn(error = "") {
   document.getElementById("loginPin")?.focus();
 }
 
-async function startApp() {
+async function startApp(signOut = false) {
   const response = await window.db.authStatus();
   if (!response.ok) {
     showSignIn(response.error);
@@ -63,10 +64,13 @@ async function startApp() {
   authInfo = response.data;
   if (authInfo.required) {
     if (!authInfo.signedIn) {
-      if (authInfo.loginUrl && !authInfo.loginError) location.replace(authInfo.loginUrl);
+      if (authInfo.loginUrl && !authInfo.loginError)
+        location.replace(authInfo.loginUrl + (signOut === true ? "&signout=1" : ""));
       else showSignIn(authInfo.loginError);
       return;
     }
+    if (authInfo.rider) return riderPage(); // a delivery boy has one page (rider.js)
+    document.body.classList.remove("rider");
     mode = authInfo.workspace;
     cSub = "sale"; // render() moves on if the role has no such screen
     oTab = "OwnerReport"; // the dashboard opens on Reports (owner, 2026-12-19)
@@ -75,6 +79,12 @@ async function startApp() {
   if (!appData) return;
   render();
   clockWarning();
+  startDeliveryNews();
+  setTimeout(warmDashboard, 1500);
+}
+/** An admin at the POS: the dashboard's first page is made ready, so it opens without waiting. */
+function warmDashboard() {
+  if (window.PM_WEB && mode === "counter" && authInfo?.canManage) window.db.warm(orOpts());
 }
 
 async function signInToApp(event) {
@@ -145,6 +155,8 @@ async function openPos() {
   cSub = "sale";
   await refresh();
   render();
+  waDueBar();
+  setTimeout(warmDashboard, 1500);
 }
 
 async function openDashboard() {
@@ -156,6 +168,7 @@ async function openDashboard() {
     oTab = "OwnerReport"; // the dashboard opens on Reports (owner, 2026-12-19)
     await refresh();
     render();
+    waDueBar();
   }
 }
 
@@ -176,6 +189,7 @@ async function signOutOfApp() {
     return;
   }
   authInfo.signedIn = false;
-  if (window.PM_WEB) await startApp();
+  if (window.PM_WEB)
+    await startApp(true); // also when "Remember me" would sign in again
   else showSignIn();
 }

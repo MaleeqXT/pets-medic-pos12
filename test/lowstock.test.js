@@ -31,6 +31,11 @@ test('a product with 5 left is in the list, with its quantity; its own low alert
   add('Own level', 'khosa_traders', 'VIAL', 14, 15);
   add('Never stocked', 'pets_medic', 'PCS', 0);
   const list = alerts(db, { branch_id: 1, backup: { last: null, secondFolder: null } });
+  const pm = alerts(db, { branch_id: 1, business: 'pets_medic' });
+  assert.ok(
+    pm.length && !pm.some((a) => /Khosa|Own level/.test(a.title + a.detail)),
+    'one business',
+  );
   const low = list.filter((a) => /running low/.test(a.title));
   assert.deepEqual(
     low.map((a) => [a.title, a.detail, a.open.business]),

@@ -60,7 +60,7 @@ ownerPages.Combined = async (v) => {
     .join("");
   const off = data.filter((d) => Math.abs(d.all.difference || 0) >= 1);
   setReport(
-    "All businesses " + t,
+    "All businesses",
     ["", ...keys.map(bizName), "Together"],
     rows
       .filter((r) => r[1])
@@ -74,6 +74,7 @@ ownerPages.Combined = async (v) => {
       }),
     "As at " + formatDate(t),
   );
+  _reportData["All businesses"].both = true; // both names in the heading
   v.appendChild(
     makeElement(`<div>
       <div class="hint help" id="cmbnote">${icon("info-circle")} Both businesses side by side, for the owner. Their books stay separate: nothing is posted or mixed here. To work in one business, open it below.</div>
@@ -87,7 +88,7 @@ ownerPages.Combined = async (v) => {
         )
         .join("")}</div>
       <div class="card u-mt12">
-        <div class="sb"><h3 class="u-m0">Side by side</h3><div class="exp"><button class="btn sm sec" onclick='window.__x("All businesses")'>${icon("download")} Excel</button></div></div>
+        <div class="sb"><h3 class="u-m0">Side by side</h3><div class="exp"><button class="btn sm sec" onclick='window.__x("All businesses")'>${icon("download")} Excel</button><button class="btn sm sec" onclick='window.__p("All businesses")'>${icon("filetype-pdf")} PDF</button></div></div>
         <div class="tablewrap" style="margin-top:8px;max-height:none">
           <table id="cmbtable">
             <thead><tr><th></th>${keys.map((k) => `<th class="n">${escapeHtml(bizName(k))}</th>`).join("")}<th class="n">Together</th></tr></thead>
@@ -116,7 +117,7 @@ ownerPages.Alerts = (v) => {
   showCollections(document.getElementById("colbox"));
 };
 
-/* Branches follows the Admin business selector. "Cashier shifts" shows each person's day
+/* Branches follows the Admin business selector. "Human Resources" shows each person's day
    (owner-shifts.js); the last tab compares both businesses. */
 let grpTab = "branches";
 ownerPages.Group = async (v) => {
@@ -124,7 +125,7 @@ ownerPages.Group = async (v) => {
     makeElement(
       `<div class="seg groups u-mb10" id="grpseg">${[
         ["branches", "Branches"],
-        ["shifts", "Cashier shifts"],
+        ["shifts", "Human Resources"],
         ["all", "Compare businesses"],
       ]
         .map(

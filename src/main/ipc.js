@@ -21,10 +21,12 @@ const {
   printInvoiceA4,
   prescriptionHtml,
 } = require('./receipt');
+const rpFormat = require('./rpformat');
 const historyModule = require('../db/history');
 const custHistory = require('../db/custhistory');
 const fullLedger = require('../db/fullledger');
 const balances = require('../db/balances');
+const accountledgers = require('./accountledgers');
 const groupProducts = require('../db/groupproducts');
 const { createSyncService } = require('./syncservice');
 const evaluation = require('../db/evaluation');
@@ -40,6 +42,8 @@ const workbook = require('../db/workbook');
 const ownerReport = require('../db/ownerreport');
 const drill = require('../db/drill');
 const shifts = require('../db/shifts');
+const deliveries = require('../db/deliveries');
+const creditcustomers = require('../db/creditcustomers');
 const { round2, nowLocal } = require('../db/ledger');
 const APP_VERSION = require('../../package.json').version;
 const updater = require('./updater');
@@ -48,6 +52,7 @@ const { savePdf } = require('./pdf');
 const { friendly } = require('../db/errors');
 const controls = require('../db/controls');
 const access = require('./access');
+const { makeAnswers } = require('./answers');
 const bizscope = require('../db/bizscope');
 const restoreDb = require('../db/restore');
 const { MIGRATIONS } = require('../db/migrations');
@@ -72,6 +77,7 @@ function registerIpc(
 ) {
   // Branch files brought in from the other branches live next to the database.
   const branchDir = path.join(path.dirname(dbPath), 'branches');
+  const historyPath = path.join(path.dirname(dbPath), 'retailplus_history.sqlite');
   // The branches the person signed in may see: null = all (Admin, and the desktop app's PINs), else
   // the codes ticked for the account. This PC's own branch always shows (src/db/branches.js).
   const branchCodes = () => {
@@ -79,7 +85,20 @@ function registerIpc(
     const { branches: codes } = signedInUser.web;
     return codes.includes('*') ? null : codes;
   };
-  const visibleDir = () => branches.limitTo(branchDir, branchCodes(), onlyBusiness());
+  // business = the one being looked at, so its pages never name the other one.
+  const visibleDir = (business) => {
+    const view = ['pets_medic', 'khosa_traders'].includes(business) ? business : null;
+    return branches.limitTo(branchDir, branchCodes(), onlyBusiness(), onlyBusiness() || view);
+  };
+  // The everyday pages: only the clinic The Pets Medic is locked to on this PC (Settings, owner
+  // 2026-12-23). The Owner report and Branches & group use visibleDir: every branch.
+  const pageDir = (business) => {
+    const dir = visibleDir(business);
+    const clinic = dir.view === 'pets_medic' && branches.clinicSetting(db);
+    if (clinic && clinic !== '*' && !branches.isHeadOffice(db))
+      dir.codes = new Set(!dir.codes || dir.codes.has(clinic) ? [clinic] : []);
+    return dir;
+  };
   // The one business the account works for (its role decides; null = both: Admin and the desktop
   // app's PINs). Whatever is shown must be read from books(), never from db: for such an account it
   // holds that business only. What is changed is checked in handle() (src/db/bizscope.js).
@@ -155,6 +174,7 @@ function registerIpc(
       role: identity.role || '',
       name: identity.name || user.name,
       username: identity.username || '',
+      posKey: identity.posKey || null, // a delivery boy's deliveries are found by it
     };
     startSession({ ...user, staffRole: profile.staffRole, staffName: user.name, web });
     if (before) {
@@ -178,6 +198,7 @@ function registerIpc(
     // web accounts: what the screens may show (null = a PIN login, which goes by its role)
     permissions: signedInUser?.web?.permissions ?? null,
     canCounter: signedInUser?.web ? signedInUser.web.canCounter : true,
+    rider: !!signedInUser?.web?.rider, // a delivery boy: opens his own page (rider.js)
     business: onlyBusiness(), // the only business this account sees (null = both)
     account: signedInUser?.web
       ? {
@@ -238,6 +259,19 @@ function registerIpc(
     return { ...ctx(), datetime: `${cutoff} 23:59:59` };
   };
 
+  // Everything about the person that can change an answer: nobody gets an answer kept for another.
+  const answers = shared
+    ? (shared.answers ??= makeAnswers(db, { branchDir, historyPath }))
+    : makeAnswers(db, { branchDir, historyPath });
+  const askedBy = () => [
+    signedInUser?.id,
+    signedInUser?.staffRole,
+    signedInUser?.web,
+    officeUser?.id,
+    officeUser?.staffRole,
+    counterUser?.id,
+  ];
+
   // Wrap so the renderer gets { ok, data } / { ok:false, error } instead of a thrown IPC error.
   // Database and programming errors are shown as a plain sentence; the raw error goes to
   // userData/logs/errors.log.
@@ -265,7 +299,13 @@ function registerIpc(
           });
         if (NEED_PERSON.has(channel) && !actor() && staff.loginsOn(db))
           throw new Error('Choose your name and type your PIN first');
-        return { ok: true, data: await fn(...args) };
+        const work = () => fn(...args);
+        return {
+          ok: true,
+          data: await (answers.keeps(channel)
+            ? answers.answer(channel, args, askedBy(), work)
+            : work()),
+        };
       } catch (err) {
         return { ok: false, error: friendly(err, { logDir, where: channel }) };
       }
@@ -332,8 +372,11 @@ function registerIpc(
     }
   };
   newDayCheck();
-  handle('db:state', () => {
+  // have = the stamp of the state the screen already holds: nothing saved since = nothing to send
+  handle('db:state', (have) => {
     newDayCheck();
+    const stamp = JSON.stringify([answers.stamp(), askedBy()]);
+    if (have && have === stamp) return { same: true };
     const state = loadState(books(), {
       // an account that only manages users gets no cost figures
       office: !!officeUser && (!officeUser.web || officeUser.web.seesBooks),
@@ -356,6 +399,13 @@ function registerIpc(
       state.meta.seesBranches =
         branchCodes() && state.meta.branches.map((b) => b.code).filter(seesBranch);
     }
+    state.meta.places = Object.fromEntries(
+      Object.keys(state.meta.businessNames).map((b) => [
+        b,
+        branches.placeName(db, b, state.meta.businessNames[b]),
+      ]),
+    );
+    state.meta.stamp = stamp;
     return state;
   });
 
@@ -370,6 +420,91 @@ function registerIpc(
     deleteRole: ['DELETE', '/pos/roles/:id', 'Role deleted'],
     changePassword: ['PUT', '/pos/password', 'Own password changed'],
   };
+  // WhatsApp autobot: settings, messages and history live in Laravel (WhatsappController), which
+  // reads the balances from the books itself. One business at a time.
+  const WHATSAPP_ACTIONS = {
+    show: ['GET', ''],
+    due: ['GET', '/due'],
+    byHand: ['POST', '/by-hand', 'WhatsApp reminder sent from own WhatsApp'],
+    saveSettings: ['PUT', '/settings', 'WhatsApp settings changed'],
+    consent: ['POST', '/consent', 'WhatsApp permission changed'],
+    send: ['POST', '/send', 'WhatsApp reminder sent by hand'],
+    retry: ['POST', '/retry', 'WhatsApp reminder sent again'],
+    history: ['POST', '/history'],
+    check: ['POST', '/check'],
+    submit: ['POST', '/template', 'WhatsApp message sent to Meta for approval'],
+    test: ['POST', '/test', 'WhatsApp test message'],
+  };
+  handle('db:whatsapp', async (action, { business } = {}, body) => {
+    requireOffice();
+    if (!accessApi) throw new Error('The WhatsApp autobot is in the web version of the app.');
+    const spec = Object.hasOwn(WHATSAPP_ACTIONS, action) ? WHATSAPP_ACTIONS[action] : null;
+    if (!spec || !['pets_medic', 'khosa_traders'].includes(business))
+      throw new Error('Unknown action');
+    const [method, route, logged] = spec;
+    const by = signedInUser.id;
+    const data = await accessApi(method, `/pos/whatsapp/${business}${route}`, body || undefined);
+    if (logged)
+      staff.logActivity(
+        db,
+        by,
+        logged,
+        [
+          business === 'khosa_traders' ? 'Khosa Traders' : 'The Pets Medic',
+          (data.changed || data.queued) && `${data.changed || data.queued} customer(s)`,
+          action === 'saveSettings' && `automatic ${body?.enabled ? 'on' : 'off'}`,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      );
+    return data;
+  });
+  // ---- deliveries (Khosa Traders, web version: the delivery boys are web accounts) ----
+  const riders = async () => {
+    if (!accessApi) throw new Error('Deliveries are in the web version of the app.');
+    return (await accessApi('GET', '/pos/riders')).riders;
+  };
+  // Asked from Laravel each time, so an account that was switched off gets nothing.
+  const riderOf = async (key) => {
+    const rider = (await riders()).find((r) => r.key === key);
+    if (!rider) throw new Error('Choose the delivery boy again: that account is not in use.');
+    return rider;
+  };
+  handle('db:deliveryRiders', async () => {
+    const list = await riders();
+    const busy = deliveries.busy(books());
+    return {
+      riders: list.map((r) => ({ ...r, open: busy[r.key] || 0 })),
+    };
+  });
+  handle('db:sendDelivery', async (saleId, input) => {
+    const by = ctx();
+    const rider = await riderOf(input?.rider);
+    return deliveries.send(db, by, saleId, rider, input, { replace: true });
+  });
+  handle('db:deliveries', ({ from, to } = {}) => {
+    requireOffice();
+    if (!controls.isDay(from) || !controls.isDay(to)) throw new Error('Choose the dates');
+    return { now: nowLocal(), rows: deliveries.list(books(), { from, to }) };
+  });
+  handle('db:cancelDelivery', (id, reason) => {
+    requireOffice();
+    return deliveries.cancel(db, ctx(), id, reason);
+  });
+  handle('db:deliveryNews', (since) => deliveries.news(books(), since));
+  handle('db:myDeliveries', () => ({
+    now: nowLocal(),
+    rows: deliveries.mine(books(), signedInUser.web?.posKey),
+  }));
+  handle('db:deliveryStep', (id, status) =>
+    deliveries.step(
+      db,
+      { ...ctx(), user_id: signedInUser.id },
+      id,
+      status,
+      signedInUser.web?.posKey,
+    ),
+  );
   handle('db:userAccess', async (action, id, body) => {
     if (!accessApi) throw new Error('User accounts are managed in the web version of the app.');
     const spec = Object.hasOwn(USER_ACTIONS, action) ? USER_ACTIONS[action] : null;
@@ -526,10 +661,20 @@ function registerIpc(
   });
   handle('db:bankReceipts', (opts) => {
     requireOffice();
-    return branches.bankReceiptsAll(books(), visibleDir(), opts || {});
+    return branches.bankReceiptsAll(books(), pageDir(opts?.business), opts || {});
   });
 
-  handle('db:post', (kind, payload) => {
+  handle('db:post', async (kind, payload) => {
+    // An invoice sent to a delivery boy: both are saved, or neither.
+    if (kind === 'sale' && payload?.delivery) {
+      const by = ctx(payload);
+      const rider = await riderOf(payload.delivery.rider);
+      return db.transaction(() => {
+        const id = COUNTER_KINDS.sale(db, by, payload).ref_id;
+        deliveries.send(db, by, id, rider, payload.delivery);
+        return id;
+      })();
+    }
     if (kind === 'payment') {
       const { payload: p, file } = attachReceipt(payload);
       try {
@@ -700,7 +845,7 @@ function registerIpc(
   // PC clock earlier than the last saved entry: dates of new entries would be wrong.
   handle('db:clockCheck', () => reports.clockCheck(db));
   // Prints a document the screen built (vaccination card). The print window runs no scripts.
-  handle('db:printDoc', (html) => printHtml(String(html || ''), { silent: false }));
+  handle('db:printDoc', (html) => printHtml(rpFormat.reportPage(html || ''), { silent: false }));
   handle('db:setPin', (pin) => {
     requireOffice();
     // own PIN: must differ from everyone else's (the admin login finds the person by PIN)
@@ -758,7 +903,6 @@ function registerIpc(
   );
 
   // ---- Retail Plus history (a read-only copy kept beside the books, never posted into them) ----
-  const historyPath = path.join(path.dirname(dbPath), 'retailplus_history.sqlite');
   handle('db:historyImport', async () => {
     requireOffice();
     const win = BrowserWindow.getFocusedWindow();
@@ -866,11 +1010,18 @@ function registerIpc(
   handle('db:customerPurchases', (o = {}) => {
     requireOffice();
     const day = (d) => (isDay(d) ? d : undefined);
-    return custHistory.purchases(books(), oldBooks(), {
+    const opts = {
       party_id: Number(o.party_id),
       from: day(o.from),
       to: day(o.to),
       rp_id: o.rp_id,
+    };
+    if (!o.src) return custHistory.purchases(books(), oldBooks(), opts);
+    // a customer kept in another branch's books (src = its code): read from that branch's copy
+    return branches.withSources(books(), visibleDir(), (sources) => {
+      const s = sources.find((x) => !x.self && x.info.code === o.src);
+      if (!s) throw new Error('The books of that branch are not here');
+      return custHistory.purchases(s.db, null, opts);
     });
   });
   handle('db:historyQuery', (what, opts) => {
@@ -968,6 +1119,18 @@ function registerIpc(
     if (locked && changing && pinOk && String(opts.reason || '').trim())
       backupDatabase(db, backupDir, 'before_branch_change');
     return branches.setThisBranch(db, id, {
+      pinOk,
+      reason: opts.reason,
+      user_id: officeUser?.id ?? null,
+    });
+  });
+  // The Pets Medic's branch on this PC: a clinic, or '*' for all of them.
+  handle('db:setClinic', (code, opts = {}) => {
+    requireOffice();
+    const pinOk = opts.pin != null && !!master.verifyPin(db, String(opts.pin));
+    if (pinOk && String(opts.reason || '').trim())
+      backupDatabase(db, backupDir, 'before_branch_change');
+    return branches.setClinic(db, code, {
       pinOk,
       reason: opts.reason,
       user_id: officeUser?.id ?? null,
@@ -1108,20 +1271,24 @@ function registerIpc(
       thisBranch: branches.thisBranch(db),
       entries: books().prepare('SELECT count(*) n FROM ledger').get().n,
       locked: branches.branchLocked(db),
+      clinic: branches.clinicSetting(db),
       branchChanges: branches.branchChanges(db),
     };
   });
   // The owner's monthly report (all branches, both businesses, with red flags).
   handle('db:ownerReport', (opts) => {
     requireOffice();
-    const rep = ownerReport.ownerReport(books(), visibleDir(), opts || {});
+    return ownerReportFor(opts);
+  });
+  const ownerReportFor = (opts) => {
+    const rep = ownerReport.ownerReport(books(), visibleDir(opts?.business), opts || {});
     // Periods before these books began: the Retail Plus totals, shown beside the report, never posted.
     // the Returns tile: the report's period, the one it is compared with, and today
     const sums = (range) => {
       const sum = {};
       for (const b of ['pets_medic', 'khosa_traders']) {
         const rows = drill
-          .returnsList(books(), visibleDir(), {
+          .returnsList(books(), visibleDir(b), {
             from: range.from,
             to: range.to,
             business: b,
@@ -1136,60 +1303,126 @@ function registerIpc(
     rep.returns = { cur: sums(rep.cur), prev: sums(rep.prev), today: sums({ from: now, to: now }) };
     rep.old = historyModule.forPeriods(oldBooks(), master.getCutoff(db), rep.cur, rep.prev);
     return rep;
+  };
+  // While an admin is still at the POS the dashboard's first page is worked out, so it opens at
+  // once. The figures stay here: nothing is sent to the counter.
+  handle('db:warm', async (opts) => {
+    const may = signedInUser?.web?.permissions.includes('admin.ownerreport');
+    if (!may || officeUser) return true;
+    const web = askedBy();
+    web[3] = signedInUser.id;
+    web[4] = signedInUser.staffRole;
+    await answers.answer('db:ownerReport', [opts], web, () => ownerReportFor(opts));
+    return true;
   });
   // The audit trail behind any figure, any record in full, any party's account, any day
   // (this PC and every branch file; read only). See src/db/drill.js.
   handle('db:trace', (spec) => {
     requireOffice();
-    return drill.trace(books(), visibleDir(), spec || {});
+    return drill.trace(books(), visibleDir(spec?.business), spec || {});
   });
   handle('db:traceLines', (spec) => {
     requireOffice();
-    return drill.lines(books(), visibleDir(), { ...(spec || {}), withCost: true });
+    return drill.lines(books(), visibleDir(spec?.business), { ...(spec || {}), withCost: true });
   });
   handle('db:traceParties', (spec) => {
     requireOffice();
-    return drill.parties(books(), visibleDir(), spec || {});
+    return drill.parties(books(), visibleDir(spec?.business), spec || {});
   });
   handle('db:statementOf', (spec) => {
     requireOffice();
-    return drill.statement(books(), visibleDir(), spec || {});
+    return drill.statement(books(), visibleDir(spec?.business), spec || {});
   });
   handle('db:entry', (spec) => {
     requireOffice();
-    return drill.entry(books(), visibleDir(), spec || {});
+    return drill.entry(books(), visibleDir(spec?.business), spec || {});
   });
-  handle('db:latestDay', () => {
+  // a document by its number, in this PC's books and the branches this person may see
+  handle('db:findDocument', (spec) => {
     requireOffice();
-    return drill.latestDay(books(), visibleDir());
+    return drill.findDocument(books(), visibleDir(), { ...(spec || {}), business: onlyBusiness() });
+  });
+  handle('db:latestDay', (business) => {
+    requireOffice();
+    return drill.latestDay(books(), pageDir(business));
   });
   handle('db:dayBook', (spec) => {
     requireOffice();
-    return drill.dayBook(books(), visibleDir(), spec || {});
+    return drill.dayBook(books(), pageDir(spec?.business), spec || {});
   });
   handle('db:dayEnd', (spec) => {
     requireOffice();
-    return drill.dayEnd(books(), visibleDir(), spec || {});
+    return drill.dayEnd(books(), visibleDir(spec?.business), spec || {});
+  });
+  // the Business report's Sales summary for its own dates
+  handle('db:soldBetween', (spec) => {
+    requireOffice();
+    return drill.soldBetween(books(), visibleDir(spec?.business), spec || {});
+  });
+  // The Period report pop-up in the dashboard: the entries of every branch (or one), as the counter
+  // sees them (no cost). Ids are per branch, so two branches' customer 5 stay two customers.
+  handle('db:periodBooks', (spec) => {
+    requireOffice();
+    const { business, from, to, branch } = spec || {};
+    if (!['pets_medic', 'khosa_traders'].includes(business)) throw new Error('Pick the business');
+    for (const d of [from, to])
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) throw new Error('Pick both dates');
+    return branches.withSources(books(), visibleDir(business), (all) => {
+      const places = all.map((s) => ({ code: s.info.code, name: s.info.name }));
+      const picked = branch ? all.filter((s) => s.info.code === branch) : all;
+      const out = {
+        places,
+        branch: picked.length === 1 ? picked[0].info.name : 'All branches',
+        parties: [],
+        products: [],
+      };
+      const lists = ['sales', 'opd', 'expenses', 'payments', 'vouchers', 'advances'];
+      for (const k of lists) out[k] = [];
+      for (const s of picked) {
+        const state = branches.remember(s, `counter|${business}`, () =>
+          loadState(s.db, { office: false }),
+        );
+        const at = (id) => (id == null ? id : `${s.info.code}:${id}`);
+        const line = (l) => ({ ...l, productId: at(l.productId) });
+        for (const p of state.parties) out.parties.push({ id: at(p.id), name: p.name });
+        for (const p of state.products)
+          out.products.push({ id: at(p.id), name: p.name, unit: p.unit, category: p.category });
+        for (const k of lists)
+          for (const x of state[k] || [])
+            if (x.business === business && x.date >= from && x.date <= to)
+              out[k].push({
+                ...x,
+                customerId: at(x.customerId),
+                partyId: at(x.partyId),
+                ...(x.lines && { lines: x.lines.map(line) }),
+                ...(x.products && { products: x.products.map(line) }),
+              });
+      }
+      return out;
+    });
   });
   // What each cashier did on one day, and one person's shift in full (src/db/shifts.js).
   handle('db:cashierShifts', (spec) => {
     requireOffice();
-    return shifts.list(books(), visibleDir(), spec || {});
+    return {
+      people: shifts.list(books(), visibleDir(spec?.business), spec || {}),
+      closings: shifts.closings(books(), visibleDir(spec?.business), spec || {}),
+    };
   });
   handle('db:cashierShift', (spec) => {
     requireOffice();
-    return shifts.detail(books(), visibleDir(), spec || {});
+    return shifts.detail(books(), visibleDir(spec?.business), spec || {});
   });
   handle('db:returnsList', (spec) => {
     requireOffice();
     const s = spec || {};
     for (const d of [s.from, s.to])
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) throw new Error('Pick both dates');
-    return drill.returnsList(books(), visibleDir(), s);
+    return drill.returnsList(books(), visibleDir(s.business), s);
   });
   handle('db:combined', (opts) => {
     requireOffice();
-    return branches.combined(books(), visibleDir(), opts || {});
+    return branches.combined(books(), visibleDir(opts?.business), opts || {});
   });
 
   // ---- online sync (src/main/syncservice.js, src/db/sync.js) ----
@@ -1227,7 +1460,11 @@ function registerIpc(
   // Products across branches for a period (owner): high / low runners, not sold, stuck stock.
   handle('db:groupProducts', (opts) => {
     requireOffice();
-    return groupProducts.groupProducts(books(), visibleDir(), opts || {});
+    return groupProducts.groupProducts(
+      books(),
+      visibleDir(opts?.business || 'pets_medic'),
+      opts || {},
+    );
   });
 
   // ---- update from USB (owner only) ----
@@ -1434,8 +1671,10 @@ function registerIpc(
     return shown;
   });
   // Statement or day summary saved as a PNG picture (to send on WhatsApp).
-  handle('db:savePicture', (html, opts) => savePicture(String(html || ''), opts || {}));
-  handle('db:savePdf', (html, opts) => savePdf(String(html || ''), opts || {}));
+  handle('db:savePicture', (html, opts) =>
+    savePicture(rpFormat.reportPage(html || ''), opts || {}),
+  );
+  handle('db:savePdf', (html, opts) => savePdf(rpFormat.reportPage(html || ''), opts || {}));
   // The account ledger in the business's ledger layout (Khosa Traders: logo, QR), saved as PDF.
   // A statement = the account's old Retail Plus ledger (read-only history) + the entries here.
   // The counter sees it for customers; a supplier's old ledger (purchase totals) is for the admin.
@@ -1446,17 +1685,45 @@ function registerIpc(
       historyPath: oldBooks(),
       suppliers: !!officeUser,
     });
-  handle('db:ledgerPdf', (id, opts = {}) => {
-    const st = ledgerOf(id, opts);
-    return savePdf(statementHtml(db, st, opts), { name: opts.name || `Ledger ${st.party.name}` });
-  });
-  // ...and the same page as a picture (to send on WhatsApp): identical to the PDF.
-  handle('db:ledgerPicture', (id, opts = {}) => {
-    const st = ledgerOf(id, opts);
-    return savePicture(statementHtml(db, st, opts), {
-      name: opts.name || `Ledger ${st.party.name}`,
+  // The same account may stand in another branch's books that this person may see: one statement
+  // (a supplier's only for the admin, as above).
+  const statementOf = (id, opts = {}) => {
+    const supplier =
+      books().prepare('SELECT type FROM parties WHERE id = ?').get(Number(id))?.type === 'supplier';
+    const business = books()
+      .prepare('SELECT business FROM parties WHERE id = ?')
+      .pluck()
+      .get(Number(id));
+    const whole =
+      (!supplier || officeUser) &&
+      accountledgers.wholeLedger(books(), pageDir(business), Number(id), {
+        from: opts?.from,
+        to: opts?.to,
+        historyPath: oldBooks(),
+        suppliers: !!officeUser,
+        costs: !!officeUser,
+      });
+    return whole || ledgerOf(id, opts);
+  };
+  const ledgerPageOf = (id, opts) => {
+    const L = statementOf(id, opts);
+    return statementHtml(db, L, {
+      from: opts.from,
+      to: opts.to,
+      costs: !!officeUser,
+      place: L.places?.map((x) => x.name).join(' + '),
     });
-  });
+  };
+  const ledgerName = (id, opts) =>
+    opts.name ||
+    `Ledger ${books().prepare('SELECT name FROM parties WHERE id = ?').get(Number(id))?.name || ''}`;
+  handle('db:ledgerPdf', (id, opts = {}) =>
+    savePdf(ledgerPageOf(id, opts), { name: ledgerName(id, opts) }),
+  );
+  // ...and the same page as a picture (to send on WhatsApp): identical to the PDF.
+  handle('db:ledgerPicture', (id, opts = {}) =>
+    savePicture(ledgerPageOf(id, opts), { name: ledgerName(id, opts) }),
+  );
 
   // Receipts: counter may print any saved bill / OPD / return (no cost on it).
   handle('db:receiptPreview', (table, id) => receiptPreview(db, table, Number(id)));
@@ -1490,7 +1757,7 @@ function registerIpc(
     });
   });
   // Statements carry no cost data, so the counter can look up and print any account.
-  handle('db:partyLedger', (id, opts) => ledgerOf(id, opts));
+  handle('db:partyLedger', (id, opts) => statementOf(id, opts));
   // How an account buys and pays, worked out from that ledger (no cost: counter and office)
   // What needs attention in one business: dead money, overdue, no payment, waiting orders
   // ... plus the collections list built on it (who to call, promises, clean-up: src/db/collections.js)
@@ -1514,7 +1781,7 @@ function registerIpc(
     }),
   );
   handle('db:printStatement', (id, opts = {}) =>
-    printHtml(statementHtml(db, ledgerOf(id, opts), opts), { silent: false }),
+    printHtml(ledgerPageOf(id, opts), { silent: false }),
   );
   handle('db:compare', (periods, business) => {
     requireOffice();
@@ -1558,23 +1825,97 @@ function registerIpc(
     return { app, history: old };
   });
   // Ageing carries no cost, so the counter may use it on the Recovery screen.
+  // Everyone who owes, oldest unpaid bill first, for the foot of the reports. The counter sees
+  // this PC's customers; the admin reports add every branch the person may see.
+  handle('db:creditCustomers', (spec) => {
+    const s = spec || {};
+    const now = nowLocal().slice(0, 10);
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(s.asOf) && s.asOf < now ? s.asOf : now;
+    const opts = { business: s.business, asOf: day };
+    if (!s.everyBranch) return { asOf: day, rows: creditcustomers.creditCustomers(books(), opts) };
+    requireOffice();
+    return {
+      asOf: day,
+      rows: creditcustomers.creditCustomersAll(books(), visibleDir(s.business), opts),
+    };
+  });
   handle('db:ageing', (opts = {}) => reports.ageing(books(), opts));
+  // The same customer may owe in another branch's books: the counter says so (nothing is moved here).
+  handle('db:branchAccounts', (business) => {
+    const opts = { business: String(business), historyPath: null };
+    // how long each balance has been unpaid, from that branch's own books
+    const unpaid = new Map();
+    branches.withSources(books(), pageDir(opts.business), (sources) => {
+      for (const s of sources.filter((x) => !x.self))
+        for (const side of ['ar', 'ap'])
+          for (const a of reports.ageing(s.db, { side, business: opts.business }))
+            unpaid.set(`${s.info.code}:${side}:${a.party_id}`, {
+              days: a.daysOldest,
+              since: a.oldest,
+            });
+    });
+    return ['ar', 'ap'].flatMap((side) =>
+      balances
+        .everyBranch(books(), pageDir(opts.business), { ...opts, side })
+        .rows.filter((r) => !r.self)
+        .map((r) => ({
+          side,
+          party_id: r.party_id,
+          name: r.name,
+          balance: r.balance,
+          phone: r.whatsapp || r.phone,
+          ...unpaid.get(`${r.src}:${side}:${r.party_id}`),
+          src: r.src,
+          srcName: r.srcName,
+        })),
+    );
+  });
   // Balances on any date and every statement at once (src/db/balances.js): admin only.
   handle('db:balancesAsOf', (opts = {}) => {
     requireOffice();
-    return balances.balancesAsOf(books(), { ...opts, historyPath: oldBooks() });
+    // every branch copy too: a clinic's customers are in its own books
+    return balances.everyBranch(books(), pageDir(opts.business), {
+      ...opts,
+      historyPath: oldBooks(),
+    });
+  });
+  // Customers / suppliers between two dates, with each account's ledger (src/main/accountledgers.js).
+  handle('db:accountLedgers', (opts = {}) => {
+    requireOffice();
+    const o = { ...opts, historyPath: oldBooks() };
+    return accountledgers.accountLedgers(
+      books(),
+      (o.src || o.credit ? visibleDir : pageDir)(o.business),
+      o,
+    );
+  });
+  handle('db:accountLedgersDoc', (opts = {}) => {
+    requireOffice();
+    const o = { ...opts, historyPath: oldBooks() };
+    const html = accountledgers.accountLedgersHtml(
+      books(),
+      (o.src || o.credit ? visibleDir : pageDir)(o.business),
+      o,
+    );
+    return opts.print
+      ? printHtml(html, { silent: false })
+      : savePdf(html, { name: opts.name || 'Ledgers', minutes: 5 });
   });
   handle('db:allStatements', (opts = {}) => {
     requireOffice();
-    return balances.allStatements(books(), { ...opts, historyPath: oldBooks() });
+    return balances.everyStatement(books(), pageDir(opts.business), {
+      ...opts,
+      historyPath: oldBooks(),
+    });
   });
   handle('db:dataHealth', () => {
     requireOffice();
     return reports.dataHealth(books(), ctx().branch_id, controls.localDay());
   });
-  handle('db:alerts', () => {
+  handle('db:alerts', (business) => {
     requireOffice();
     return alerts(books(), {
+      business: ['pets_medic', 'khosa_traders'].includes(business) ? business : null,
       branch_id: ctx().branch_id,
       backup: autoBackup.status(db, backupDir),
       branchFiles: branchFileStatus(),

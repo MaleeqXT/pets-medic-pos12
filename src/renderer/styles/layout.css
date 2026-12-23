@@ -9,17 +9,19 @@ body {
 }
 
 body.kt {
-  --acc: #1d4ed8;
-  --acc2: #e6edfd;
-  --acc3: #1e3a8a;
-  --accsh: rgba(29, 78, 216, 0.5);
-  --accsh2: rgba(29, 78, 216, 0.32);
-  /* every green of The Pets Medic turns blue for Khosa Traders, counter and admin alike:
+  /* the navy of the sidebar everywhere (owner, 2026-12-23: no bright blue) */
+  --acc: #0f2557;
+  --acc2: #e5eaf4;
+  --acc3: #0a1a3f;
+  --accsh: rgba(15, 37, 87, 0.5);
+  --accsh2: rgba(15, 37, 87, 0.32);
+  /* every green of The Pets Medic turns navy for Khosa Traders, counter and admin alike:
      buttons, selected rows, the Recovery colour */
-  --brand: #1d4ed8;
-  --brand2: #2563eb;
-  --rec: #1d4ed8;
-  --sel: #e6edfd;
+  --brand: #0f2557;
+  --brand2: #1d3a7a;
+  --accent: #0f2557;
+  --rec: #0f2557;
+  --sel: #e5eaf4;
 }
 
 body:not(.office) {
@@ -568,20 +570,26 @@ body.office main {
   }
 }
 
-/* header buttons are all one size, the POS button's (owner, 2026-12-19) */
+/* header buttons are all one size (owner, 2026-12-19), small (2026-12-23) */
 .ohead .oacts .btn,
 .ohead .oacts .obtn,
 .chead .obtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  height: 42px;
-  padding: 0 18px;
-  border-radius: 9px;
-  font-size: 14px;
-  font-weight: 700;
+  gap: 6px;
+  height: 32px;
+  min-height: 0;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
   white-space: nowrap;
+}
+
+.chead .findbtn {
+  width: 32px;
+  padding: 0;
 }
 
 .oacts {

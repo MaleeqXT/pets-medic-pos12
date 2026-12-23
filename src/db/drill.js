@@ -12,6 +12,7 @@
 // They read this PC's books and every branch file brought in (branches.js). Nothing is written.
 
 const branches = require('./branches');
+const { docNumbers, docNo, KINDS, parse, matches, oldNo } = require('../docnumbers');
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const endOf = (to) => (to && to.length === 10 ? `${to} 23:59:59.999` : to);
@@ -38,7 +39,7 @@ const NAMES = {
   opd: 'OPD visit',
   expenses: 'Expense',
   payments: 'Payment',
-  purchases: 'Purchase',
+  purchases: 'Purchase order',
   vouchers: 'Voucher',
   opening_entries: 'Opening',
   sale_returns: 'Sale return',
@@ -47,6 +48,27 @@ const NAMES = {
   stock_transfers: 'Stock transfer',
   staff_advances: 'Salary advance',
   salary_payments: 'Salary paid',
+};
+
+// Paperwork: no money and no stock in the books, so no postings and no reversal.
+const PAPERS = {
+  orders: `SELECT p.name AS product, p.unit, l.qty, l.price, 0 AS discount, round(l.qty * l.price, 2) AS amount
+    FROM order_lines l JOIN products p ON p.id = l.product_id WHERE l.order_id = ?`,
+  stock_receipts: `SELECT p.name AS product, p.unit, l.qty, 0 AS price, 0 AS discount, 0 AS amount
+    FROM stock_receipt_lines l JOIN products p ON p.id = l.product_id WHERE l.receipt_id = ?`,
+};
+const paperName = (table, x) =>
+  table === 'stock_receipts'
+    ? 'Stock received'
+    : x.kind === 'purchase'
+      ? 'Order to supplier'
+      : 'Customer order';
+
+// One PC has one drawer with the money of both businesses in it: its count belongs to the business of
+// that PC and is not shown on the other one's pages.
+const ownDrawer = (s, business) => {
+  const home = s.db.prepare('SELECT business FROM branches WHERE code = ?').pluck().get(s.code);
+  return !business || !home || home === business;
 };
 
 function sourceList(db, dir, only) {
@@ -65,9 +87,23 @@ function describe(src, table, id) {
   const q = (sql) => src.prepare(sql).get(id) || {};
   const party = (pid) =>
     pid ? (src.prepare('SELECT name FROM parties WHERE id = ?').get(pid) || {}).name : null;
-  if (!TABLES.includes(table)) return { what: `${table} #${id}`, party: null };
+  if (!TABLES.includes(table) && !PAPERS[table])
+    return { no: `#${id}`, what: `${table} #${id}`, party: null };
   const x = q(`SELECT * FROM ${table} WHERE id = ?`);
-  let what = `${NAMES[table]} #${id}`,
+  const noOf = docNumbers(src);
+  const no = noOf(table, id);
+  if (PAPERS[table]) {
+    const state = { done: 'done', approved: 'approved', pending: 'waiting' }[x.status] || x.status;
+    return {
+      no,
+      what: [`${paperName(table, x)} ${no}`, state, x.bill_no && `bill ${x.bill_no}`, x.note]
+        .filter(Boolean)
+        .join(' · '),
+      party: party(x.party_id ?? x.supplier_id),
+      reversal: false,
+    };
+  }
+  let what = `${NAMES[table]} ${no}`,
     p = null;
   switch (table) {
     case 'sales': {
@@ -91,18 +127,18 @@ function describe(src, table, id) {
       break;
     case 'payments':
       p = party(x.party_id);
-      what = `${x.direction === 'in' ? 'Recovery' : 'Paid to supplier'} #${id} · ${x.payment_method}${x.discount ? ` · discount ${x.discount}` : ''}${x.bank_ref ? ' · ref ' + x.bank_ref : ''}${x.note ? ' · ' + x.note : ''}`;
+      what = `${x.direction === 'in' ? 'Recovery' : 'Paid to supplier'} ${no} · ${x.payment_method}${x.discount ? ` · discount ${x.discount}` : ''}${x.bank_ref ? ' · ref ' + x.bank_ref : ''}${x.note ? ' · ' + x.note : ''}`;
       break;
     case 'purchases':
       p = party(x.supplier_id);
       what += x.note ? ` · ${x.note}` : '';
       break;
     case 'vouchers':
-      what = `${{ cashout: 'Cash out', transfer: 'Transfer', income: 'Other income', journal: 'Journal' }[x.kind] || 'Voucher'} #${id}${x.destination ? ' → ' + x.destination : ''}${x.taken_by ? ' · ' + x.taken_by : ''}${x.note ? ' · ' + x.note : ''}`;
+      what = `${{ cashout: 'Cash out', transfer: 'Transfer', income: 'Other income', journal: 'Journal' }[x.kind] || 'Voucher'} ${no}${x.destination ? ' → ' + x.destination : ''}${x.taken_by ? ' · ' + x.taken_by : ''}${x.note ? ' · ' + x.note : ''}`;
       break;
     case 'opening_entries':
       p = party(x.party_id);
-      what = `Opening ${x.kind} #${id}${x.payment_method ? ' · ' + x.payment_method : ''}${
+      what = `Opening ${x.kind} ${no}${x.payment_method ? ' · ' + x.payment_method : ''}${
         x.product_id
           ? ' · ' +
             (src.prepare('SELECT name FROM products WHERE id = ?').get(x.product_id) || {}).name
@@ -111,11 +147,11 @@ function describe(src, table, id) {
       break;
     case 'sale_returns':
       p = party(x.customer_id) || 'Walk-in';
-      what += ` · of sale #${x.sale_id}${x.note ? ' · ' + x.note : ''}`;
+      what += ` · of sale ${noOf('sales', x.sale_id)}${x.note ? ' · ' + x.note : ''}`;
       break;
     case 'purchase_returns':
       p = party(x.supplier_id);
-      what += ` · of purchase #${x.purchase_id}${x.note ? ' · ' + x.note : ''}`;
+      what += ` · of purchase ${noOf('purchases', x.purchase_id)}${x.note ? ' · ' + x.note : ''}`;
       break;
     case 'adjustments':
       what += ` · ${(src.prepare('SELECT name FROM products WHERE id = ?').get(x.product_id) || {}).name || ''} ${x.qty_delta > 0 ? '+' : ''}${x.qty_delta}${x.note ? ' · ' + x.note : ''}`;
@@ -131,10 +167,10 @@ function describe(src, table, id) {
     default:
       what += x.note ? ` · ${x.note}` : '';
   }
-  if (x.reversed_of) what = `REVERSAL of #${x.reversed_of} · ${what}`;
+  if (x.reversed_of) what = `REVERSAL of ${noOf(table, x.reversed_of)} · ${what}`;
   else if (src.prepare(`SELECT 1 FROM ${table} WHERE reversed_of = ?`).get(id))
     what += ' · (reversed)';
-  return { what, party: p, reversal: !!x.reversed_of };
+  return { no, what, party: p, reversal: !!x.reversed_of };
 }
 
 // Account filter: exact names, or a prefix ending in "*".
@@ -219,6 +255,7 @@ function lines(db, dir, spec) {
   )((srcs) => {
     const rows = [];
     for (const s of srcs) {
+      const noOf = docNumbers(s.db);
       const P = {
         from: spec.from || '0000-00-00',
         to: endOf(spec.to || '9999-12-31'),
@@ -260,6 +297,7 @@ function lines(db, dir, spec) {
           srcName: s.name,
           table: g.t,
           id: g.id,
+          no: noOf(g.t, g.id),
           datetime: g.datetime,
           customer: g.customer,
           product: g.product,
@@ -362,7 +400,8 @@ function statement(db, dir, { source, party_id, from, to }) {
 
 // One record in full.
 function entry(db, dir, { source, table, id }, { withCost = true } = {}) {
-  if (!TABLES.includes(table) && table !== 'cash_counts') throw new Error('Unknown record');
+  if (!TABLES.includes(table) && !PAPERS[table] && table !== 'cash_counts')
+    throw new Error('Unknown record');
   return sourceList(
     db,
     dir,
@@ -371,7 +410,7 @@ function entry(db, dir, { source, table, id }, { withCost = true } = {}) {
     const s = srcs[0];
     if (!s) throw new Error('That branch file is not here any more');
     const rec = s.db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id);
-    if (!rec) throw new Error(`${NAMES[table] || table} #${id} is not in ${s.name}'s books`);
+    if (!rec) throw new Error(`${NAMES[table] || 'Record'} ${id} is not in ${s.name}'s books`);
     const user = rec.user_id
       ? (s.db.prepare('SELECT name FROM users WHERE id = ?').get(rec.user_id) || {}).name
       : null;
@@ -385,7 +424,9 @@ function entry(db, dir, { source, table, id }, { withCost = true } = {}) {
       purchases: `SELECT p.name AS product, p.unit, l.qty, l.unit_cost AS price, 0 AS discount, round(l.qty * l.unit_cost, 2) AS amount, l.unit_cost AS cost FROM purchase_lines l JOIN products p ON p.id = l.product_id WHERE l.purchase_id = ?`,
       sale_returns: `SELECT p.name AS product, p.unit, l.qty, l.unit_price AS price, 0 AS discount, l.line_total AS amount, l.cost_at_sale AS cost FROM sale_return_lines l JOIN products p ON p.id = l.product_id WHERE l.return_id = ?`,
       purchase_returns: `SELECT p.name AS product, p.unit, l.qty, l.unit_cost AS price, 0 AS discount, round(l.qty * l.unit_cost, 2) AS amount, l.unit_cost AS cost FROM purchase_return_lines l JOIN products p ON p.id = l.product_id WHERE l.return_id = ?`,
+      ...PAPERS,
     }[table];
+    const plain = table === 'cash_counts' || PAPERS[table]; // nothing posted
     let items = [];
     if (lineSql)
       try {
@@ -408,34 +449,35 @@ function entry(db, dir, { source, table, id }, { withCost = true } = {}) {
       } catch {
         /* old visit without the services list */
       }
-    const ledger =
-      table === 'cash_counts'
-        ? []
-        : s.db
-            .prepare(
-              `SELECT l.datetime, l.account, l.debit, l.credit, l.business, c.name AS party, l.note
+    const ledger = plain
+      ? []
+      : s.db
+          .prepare(
+            `SELECT l.datetime, l.account, l.debit, l.credit, l.business, c.name AS party, l.note
               FROM ledger l LEFT JOIN parties c ON c.id = l.party_id WHERE l.ref_table = ? AND l.ref_id = ? ORDER BY l.id`,
-            )
-            .all(table, id)
-            .filter((l) => withCost || !/^(cogs|inventory)$/.test(l.account));
-    const rev =
-      table === 'cash_counts'
-        ? null
-        : s.db.prepare(`SELECT id, datetime, note FROM ${table} WHERE reversed_of = ?`).get(id);
+          )
+          .all(table, id)
+          .filter((l) => withCost || !/^(cogs|inventory)$/.test(l.account));
+    const rev = plain
+      ? null
+      : s.db.prepare(`SELECT id, datetime, note FROM ${table} WHERE reversed_of = ?`).get(id);
+    const no = docNo(table, rec);
     const { what } =
-      table === 'cash_counts' ? { what: `Cash count #${id}` } : describe(s.db, table, id);
+      table === 'cash_counts' ? { what: `Cash count ${no}` } : describe(s.db, table, id);
     return {
       src: s.code,
       srcName: s.name,
       table,
-      title: NAMES[table] || table,
+      title: PAPERS[table] ? paperName(table, rec) : NAMES[table] || table,
+      no,
+      reversesNo: rec.reversed_of ? docNumbers(s.db)(table, rec.reversed_of) : null,
       what,
       record: rec,
       user,
       party,
       items,
       ledger,
-      reversedBy: rev || null,
+      reversedBy: rev ? { ...rev, no: docNumbers(s.db)(table, rev.id) } : null,
       day: (rec.datetime || rec.created_at || '').slice(0, 10),
     };
   });
@@ -555,7 +597,8 @@ function dayBook(db, dir, spec) {
         .prepare(
           `SELECT id, datetime, payment_method AS method, counted, expected, note FROM cash_counts WHERE datetime BETWEEN @from AND @to ORDER BY datetime, id`,
         )
-        .all(P);
+        .all(P)
+        .filter(() => ownDrawer(s, P.business));
       const close = s.db
         .prepare(
           `SELECT action, created_at, note FROM day_closes WHERE day = ? ORDER BY id DESC LIMIT 1`,
@@ -568,6 +611,7 @@ function dayBook(db, dir, spec) {
         srcName: s.name,
         self: s.self,
         records: recs,
+        products: soldProducts(s.db, P), // what was sold, product by product
         totals: {
           sales: sumOf('sales'),
           purchases: sumOf('purchases'),
@@ -642,6 +686,7 @@ function dayEnd(db, dir, { day, business, branch }) {
         netProfit: 0,
         cash: 0,
         payBy: {},
+        products: [],
         sales: [],
         opdList: [],
         expenseList: [],
@@ -651,6 +696,66 @@ function dayEnd(db, dir, { day, business, branch }) {
   const order = all.map((b) => b.code);
   const at = (c) => (order.includes(c) ? order.indexOf(c) : order.length);
   return found.sort((a, b) => at(a.src) - at(b.src));
+}
+// What each product sold (owner, 2026-12-23): bills and OPD medicines, returns and reversals taken
+// out, a discount on the whole bill shared over its lines. P = { from, to, business }.
+function soldProducts(sdb, P) {
+  const when = 'x.datetime BETWEEN @from AND @to AND (@business IS NULL OR x.business = @business)';
+  const rows = sdb
+    .prepare(
+      `SELECT p.name, p.unit, coalesce(p.category, '') AS category, round(sum(g.qty), 3) AS qty, round(sum(g.back), 3) AS returned,
+          round(sum(g.amount), 2) AS amount
+        FROM (
+          SELECT l.product_id, l.qty, 0 AS back,
+              l.line_total * CASE WHEN x.subtotal <> 0 THEN x.total / x.subtotal ELSE 1 END AS amount
+            FROM sale_lines l JOIN sales x ON x.id = l.sale_id WHERE ${when}
+          UNION ALL
+          SELECT l.product_id, l.qty, 0, l.line_total
+            FROM opd_lines l JOIN opd x ON x.id = l.opd_id WHERE ${when}
+          ${
+            hasTable(sdb, 'sale_returns')
+              ? `UNION ALL
+          SELECT l.product_id, -l.qty, l.qty, -l.line_total
+            FROM sale_return_lines l JOIN sale_returns x ON x.id = l.return_id WHERE ${when}`
+              : ''
+          }
+        ) g JOIN products p ON p.id = g.product_id
+        GROUP BY p.name, p.unit, category
+        HAVING abs(sum(g.qty)) > 0.0005 OR abs(sum(g.amount)) > 0.005 OR sum(g.back) > 0.0005
+        ORDER BY sum(g.amount) DESC, p.name`,
+    )
+    .all(P);
+  // consultation, vaccination…: with them the list adds up to the sales and OPD of the period
+  const services = sdb
+    .prepare(
+      `SELECT json_extract(j.value, '$.name') AS name, 'SERVICE' AS unit, 'OPD services' AS category,
+          sum(CASE WHEN x.reversed_of IS NULL THEN 1 ELSE -1 END) AS qty, 0 AS returned,
+          round(sum(json_extract(j.value, '$.fee') * CASE WHEN x.reversed_of IS NULL THEN 1 ELSE -1 END), 2) AS amount
+        FROM opd x, json_each(CASE WHEN json_valid(x.services) THEN x.services ELSE '[]' END) j
+        WHERE ${when}
+        GROUP BY 1 HAVING sum(CASE WHEN x.reversed_of IS NULL THEN 1 ELSE -1 END) <> 0
+        ORDER BY 6 DESC, 1`,
+    )
+    .all(P);
+  return [...rows, ...services];
+}
+/** What was sold between two dates, of one branch or of all: the products of each, by branch. */
+function soldBetween(db, dir, { from, to, business, branch } = {}) {
+  if (!['pets_medic', 'khosa_traders'].includes(business)) throw new Error('Pick the business');
+  for (const d of [from, to])
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) throw new Error('Pick both dates');
+  if (from > to) throw new Error('The From date is after the To date');
+  return branches.withSources(db, dir, (all) =>
+    all
+      .filter((s) => !branch || s.info.code === branch)
+      .flatMap((s) =>
+        branches
+          .remember(s, `sold|${business}|${from}|${to}`, () =>
+            soldProducts(s.db, { from, to: `${to} 23:59:59.999`, business }),
+          )
+          .map((x) => ({ ...x, branch: s.info.name })),
+      ),
+  );
 }
 function dayEndOf(db, dir, { day, business, branch }) {
   const reports = require('./reports');
@@ -680,6 +785,7 @@ function dayEndOf(db, dir, { day, business, branch }) {
           .map((x) => ({
             table: 'sales',
             id: x.id,
+            no: docNo('sales', x),
             time: tm(x.datetime),
             customer: who(x.customer_id),
             mop: x.payment_method,
@@ -697,6 +803,7 @@ function dayEndOf(db, dir, { day, business, branch }) {
             sales.push({
               table: 'sale_returns',
               id: x.id,
+              no: docNo('sale_returns', x),
               time: tm(x.datetime),
               customer: who(x.customer_id),
               mop: x.refund_method === 'Account' ? 'Credit' : x.refund_method,
@@ -712,6 +819,7 @@ function dayEndOf(db, dir, { day, business, branch }) {
           .all(P)
           .map((x) => ({
             id: x.id,
+            no: docNo('opd', x),
             time: tm(x.datetime),
             patient: x.patient || '',
             doctor: x.doctor || '',
@@ -725,6 +833,7 @@ function dayEndOf(db, dir, { day, business, branch }) {
           .all(P)
           .map((x) => ({
             id: x.id,
+            no: docNo('expenses', x),
             time: tm(x.datetime),
             cat: x.category,
             note: x.note || '',
@@ -739,6 +848,7 @@ function dayEndOf(db, dir, { day, business, branch }) {
           WHERE c.datetime BETWEEN @from AND @to ORDER BY c.id`,
           )
           .all(P)
+          .filter(() => ownDrawer(s, P.business))
           .map((c) => ({ ...c, time: tm(c.datetime) }));
         const payBy = {};
         let cash = 0;
@@ -772,6 +882,7 @@ function dayEndOf(db, dir, { day, business, branch }) {
           netProfit: r2(pl.netProfit),
           cash: r2(cash),
           payBy,
+          products: soldProducts(s.db, P),
           sales,
           opdList: opd,
           expenseList: expenses,
@@ -815,6 +926,7 @@ function returnsList(db, dir, { from, to, business, branch }) {
           `SELECT p.code, p.name, p.unit, l.qty, l.line_total AS amount
             FROM sale_return_lines l JOIN products p ON p.id = l.product_id WHERE l.return_id = ? ORDER BY l.id`,
         );
+        const noOf = docNumbers(s.db);
         return s.db
           .prepare(
             `SELECT r.id, r.datetime, r.business, r.sale_id, r.refund_method AS method, r.total, r.refund,
@@ -835,6 +947,8 @@ function returnsList(db, dir, { from, to, business, branch }) {
               : 0;
             return {
               ...r,
+              no: noOf('sale_returns', r.id),
+              saleNo: noOf('sales', r.sale_id),
               reversed: !!r.reversed,
               src: s.code,
               srcName: s.name,
@@ -850,7 +964,78 @@ function returnsList(db, dir, { from, to, business, branch }) {
   );
 }
 
+/**
+ * Any document by its number, in this PC's books and every branch copy the person may see: the
+ * number itself ("REC-B4-000045", "po 12", "123"), the old Retail Plus number ("RP-6") or a
+ * payment's bank reference. → [{ src, srcName, self, table, id, no, what, party, … }]
+ */
+const PLAIN = 'sales orders payments purchases sale_returns purchase_returns opd expenses vouchers';
+const AMOUNT = {
+  sales: 'total',
+  purchases: 'total',
+  sale_returns: 'total',
+  purchase_returns: 'total',
+};
+function findDocument(db, dir, { text, business } = {}) {
+  const typed = String(text || '').trim();
+  const asked = parse(typed);
+  if (!asked && typed.length < 4) return [];
+  const tables = !asked
+    ? []
+    : asked.prefix && asked.prefix !== 'RP'
+      ? [KINDS[asked.prefix][0]]
+      : PLAIN.split(' ');
+  return sourceList(
+    db,
+    dir,
+  )((srcs) =>
+    srcs.flatMap((s) => {
+      const found = [];
+      const add = (table, x) => {
+        if (business && x.business && x.business !== business) return;
+        if (found.some((f) => f.table === table && f.id === x.id)) return;
+        const d = table === 'cash_counts' ? {} : describe(s.db, table, x.id);
+        found.push({
+          src: s.code,
+          srcName: s.name,
+          self: s.self,
+          table,
+          id: x.id,
+          no: docNo(table, x),
+          oldNo: oldNo(x.note)?.no ?? null,
+          datetime: x.datetime,
+          business: x.business,
+          amount: x[AMOUNT[table] || 'amount'] ?? null,
+          party: d.party || null,
+          what: d.what || '',
+        });
+      };
+      for (const t of tables) {
+        if (!hasTable(s.db, t)) continue;
+        const one =
+          asked.prefix !== 'RP' && s.db.prepare(`SELECT * FROM ${t} WHERE id = ?`).get(asked.id);
+        if (one && matches(asked, { ...one, no: docNo(t, one) })) add(t, one);
+        // the number on the old Retail Plus paper stands in the note
+        if ((!asked.prefix || asked.prefix === 'RP') && /^(sales|payments|purchases)$/.test(t))
+          for (const x of s.db
+            .prepare(
+              `SELECT * FROM ${t} WHERE note GLOB 'Retail Plus * ' || @n OR note GLOB 'Retail Plus * ' || @n || '[^0-9]*'`,
+            )
+            .all({ n: String(asked.id) }))
+            if (oldNo(x.note)?.no === asked.id) add(t, x);
+      }
+      if (typed.length >= 4)
+        for (const x of s.db
+          .prepare('SELECT * FROM payments WHERE bank_ref = ? COLLATE NOCASE LIMIT 20')
+          .all(typed))
+          add('payments', x);
+      return found;
+    }),
+  );
+}
+
 module.exports = {
+  findDocument,
   returnsList,
   trace,
   lines,
@@ -859,6 +1044,8 @@ module.exports = {
   entry,
   dayBook,
   dayEnd,
+  soldProducts,
+  soldBetween,
   latestDay,
   describe,
   NAMES,

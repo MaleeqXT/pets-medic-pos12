@@ -298,7 +298,7 @@ async function psSave() {
 /* ---- Change log ---- */
 async function productLog(v) {
   const box = makeElement(
-    `<div class="card"><h3>Product changes</h3><div class="muted">Loading…</div></div>`,
+    `<div class="card"><h3>Product changes</h3><div class="muted waiting">Loading…</div></div>`,
   );
   v.appendChild(box);
   const rows = (await call("productChanges", { limit: 1000 })) || [];

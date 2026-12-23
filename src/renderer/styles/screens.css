@@ -240,6 +240,11 @@
   border-bottom: 1px dashed var(--line);
 }
 
+/* a total line inside a table stays a table row */
+tr.tot {
+  display: table-row;
+  font-size: inherit;
+}
 .acct.tot {
   border-bottom: 2px solid var(--ink);
   font-weight: 600;
@@ -275,6 +280,13 @@
 }
 
 /* Excel / PDF: always the top right of a report, under its period bar */
+/* counter Accounts: the Excel and PDF of the list are the main buttons (owner, 2026-12-23) */
+#acl .exp .btn {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: #fff;
+}
+
 .exp {
   display: flex;
   gap: 5px;
@@ -292,6 +304,10 @@
 }
 .pbar .fld {
   margin: 0;
+}
+.pbar .dayact {
+  margin-left: auto;
+  gap: 8px;
 }
 .pbar > .btn {
   margin-bottom: 1px;
@@ -313,7 +329,7 @@
   cursor: pointer;
 }
 .pquick button:hover {
-  background: #eef3f9;
+  background: #eef1f7;
 }
 .pquick button.on {
   background: var(--brand);
@@ -409,29 +425,6 @@
   gap: 6px;
 }
 
-.alertbar {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  background: #fdecea;
-  border: 1px solid #f3c2bc;
-  color: #8a1c12;
-  border-radius: 9px;
-  padding: 9px 12px;
-  margin-bottom: 10px;
-  font-size: 12.5px;
-}
-
-.alertbar .bi {
-  font-size: 16px;
-  margin-top: 1px;
-}
-
-.alertbar .muted {
-  display: block;
-  margin-top: 2px;
-}
-
 .insights {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
@@ -472,6 +465,9 @@
   margin-left: 4px;
 }
 
+.insight > small {
+  margin-left: 0;
+}
 .insight small.pos {
   color: #157347;
 }
@@ -569,7 +565,7 @@
 
 .evbar.b,
 .evkey.b {
-  background: #2f6fb7;
+  background: var(--accent);
 }
 
 .evbar.p,
@@ -604,18 +600,18 @@
 }
 
 .abc.A {
-  background: #1f3a5f;
+  background: #0f2557;
   color: #fff;
 }
 
 .abc.B {
-  background: #c9dcf2;
-  color: #1f3a5f;
+  background: #cdd6e8;
+  color: #0f2557;
 }
 
 .abc.C {
   background: #eef3f9;
-  color: #47607f;
+  color: #4a5877;
 }
 
 .abcstrip {
@@ -640,8 +636,8 @@
 }
 
 .abcstrip button.on {
-  border-color: #1f3a5f;
-  box-shadow: 0 0 0 2px #c9dcf2;
+  border-color: #0f2557;
+  box-shadow: 0 0 0 2px #cdd6e8;
 }
 
 .abcstrip > .muted {
@@ -1002,4 +998,65 @@ table.slabs .dr {
 }
 table.slabs .cr {
   color: var(--danger);
+}
+
+/* Search beside every date (searchBtn in core.js); amber = the dates were changed, not applied yet */
+.searchbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  min-height: 34px;
+  flex: none;
+}
+
+.searchbtn.due {
+  background: #ffc14d;
+  color: #3a2600;
+}
+
+/* OPD visit: the customer and the pet side by side, below each other on a phone */
+.opdwho {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+.opdbox {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px 12px;
+}
+.opdbox h4 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.opdbox .fld {
+  min-width: 90px;
+}
+.opdbox .row {
+  margin-top: 6px;
+}
+.opdbox .opdage {
+  flex-wrap: nowrap !important;
+  gap: 4px;
+}
+.opdbox .opdage input,
+.opdbox .opdage select {
+  min-width: 0;
+  flex: 1;
+}
+.opdmore {
+  margin-top: 8px;
+}
+.opdmore summary span {
+  margin-left: 6px;
+  color: #1b1d22;
+}
+.opdmore summary {
+  cursor: pointer;
+  color: var(--acc);
+  font-weight: 600;
+  padding: 4px 0;
 }

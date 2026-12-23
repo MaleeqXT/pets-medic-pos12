@@ -187,6 +187,7 @@ function questions(wanted, id) {
     ['dayBook', { ...spec, day: DAY }],
     ['dayBook', { ...spec, view: 'cash' }],
     ['dayEnd', { day: DAY, business: wanted }],
+    ['soldBetween', { from: DAY, to: DAY, business: wanted }],
     ['cashierShifts', { day: DAY, business: wanted }],
     ['returnsList', spec],
     ['trace', { ...spec, accounts: money }],
@@ -206,6 +207,8 @@ function questions(wanted, id) {
     ['balancesAsOf', { side: 'ar', business: wanted }],
     ['balancesAsOf', { side: 'ap', business: wanted }],
     ['allStatements', { side: 'ar', business: wanted }],
+    ['accountLedgers', { side: 'ar', business: wanted, rows: true }],
+    ['accountLedgers', { side: 'ap', business: wanted, rows: true }],
     ['cashFlow', spec],
     ['trialBalance', { business: wanted, to: range.to }],
     ['stockValueAt', { business: wanted, to: range.to, includeZero: true }],
@@ -221,6 +224,7 @@ function questions(wanted, id) {
     ['partyEvaluation', id.customer],
     ['followUps', id.customer],
     ['customerPurchases', { party_id: id.customer }],
+    ['customerPurchases', { party_id: id.customer, src: 'QR' }],
     ['productLedger', id.product],
     ['staffLedger', id.staff],
     ['statementOf', { party_id: id.customer }],
@@ -255,7 +259,8 @@ test('an account of one business is never shown anything of the other', async (t
     const refused = ['historyQuery']; // no Retail Plus books here
     for (const [name, ...args] of questions(mine, ids[mine])) {
       const r = await call(name, ...args);
-      if (!refused.includes(name) && !args[0]?.source) assert.ok(r.ok, `${name}: ${r.error}`);
+      if (!refused.includes(name) && !args[0]?.source && !args[0]?.src)
+        assert.ok(r.ok, `${name}: ${r.error}`);
     }
     const state = (await call('state')).data;
     assert.equal(state.meta.onlyBusiness, mine);

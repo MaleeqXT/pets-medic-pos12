@@ -11,13 +11,35 @@
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.UNITS = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
-  const SPELLINGS = {
-    KG: ['KG', 'KGS', 'KILO', 'KILOS', 'KILOGRAM', 'KILOGRAMS'],
-    PCS: ['PCS', 'PC', 'PIECE', 'PIECES', 'PEICE', 'PEICES', 'NOS', 'EACH'],
-    VIAL: ['VIAL', 'VIALS', 'VAIL', 'VAILS'],
+  // unit: [name in the lists, one of it, many of it, other spellings]
+  const UNITS = {
+    PCS: ['Pieces', 'piece', 'pieces', ['PC', 'PEICE', 'PEICES', 'NOS', 'EACH']],
+    KG: ['Kilogram', 'kg', 'kg', ['KGS', 'KILO', 'KILOS', 'KILOGRAMS']],
+    GRAM: ['Gram', 'gram', 'grams', ['G', 'GM', 'GMS', 'GR']],
+    BOX: ['Box', 'box', 'boxes', []],
+    PACKET: ['Packet', 'packet', 'packets', ['PKT', 'PKTS', 'PACK', 'PACKS']],
+    BAG: ['Bag', 'bag', 'bags', []],
+    BOTTLE: ['Bottle', 'bottle', 'bottles', []],
+    VIAL: ['Vial', 'vial', 'vials', ['VAIL', 'VAILS']],
+    STRIP: ['Strip', 'strip', 'strips', []],
+    TABLET: ['Tablet', 'tablet', 'tablets', ['TAB', 'TABS']],
+    LTR: ['Litre', 'litre', 'litres', ['LITER', 'LITERS', 'LTRS']],
+    ML: ['Millilitre', 'ml', 'ml', ['MLS']],
+    DOZEN: ['Dozen', 'dozen', 'dozen', ['DOZENS', 'DZ']],
   };
   const KNOWN = new Map();
-  for (const [unit, list] of Object.entries(SPELLINGS)) for (const s of list) KNOWN.set(s, unit);
+  for (const [unit, [label, one, many, more]] of Object.entries(UNITS))
+    for (const s of [unit, label, one, many, ...more]) KNOWN.set(s.toUpperCase(), unit);
+  /** The name of a unit in a list: "Pieces (PCS)"; an own unit is shown as typed. */
+  const label = (unit) => (UNITS[unit] ? `${UNITS[unit][0]} (${unit})` : unit);
+  /** A quantity in words: "5 pieces", "1 box", "12.5 kg". */
+  function say(qty, unit) {
+    const u = normUnit(unit);
+    const n = Number(qty).toLocaleString('en-PK', { maximumFractionDigits: 3 });
+    if (u === 'SERVICE') return `${n} ${Math.abs(qty) === 1 ? 'time' : 'times'}`;
+    if (!UNITS[u]) return `${n} ${looksLikePackSize(u) ? `x ${u}` : u}`;
+    return `${n} ${UNITS[u][Math.abs(qty) === 1 ? 1 : 2]}`;
+  }
 
   /** "kgs" → "KG", "Vails" → "VIAL", "" → "PCS"; anything else is kept as typed. */
   function normUnit(raw) {
@@ -43,8 +65,8 @@
         text: 'Price and cost are for 1 kg. Stock is in kg. Sold by weight: the counter types grams or rupees.',
       };
     const size = looksLikePackSize(u); // "250 gm": counted as packs
-    const one = u === 'PCS' ? 'piece' : size ? 'pack' : u.toLowerCase();
-    const many = u === 'PCS' ? 'pieces' : u === 'VIAL' ? 'vials' : size ? 'packs' : u;
+    const one = UNITS[u] ? UNITS[u][1] : size ? 'pack' : u.toLowerCase();
+    const many = UNITS[u] ? UNITS[u][2] : size ? 'packs' : u;
     return {
       unit: u,
       price: `for 1 ${one}`,
@@ -58,12 +80,14 @@
     ['How to fill the Products sheet'],
     ['The UNIT column decides everything. Prices are for ONE unit; stock is a NUMBER of units.'],
     [''],
-    ['unit', 'sale_price / trade_price / cost', 'opening_stock / low_alert', 'At the counter'],
+    ['unit', 'sale_price / purchase_price', 'opening_stock / low_alert', 'At the counter'],
     ['KG', 'for 1 kg', 'in kg (e.g. 250 = 250 kg)', 'sold by weight: type grams or rupees'],
     ['PCS', 'for 1 piece', 'number of pieces', 'sold as whole pieces'],
     ['VIAL', 'for 1 vial', 'number of vials', 'sold as whole vials'],
+    ['BOX', 'for 1 box', 'number of boxes', 'sold as whole boxes'],
+    ['GRAM', 'for 1 gram', 'number of grams', 'type the number of grams'],
     [
-      'other (LTR, PACKET, BOTTLE…)',
+      'PACKET, BAG, BOTTLE, STRIP, TABLET, LTR, ML, DOZEN',
       'for 1 of that unit',
       'number of that unit',
       'sold as a count',
@@ -72,7 +96,7 @@
     ['Rule', 'What to do'],
     [
       'One unit per product',
-      'Use the same unit for the price, the cost and the stock. Never mix them.',
+      'Use the same unit for the sale price, the purchase price and the stock. Never mix them.',
     ],
     ['Loose feed', 'Unit KG. A 20 kg bag received = 20 added to stock. Price = the price of 1 kg.'],
     [
@@ -97,11 +121,11 @@
     ],
     [
       'Opening stock',
-      'opening_stock and cost are used only for a product that has no stock in the app yet.',
+      'opening_stock and purchase_price are used only for a product that has no stock in the app yet.',
     ],
     [
       'Other columns',
-      'business = PM (The Pets Medic) or KT (Khosa Traders). expiry_req / is_service = Y or N.',
+      'expiry_req = Y or N. Products are saved for the business you are in when you upload the file.',
     ],
   ];
 
@@ -111,6 +135,8 @@
     looksLikePackSize,
     rule,
     TEMPLATE_RULES,
-    MAIN: ['PCS', 'KG', 'VIAL'],
+    label,
+    say,
+    MAIN: Object.keys(UNITS),
   };
 });

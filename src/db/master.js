@@ -311,7 +311,7 @@ function businessPlan(rows, res, defaultBusiness) {
     if (!hasColumn)
       res.warnings.push({
         line: 1,
-        name: 'business column',
+        name: 'business',
         msg: `No business column: every row goes to ${res.defaultBusiness === 'khosa_traders' ? 'Khosa Traders' : 'The Pets Medic'}`,
       });
     return true;
@@ -391,6 +391,8 @@ function importProducts(
     rows.forEach((raw, i) => {
       const m = normKeys(raw),
         line = i + 2; // +2: header row, 1-based
+      // the template says purchase_price since 2026-12-23; older files say cost
+      if (Object.hasOwn(m, 'purchase_price')) m.cost = m.purchase_price;
       const code = String(m.code ?? '').trim(),
         name = String(m.name ?? '').trim();
       const warn = (msg) => res.warnings.push({ line, name: name || code, msg });
@@ -417,11 +419,14 @@ function importProducts(
       }
       if (notOurs(business)) return leave('this row belongs to the other business');
 
-      const isService = bool(m.is_service);
+      const existing = db.prepare('SELECT * FROM products WHERE code = ?').get(code);
+      // the template no longer has these columns: a file without one keeps what the product has
+      const keep = (column) => (Object.hasOwn(m, column) ? m[column] : existing?.[column]);
+      const isService = bool(keep('is_service'));
       let qty = toNum(m.opening_stock),
         cost = toNum(m.cost);
       if (!Number.isFinite(cost) || cost < 0) {
-        warn(`cost "${m.cost}" is not an amount: cost left at 0`);
+        warn(`purchase price "${m.cost}" is not an amount: left at 0`);
         cost = 0;
       }
       if (!Number.isFinite(qty) || qty < 0) {
@@ -436,8 +441,9 @@ function importProducts(
       }
       if (sampleStock) qty = 0;
 
-      const existing = db.prepare('SELECT * FROM products WHERE code = ?').get(code);
-      if (existing && notOurs(existing.business))
+      // no business column: the file is for one business and never changes a product of the other
+      const others = blank(m.business) && existing && existing.business !== res.defaultBusiness;
+      if (others || (existing && notOurs(existing.business)))
         return leave('this code is used by the other business: choose another code');
       const hadMoves = existing && productHasMoves(db, existing.id);
       if (qty > 0 && !isService && hadMoves) {
@@ -494,16 +500,16 @@ function importProducts(
           id: existing?.id,
           code,
           name,
-          urdu_name: m.urdu_name,
+          urdu_name: keep('urdu_name'),
           // the template has no company column (owner, 2026-12-12): a file without it keeps the company
           company: Object.hasOwn(m, 'company') ? m.company : existing?.company,
           category: m.category,
           unit,
           sale_price: toNum(m.sale_price) || 0,
-          trade_price: toNum(m.trade_price) || 0,
+          trade_price: toNum(keep('trade_price')) || 0,
           low_alert: m.low_alert,
           expiry_req: m.expiry_req,
-          is_service: m.is_service,
+          is_service: keep('is_service'),
           business,
           active: blank(m.active) ? (existing ? existing.active : 1) : m.active,
           opening_qty: qty,

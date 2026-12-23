@@ -8,8 +8,13 @@
    The page carries its own styles (OR_CSS). Downloads: PDF and Excel ("Save as web page" removed 2026-12-06, the owner's tidy-up). */
 
 const OR_C = {
-  blue: "#257de0",
-  blueLight: "#9bbfe9",
+  // Khosa Traders draws in its own navy
+  get blue() {
+    return shownBusiness() === "khosa_traders" ? "#0f2557" : "#257de0";
+  },
+  get blueLight() {
+    return shownBusiness() === "khosa_traders" ? "#9aa8c7" : "#9bbfe9";
+  },
   orange: "#f47230",
   aqua: "#00b894",
   good: "#0aac23",
@@ -61,7 +66,7 @@ function orDelta(a, b, goodUp = true) {
 }
 const orSum = (a, f = (x) => x) => a.reduce((t, x) => t + (Number(f(x)) || 0), 0);
 
-// Reports (menu line, owner 2026-12-15): the business report for any period, and the day-end report.
+// Owner report (the menu line; "Reports" until the owner's change of 2026-12-23): the business report for any period, and the day-end report.
 let orPage = "period";
 // The day-end report reads every branch's books (drill.dayEnd), so the online head office has it too.
 const orPageTabs = () =>
@@ -69,6 +74,7 @@ const orPageTabs = () =>
     ["period", `${icon("graph-up")} Business report`],
     ["dayend", `${icon("calendar-check")} Day-end report`],
     ["returns", `${icon("arrow-return-left")} Returns`],
+    ...(deliveriesOn() ? [["deliveries", `${icon("truck")} Deliveries`]] : []),
   ]
     .map(
       ([k, l]) =>
@@ -77,6 +83,12 @@ const orPageTabs = () =>
     .join("")}</div>`;
 ownerPages.OwnerReport = async (v) => {
   const seq = renderSeq;
+  if (orPage === "deliveries" && !deliveriesOn()) orPage = "period";
+  if (orPage === "deliveries") {
+    v.innerHTML = orPageTabs();
+    v.appendChild(deliveryCard());
+    return;
+  }
   if (orPage === "dayend") {
     // the same day-end report as Day book → Day-end: one day's sales, OPD, expenses and money
     v.innerHTML =
@@ -95,16 +107,10 @@ ownerPages.OwnerReport = async (v) => {
   v.appendChild(makeElement(orPageTabs()));
   v.appendChild(
     makeElement(
-      `<div class="or-wait">${icon("hourglass-split")} Reading every branch's books…</div>`,
+      `<div class="or-wait waiting">${icon("hourglass-split")} Reading every branch's books…</div>`,
     ),
   );
-  if (orBiz === "khosa_traders") orBr = null;
-  const opts = { today: today(), branch: orBr || undefined };
-  if (orCur) {
-    opts.cur = orCur;
-    opts.prev = orCmp === "custom" && orPrevR ? orPrevR : orCmp === "year" ? "year" : "before";
-  }
-  const r = await call("ownerReport", opts);
+  const r = await orLoad();
   if (seq !== renderSeq) return;
   if (!r) {
     v.innerHTML =
@@ -112,12 +118,7 @@ ownerPages.OwnerReport = async (v) => {
       '<div class="card">Could not load the business report. <button class="btn sec sm" onclick="render()">Retry</button></div>';
     return;
   }
-  orData = r;
-  orBr = r.branch || null; // a branch whose file has gone falls back to all branches
-  orCur = { from: r.cur.from, to: r.cur.to };
-  if (orCmp !== "custom") orPrevR = { from: r.prev.from, to: r.prev.to };
-  if (!orBranch || !r.clinics.some((c) => c.name === orBranch))
-    orBranch = r.clinics[0]?.name || null;
+  orUse(r);
   v.innerHTML = orPageTabs();
   xpStyle();
   if (!document.getElementById("orcss"))
@@ -126,6 +127,103 @@ ownerPages.OwnerReport = async (v) => {
   v.appendChild(page);
   orRender();
 };
+
+/** Reads the report for the period, branch and comparison now chosen. */
+function orOpts(cur = orCur, prevRange = orPrevR) {
+  const opts = { today: today(), branch: orBr || undefined, business: bizF || undefined };
+  if (cur) {
+    opts.cur = cur;
+    opts.prev = orCmp === "custom" && prevRange ? prevRange : orCmp === "year" ? "year" : "before";
+  }
+  return opts;
+}
+/* While the dates are being typed the report for them is already worked out, so Search shows it
+   at once. Only the newest dates are kept, and only for half a minute. */
+let orAhead = null; // { key, at, report }
+let orAheadTimer;
+document.addEventListener("input", (e) => {
+  if (/^orP?(From|To)$/.test(e.target.id)) orWarm();
+});
+function orWarm() {
+  clearTimeout(orAheadTimer);
+  orAheadTimer = setTimeout(() => {
+    const t = orTyped();
+    if (!t || !t.cur.from || !t.cur.to || t.cur.from < "2000") return;
+    const opts = orOpts(t.cur, t.prev || orPrevR),
+      key = JSON.stringify(opts);
+    if (orAhead?.key !== key || Date.now() - orAhead.at > 30000)
+      orAhead = { key, at: Date.now(), report: window.db.ownerReport(opts) };
+  }, 250);
+}
+async function orRead(opts) {
+  const ahead = orAhead;
+  orAhead = null;
+  if (ahead?.key === JSON.stringify(opts) && Date.now() - ahead.at < 30000) {
+    const r = await ahead.report;
+    if (r.ok) return r.data;
+  }
+  return call("ownerReport", opts);
+}
+async function orLoad() {
+  if (orBiz === "khosa_traders") orBr = null;
+  clearTimeout(orAheadTimer);
+  const r = await orRead(orOpts());
+  if (r) {
+    r.credit = await loadCredit(r.cur.to, true);
+    if (r.credit && r.branch) r.credit.rows = r.credit.rows.filter((x) => x.src === r.branch);
+  }
+  return r;
+}
+function orUse(r) {
+  orData = r;
+  orBr = r.branch || null; // a branch whose file has gone falls back to all branches
+  orCur = { from: r.cur.from, to: r.cur.to };
+  if (orCmp !== "custom") orPrevR = { from: r.prev.from, to: r.prev.to };
+  if (!orBranch || !r.clinics.some((c) => c.name === orBranch))
+    orBranch = r.clinics[0]?.name || null;
+}
+/** Another period, branch or comparison: the report on screen stays until the new one is read. */
+let orRequest = null;
+async function orReload() {
+  if (!document.getElementById("orPage") || !orData) return render();
+  const seq = renderSeq;
+  const request = (orRequest = Symbol());
+  const r = await orLoad();
+  if (seq !== renderSeq || request !== orRequest) return;
+  if (!r) {
+    orUse(orData); // the choices go back to what is on the screen
+    return toast("⚠ Could not load the business report. Please try again.");
+  }
+  orUse(r);
+  const main = document.getElementById("main") || document.scrollingElement;
+  const y = main.scrollTop;
+  orRender();
+  main.scrollTop = y;
+}
+const orDateBoxes = () =>
+  ["orFrom", "orTo", "orPFrom", "orPTo"].map((id) => document.getElementById(id));
+/** The dates typed in the header: the period, and the comparison's own where it has boxes. */
+function orTyped() {
+  const boxes = orDateBoxes();
+  if (!boxes[0] || boxes.some((b) => b && !b.checkValidity())) return null;
+  const pair = (a, b) => {
+    const [from, to] = [a.value, b.value].sort();
+    return { from, to };
+  };
+  return { cur: pair(boxes[0], boxes[1]), prev: boxes[2] ? pair(boxes[2], boxes[3]) : null };
+}
+/** The Search button in the header: the dates typed there, for the period or the comparison. */
+function orSearch() {
+  if (orDateBoxes().some((b) => b && !b.reportValidity())) return;
+  const { cur, prev } = orTyped();
+  if (prev) {
+    if (prev.from !== orData.prev.from || prev.to !== orData.prev.to) orView = "cmp";
+    orPrevR = prev;
+  }
+  if (cur.from !== orData.cur.from || cur.to !== orData.cur.to) orView = "cur";
+  orCur = cur;
+  return orReload();
+}
 
 async function orRefreshDay(button) {
   button.disabled = true;
@@ -158,6 +256,8 @@ function orRender() {
     ${orSection("cust", "Customers — who owes", '<div id="orCust"></div>')}
     ${orSection("margin", "Margins — what each rupee of sales earns", '<div id="orMargin"></div>')}
     ${orSection("flags", "Red flags — things that don't make sense", '<div id="orFlags"></div>')}
+    ${orSection("sold", `Sales summary of <span id="osTitle"></span>`, `<div class="or-card" id="orSold"></div>`)}
+    ${r.credit ? orSection("credit", "Credit customers — oldest first", `<div class="or-card" id="orCredit"></div>`) : ""}
     <p class="or-foot">From the books of: ${r.sources.map((s) => `${escapeHtml(s.name)} (${s.self ? "this PC" : "file made " + escapeHtml(formatDate(s.exportedAt)) + " " + escapeHtml(s.exportedAt.slice(11, 16))})`).join(" · ")}. Made ${escapeHtml(formatDate(today()))} ${new Date().toTimeString().slice(0, 5)}.</p>`;
   orKpis(r);
   orOld(r);
@@ -166,6 +266,8 @@ function orRender() {
   orCust(r);
   orMargin(r);
   orFlags(r);
+  osPanel(r);
+  creditPanel(document.getElementById("orCredit"), r.credit, r.branch);
 }
 const orHas = (b) =>
   b &&
@@ -208,21 +310,13 @@ function orSetPeriod(from, to) {
   if (from > to) [from, to] = [to, from];
   orCur = { from, to };
   orView = "cur";
-  render();
+  orReload();
 }
 function orSetCmp(k) {
   orCmp = k;
   if (k !== "custom") orPrevR = null;
   orView = "cmp";
-  render();
-}
-function orSetPrev(from, to) {
-  if (!from || !to) return;
-  if (from > to) [from, to] = [to, from];
-  orPrevR = { from, to };
-  orCmp = "custom";
-  orView = "cmp";
-  render();
+  orReload();
 }
 
 function orSetBiz(b) {
@@ -242,7 +336,7 @@ function orBranchOptions(r) {
     `<option value="" ${r.branch ? "" : "selected"}>All branches (${ready.length})</option>`,
     ...list.map(
       (b) =>
-        `<option value="${escapeHtml(b.code)}" ${r.branch === b.code ? "selected" : ""}>${escapeHtml(b.name)}${b.self ? " (this PC)" : b.ready ? "" : " (no entries yet)"}</option>`,
+        `<option value="${escapeHtml(b.code)}" ${r.branch === b.code ? "selected" : ""}>${escapeHtml(b.name)}${b.self && !/this PC/i.test(b.name) ? " (this PC)" : b.ready ? "" : " (no entries yet)"}</option>`,
     ),
   ].join("");
 }
@@ -276,13 +370,13 @@ function orBranchWords(r) {
 function orSetBranch(code) {
   orBr = code || null;
   orBranch = null;
-  render();
+  orReload();
 }
 function orHeader(r, hasKT) {
   const pre = orPresets();
   const hit = pre.find((p) => p[1] === r.cur.from && p[2] === r.cur.to);
-  const d = (id, val, on) =>
-    `<input type="date" required id="${id}" value="${val}" onchange="if(!this.value){this.value=this.defaultValue;return;}${on}" aria-label="${id}">`;
+  const d = (id, val, label) =>
+    `<input type="date" required id="${id}" value="${val}" aria-label="${label}">`;
   const before = r.cur.wholeMonths
     ? r.cur.from.slice(0, 7) === r.cur.to.slice(0, 7)
       ? "The month before"
@@ -298,7 +392,8 @@ function orHeader(r, hasKT) {
         <select onchange="const p=orPresets()[this.value];if(p)orSetPeriod(p[1],p[2])" aria-label="Period">
           ${hit ? "" : '<option value="" selected>Own dates</option>'}${pre.map((p, i) => `<option value="${i}" ${p === hit ? "selected" : ""}>${escapeHtml(p[0])}</option>`).join("")}
         </select>
-        <span class="or-dates">${d("orFrom", r.cur.from, "orSetPeriod(this.value,document.getElementById('orTo').value)")}<span>to</span>${d("orTo", r.cur.to, "orSetPeriod(document.getElementById('orFrom').value,this.value)")}</span>
+        <span class="or-dates">${d("orFrom", r.cur.from, "From")}<span>to</span>${d("orTo", r.cur.to, "To")}</span>
+        ${searchBtn("orSearch()", "orGo")}
       </div>
       <div class="or-tools or-tools2">
         ${
@@ -319,7 +414,7 @@ function orHeader(r, hasKT) {
             .map(([k, l]) => `<option value="${k}" ${orCmp === k ? "selected" : ""}>${l}</option>`)
             .join("")}
         </select>
-        ${orCmp === "custom" ? `<span class="or-dates">${d("orPFrom", r.prev.from, "orSetPrev(this.value,document.getElementById('orPTo').value)")}<span>to</span>${d("orPTo", r.prev.to, "orSetPrev(document.getElementById('orPFrom').value,this.value)")}</span>` : `<span class="or-lab">${escapeHtml(periodLabel("prev"))}</span>`}
+        ${orCmp === "custom" ? `<span class="or-dates">${d("orPFrom", r.prev.from, "Compare from")}<span>to</span>${d("orPTo", r.prev.to, "Compare to")}</span>${searchBtn("orSearch()")}` : `<span class="or-lab">${escapeHtml(periodLabel("prev"))}</span>`}
         <span class="or-sp"></span>
         <div class="or-seg">${[
           ["prev", periodShortLabel("prev")],
@@ -331,7 +426,7 @@ function orHeader(r, hasKT) {
               `<button class="${orView === k ? "on" : ""}" onclick="orView='${k}';orRender()">${l}</button>`,
           )
           .join("")}</div>
-        <button class="or-btn" onclick="render()">Refresh</button>
+        <button class="or-btn" onclick="orReload()">Refresh</button>
         <button class="or-btn" onclick="orExcel()">${icon("download")} Excel</button>
         <button class="or-btn" onclick="orPdf()">${icon("download")} PDF</button>
       </div>
@@ -342,6 +437,8 @@ function orHeader(r, hasKT) {
       ["cust", "Customers"],
       ["margin", "Margins"],
       ["flags", `Red flags (${orFlagsShown(r).length})`],
+      ["sold", "Sales summary"],
+      ...(r.credit ? [["credit", `Credit customers (${r.credit.rows.length})`]] : []),
     ]
       .filter(Boolean)
       .map(
@@ -515,10 +612,10 @@ function orvPaidOut(s, biz, x) {
   ];
   if (Math.abs(cashBought) >= 1)
     rows.push({
-      l: "Paid on purchase bills",
+      l: "Paid on purchase orders",
       v: cashBought,
       op: "+",
-      go: orTr("Paid on purchase bills", {
+      go: orTr("Paid on purchase orders", {
         ...sp,
         accounts: ["money:*"],
         sign: "cr",
@@ -553,8 +650,8 @@ const orvDay = (day, biz) => ({
 const explainLinkIf = (view, text) => (view ? explainLink(view, text) : text);
 
 // ---------- headline figures and verdict ----------
-// The five tiles of a business (owner, 2026-12-20): total sale, expenses, returns, online received,
-// total profit. Total sale is before returns; the profit has returns, cost and expenses out.
+// The tiles of a business (owner, 2026-12-20): total sale, credit given (added 2026-12-23), expenses,
+// returns, online received, total profit. Total sale is before returns; the profit has returns, cost and expenses out.
 // [label, figure(side), up is good, colour, what a click opens(side), more beside the label(side)]
 function orBizKpis(r, b) {
   const x = r[b];
@@ -562,6 +659,13 @@ function orBizKpis(r, b) {
   const sale = (s) => x[s].summary.revenue + x[s].returned;
   return [
     ["Total sale", sale, true, OR_C.blue, (s) => orvTotalSale(s, b, x[s])],
+    [
+      "Credit given",
+      (s) => x[s].summary.creditGiven,
+      false,
+      OR_C.orange,
+      (s) => orvCredit(s, b, x[s]),
+    ],
     [
       "Expenses",
       (s) => x[s].summary.expenses,
@@ -606,6 +710,39 @@ function orvTotalSale(s, biz, x) {
       },
     ],
     result: { l: "Total sale", v: x.summary.revenue + x.returned },
+  };
+}
+// Sold on credit in the period: the part of the bills and visits left unpaid, less goods returned
+// to the account. Under it what was paid back and who owes at the end.
+function orvCredit(s, biz, x) {
+  const sp = orSp(s, biz);
+  return {
+    kind: "formula",
+    title: `Credit given — ${bizName(biz)} — ${periodLabel(s)}`,
+    note: "What customers took without paying in this period, less returns.",
+    rows: [
+      {
+        l: "Sold on credit",
+        v: x.summary.creditGiven,
+        go: orTr("Sold on credit", {
+          ...sp,
+          accounts: ["ar"],
+          sign: "dr",
+          refTables: ["sales", "opd", "sale_returns"],
+        }),
+      },
+    ],
+    result: { l: "Credit given", v: x.summary.creditGiven },
+    more: [
+      {
+        l: `Old credit paid back: Rs ${orShort(x.summary.recovered)}`,
+        go: orTr("Recoveries", { ...sp, accounts: ["money:*"], sign: "dr", direction: "in" }),
+      },
+      {
+        l: `Customers owe: Rs ${orShort(x.bs.receivables)}${x.bs.customerAdvances ? ` (others paid Rs ${orShort(x.bs.customerAdvances)} in advance)` : ""}`,
+        go: orvOwed(s, biz),
+      },
+    ],
   };
 }
 function orvOnline(s, biz, list) {
@@ -1306,6 +1443,7 @@ function orCust(r) {
       <p class="or-lead u-m0">Customers owe ${escapeHtml(bizName(orCustBiz))} ${explainLinkIf(orvOwed("cur", orCustBiz), `Rs ${orShort(owed)}`)} at the end of ${escapeHtml(periodLabel("cur"))}.${owed ? ` Only ${Math.round((payers / owed) * 100)}% of it belongs to customers who paid anything in the period.` : ""}<span class="help"> Colours show each customer's behaviour in ${escapeHtml(periodLabel("cur"))}. Click a name for the customer's account.</span></p>
       ${orBiz !== "both" ? "" : `<div class="or-seg">${["khosa_traders", "pets_medic"].map((b) => `<button class="${orCustBiz === b ? "on" : ""}" onclick="orCustBiz='${b}';orSeg=null;orCust(orData)">${escapeHtml(bizName(b))}</button>`).join("")}</div>`}
     </div>
+    ${orCustBiz === shownBusiness() ? `<div class="ldbar">${creditAllButtons(r.cur.to > today() ? today() : r.cur.to, r.branch)}</div>` : ""}
     <div class="or-g2">
       <div class="or-card"><h3>Balance by payment behaviour</h3><div class="or-hint help">Click a bar to filter the table.</div><div id="orChSegs"></div></div>
       <div class="or-card"><h3>Largest balances</h3><div id="orChTop"></div></div>
@@ -1370,7 +1508,7 @@ function orCustTable() {
       [c.name, c.phone, c.branch].join(" ").toLowerCase().includes(q),
   );
   document.getElementById("orCustCount").textContent =
-    `${rows.length} customer(s) · Rs ${reportNumber(orSum(rows, (c) => c.end))} owed at the end of ${periodLabel("cur")}`;
+    `${rows.length} customer(s) · Rs ${reportNumber(orSum(rows, (c) => Math.max(0, c.end)))} owed at the end of ${periodLabel("cur")}`;
   const m = (s) => periodShortLabel(s);
   orTable(
     "orTbCust",
@@ -2172,119 +2310,137 @@ function orSheetsFor(out, b) {
     })
     .filter((s) => s.aoa.length > 1 || s.name === "Sources & checks");
 }
+/** Every product sold in the period, of the business and branches shown. */
+function orSoldRows(r) {
+  const all = r.sold || {};
+  const list = orBiz === "both" ? Object.values(all).flat() : all[orBiz] || [];
+  const many = new Set(list.map((x) => x.branch)).size > 1;
+  return soldRows(list.map((x) => ({ ...x, branch: many ? x.branch : "" })));
+}
+// Its own dates (owner, 2026-12-23): the Sales summary of any day or period. The rest of the report,
+// its Excel and its PDF keep the report's period; a new period or branch starts this one again.
+let osOwn = null; // { rep, from, to, rows } = the dates searched here, or null = the report's period
+const osShown = () =>
+  osOwn || { from: orData.cur.from, to: orData.cur.to, rows: orSoldRows(orData) };
+const osPeriod = ({ from, to }) =>
+  !osOwn
+    ? periodLabel("cur")
+    : from === to
+      ? formatDate(from)
+      : `${formatDate(from)} to ${formatDate(to)}`;
+function osPanel(r) {
+  if (osOwn?.rep !== r) osOwn = null;
+  const x = osShown();
+  document.getElementById("orSold").innerHTML = `<div class="pbar" id="osbar">
+      <div class="fld sm"><label for="osf">From</label><input id="osf" type="date" required value="${x.from}"></div>
+      <div class="fld sm"><label for="ost">To</label><input id="ost" type="date" required value="${x.to}"></div>
+      ${searchBtn("osSearch()", "osgo")}
+      <div class="pquick" role="group" aria-label="Quick periods">${PB_QUICK.map(([k, l]) => `<button type="button" data-q="${k}" onclick="osQuick('${k}')">${l}</button>`).join("")}</div>
+      <button type="button" class="btn sm sec" id="osxls" onclick="osSave('excel')">${icon("file-earmark-spreadsheet")} Excel</button>
+      <button type="button" class="btn sm sec" id="ospdf" onclick="osSave('pdf')">${icon("filetype-pdf")} PDF</button>
+    </div>
+    <div id="oslist"></div>`;
+  osDraw();
+}
+function osDraw() {
+  const x = osShown();
+  document.getElementById("osTitle").textContent = osPeriod(x);
+  document.getElementById("oslist").innerHTML = soldHtml(x.rows, stNumber);
+  for (const b of document.querySelectorAll("#osbar .pquick button")) {
+    const q = pbDates(b.dataset.q);
+    b.classList.toggle("on", q.from === x.from && q.to === x.to);
+  }
+}
+function osQuick(k) {
+  const q = pbDates(k);
+  document.getElementById("osf").value = q.from;
+  document.getElementById("ost").value = q.to;
+  document.getElementById("osgo").click();
+}
+async function osSearch() {
+  const from = document.getElementById("osf").value,
+    to = document.getElementById("ost").value,
+    rep = orData;
+  if (!from || !to || from > to) return toast("⚠ Pick a From date that is not after the To date");
+  const list = await call("soldBetween", {
+    from,
+    to,
+    business: orBiz,
+    branch: rep.branch || undefined,
+  });
+  const f = document.getElementById("osf");
+  if (!list || rep !== orData || f?.value !== from || document.getElementById("ost").value !== to)
+    return;
+  osOwn = { rep, from, to, rows: orSoldRows({ sold: { [orBiz]: list } }) };
+  osDraw();
+}
+function osSave(how) {
+  const x = osShown(),
+    what = `${osPeriod(x)}${orBranchTag(" · ")}`,
+    file = `Sales_summary_${orBiz}_${x.from}_to_${x.to}`;
+  if (how === "excel")
+    return saveFile(`${file}.xlsx`, reportExcel({ sheets: [soldSheet(x.rows, what)] }));
+  if (!x.rows.length) return toast("⚠ Nothing was sold in these dates");
+  const doc = pdfNew(false);
+  if (!doc) return;
+  soldPdf(doc, x.rows, pdfHeading(doc, reportHead(), "Sales summary", [what]));
+  doc.deletePage(doc.internal.getNumberOfPages()); // soldPdf leaves a new page for what follows it
+  saveFile(`${file}.pdf`, pdfFinish(doc, reportHead()));
+}
 function orExcel() {
   if (!orData) return;
-  const title = `Business report${orBranchTag()} — ${periodLabel("cur")} compared with ${periodLabel("prev")}`;
+  const title = `Business report${orBranchTag()}`;
+  const period = `${periodLabel("cur")} compared with ${periodLabel("prev")}`;
   const sheets = orSheets().map((sh) =>
     XLSX_STYLED.fromAoa(sh.name.slice(0, 31), sh.aoa, {
       title: `${title} — ${sh.name}`,
-      subtitle: sh.note || bizName(shownBusiness()),
-      footer: title,
+      subtitle: [period, sh.note].filter(Boolean).join(" · "),
+      footer: `${title} · ${period}`,
     }),
   );
-  saveFile(
-    `Business_report_${orBiz}_${orFile()}.xlsx`,
-    XLSX_STYLED.build({ accent: docAccent(), sheets, financial: true }),
-  );
+  sheets.unshift(soldSheet(orSoldRows(orData), periodLabel("cur")));
+  if (orData.credit) sheets.push(creditSheet(orData.credit));
+  saveFile(`Business_report_${orBiz}_${orFile()}.xlsx`, reportExcel({ sheets, financial: true }));
 }
-// The whole report as a printable PDF: landscape A4, every section, page numbers.
-// The report's colour: Pets Medic green, Khosa Traders blue (owner, 2026-12-15), as on screen.
-const orInk = () => (shownBusiness() === "khosa_traders" ? [29, 78, 216] : [15, 110, 86]);
+// The whole report as a printable PDF: landscape A4, every section (reportpdf.js).
 function orPdf() {
-  const J = window.jspdf && window.jspdf.jsPDF;
-  if (!J || !orData) return toast("PDF engine not loaded");
+  if (!orData) return;
+  const doc = pdfNew(true);
+  if (!doc) return;
   const r = orData;
-  const doc = new J({ orientation: "landscape" });
-  const text = doc.text.bind(doc);
-  doc.text = (t, ...a) => text(Array.isArray(t) ? t.map(pdfText) : pdfText(t), ...a);
-  const W = doc.internal.pageSize.getWidth(),
-    H = doc.internal.pageSize.getHeight();
-  const head = `Business report — ${periodLabel("cur")} compared with ${periodLabel("prev")}`;
-  doc.setFillColor(...orInk());
-  doc.rect(0, 0, W, 30, "F");
-  doc.setTextColor(255);
-  doc.setFontSize(16);
-  doc.text(
-    `Business report — ${orBiz === "both" ? "The Pets Medic & Khosa Traders" : bizName(orBiz)}${orBranchTag(" · ")}`,
-    14,
-    13,
-  );
-  doc.setFontSize(10);
-  doc.text(
-    `${periodLabel("cur")} (${formatDate(r.cur.from)} to ${formatDate(r.cur.to)}) compared with ${periodLabel("prev")} (${formatDate(r.prev.from)} to ${formatDate(r.prev.to)})`,
-    14,
-    20,
-  );
-  doc.text(
-    `Made ${formatDate(today())} ${new Date().toTimeString().slice(0, 5)} · amounts in Rs · books of ${r.sources.map((s) => s.name).join(", ")}`,
-    14,
-    26,
-  );
-  let y = 38;
-  const verdict = document.getElementById("orVerdict")?.textContent || "";
-  if (verdict) {
-    doc.setTextColor(40);
-    doc.setFontSize(10.5);
-    const ls = doc.splitTextToSize(verdict, W - 28);
-    doc.text(ls, 14, y);
-    y += ls.length * 5 + 4;
-  }
+  const range = (p, key) => `${periodLabel(key)} (${formatDate(p.from)} to ${formatDate(p.to)})`;
+  let y = pdfHeading(doc, reportHead(), `Business report${orBranchTag(" · ")}`, [
+    `${range(r.cur, "cur")} compared with ${range(r.prev, "prev")}`,
+    `Amounts in Rs · books of ${r.sources.map((s) => s.name).join(", ")}`,
+    document.getElementById("orVerdict")?.textContent,
+  ]);
+  y = soldPdf(doc, orSoldRows(r), y) + 5;
+  const FLAG = { High: [220, 60, 61], Medium: [241, 138, 89], Low: [251, 179, 21] };
   const isNum = (v) => typeof v === "number";
   for (const sh of orSheets()) {
-    if (y > H - 40) {
-      doc.addPage();
-      y = 16;
-    }
-    doc.setTextColor(...orInk());
-    doc.setFontSize(12.5);
-    doc.text(sh.name, 14, y);
-    y += 2;
-    if (sh.note && sh.name !== "Headlines") {
-      doc.setTextColor(110);
-      doc.setFontSize(8.5);
-      const ls = doc.splitTextToSize(sh.note, W - 28);
-      doc.text(ls, 14, y + 4);
-      y += ls.length * 4;
-    }
-    const [hd, ...rows] = sh.aoa;
-    const wide = hd.length > 9;
-    doc.autoTable({
-      head: [hd.map(pdfText)],
-      body: rows.map((row) => row.map((v) => (isNum(v) ? reportNumber(v) : pdfText(v ?? "")))),
-      startY: y + 3,
-      margin: { left: 14, right: 14, bottom: 14 },
-      styles: { fontSize: wide ? 6.8 : 7.8, cellPadding: 1.4, overflow: "linebreak" },
-      headStyles: { fillColor: orInk(), fontSize: wide ? 6.8 : 7.8 },
-      alternateRowStyles: { fillColor: [246, 247, 249] },
-      columnStyles: Object.fromEntries(
-        hd.map((_, i) => [i, rows.some((row) => isNum(row[i])) ? { halign: "right" } : {}]),
-      ),
-      didParseCell: (d) => {
-        if (sh.name === "Red flags" && d.section === "body" && d.column.index === 0) {
-          const c = { High: [220, 60, 61], Medium: [241, 138, 89], Low: [251, 179, 21] }[
-            d.cell.raw
-          ];
-          if (c) {
-            d.cell.styles.fillColor = c;
-            d.cell.styles.textColor = d.cell.raw === "High" ? 255 : 20;
-            d.cell.styles.fontStyle = "bold";
-          }
-        }
-        if (d.section === "body" && typeof d.cell.raw === "string" && /^-[\d,]/.test(d.cell.raw))
-          d.cell.styles.textColor = [179, 38, 30];
-      },
-    });
-    y = doc.lastAutoTable.finalY + 10;
+    const [head, ...rows] = sh.aoa;
+    y = pdfSection(doc, y, sh.name, sh.name === "Headlines" ? "" : sh.note);
+    y =
+      pdfTable(doc, {
+        y,
+        head,
+        body: rows.map((row) => row.map((v) => (isNum(v) ? reportNumber(v) : v))),
+        right: head.flatMap((_, i) => (rows.some((row) => isNum(row[i])) ? i : [])),
+        total: rows.length > 1 && PDF_TOTAL.test(String(rows[rows.length - 1][0] ?? "")),
+        size: head.length > 9 ? 7 : 8,
+        didParseCell: (d) => {
+          const c = sh.name === "Red flags" && d.column.index === 0 && FLAG[d.cell.raw];
+          if (c)
+            Object.assign(d.cell.styles, {
+              fillColor: c,
+              textColor: d.cell.raw === "High" ? 255 : 20,
+              fontStyle: "bold",
+            });
+        },
+      }) + 10;
   }
-  const n = doc.internal.getNumberOfPages();
-  for (let i = 1; i <= n; i++) {
-    doc.setPage(i);
-    doc.setFontSize(8);
-    doc.setTextColor(140);
-    doc.text(head, 14, H - 6);
-    doc.text(`Page ${i} of ${n}`, W - 14, H - 6, { align: "right" });
-  }
-  saveFile(`Business_report_${orBiz}_${orFile()}.pdf`, doc.output("blob"));
+  creditPdf(doc, r.credit, y);
+  saveFile(`Business_report_${orBiz}_${orFile()}.pdf`, pdfFinish(doc, reportHead()));
   toast("✓ Saved the PDF report (in Downloads)", 3500);
 }
 
@@ -2307,6 +2463,9 @@ const OR_CSS = `
 .or-tools2{grid-column:1/-1;justify-content:flex-start;background:rgba(255,255,255,.07);border-radius:9px;padding:6px 8px}
 .or-lab{font-size:12.5px;color:#c9d6e8}
 .or-sp{flex:1}
+.or-tools .searchbtn{background:#fff;color:var(--navy);padding:7px 14px;font-size:13px}
+.or-tools .searchbtn:hover{background:#eef3f0}
+.or-tools .searchbtn.due{background:#ffc14d;color:#3a2600}
 .or-dates{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:#c9d6e8}
 .or-dates input{border:0;border-radius:7px;padding:6px 7px;font:inherit;font-size:13px;width:auto;color:#191919}
 .or-more{margin-top:6px}
@@ -2367,7 +2526,7 @@ const OR_CSS = `
 .or-head{gap:12px}
 .or-tools>.or-btn:last-child{grid-column:1/-1}
 .or-tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 8px;justify-content:stretch;align-items:stretch}
-.or-tools>.or-lab,.or-tools>select,.or-tools>.or-dates,.or-tools>.or-seg{grid-column:1/-1}
+.or-tools>.searchbtn,.or-tools>.or-lab,.or-tools>select,.or-tools>.or-dates,.or-tools>.or-seg{grid-column:1/-1}
 .or-tools>.or-lab{font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;margin-top:2px}
 .or-tools select{width:100%;min-width:0}
 .or-dates{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px}

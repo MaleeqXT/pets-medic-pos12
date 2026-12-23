@@ -1,16 +1,27 @@
-// Cashier shifts (owner, 2026-12-20): what each person at a counter did on one day: sales, the
+// Human Resources (owner, 2026-12-23; "Cashier shifts" until then, 2026-12-20): what each person at a counter did on one day: sales, the
 // items sold, returns, expenses, and the cash that came in through them. Every entry carries the
 // person who made it, so nothing extra is recorded. Reads this PC's books and the branch copies.
 //
 // A shift runs from the first sign-in or entry of the day to the last one. The drawer is shared,
-// so "cash" here is what this person took in less what they paid out, not a count.
+// so "cash" here is what this person took in less what they paid out, not a count. The day-close
+// count and who closed the day are shown beside it, under the person who did it.
 
 const branches = require('./branches');
 const { describe, NAMES } = require('./drill');
+const { docNumbers } = require('../docnumbers');
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const hasTable = (src, t) =>
   !!src.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+const TABLE_OF = {
+  Sale: 'sales',
+  OPD: 'opd',
+  Return: 'sale_returns',
+  Recovery: 'payments',
+  'Paid supplier': 'payments',
+  Expense: 'expenses',
+  'Staff advance': 'staff_advances',
+};
 const isDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
 // opening balances are typed in once by the owner; they are nobody's shift
 const OWN_WORK = "x.ref_table <> 'opening_entries'";
@@ -82,6 +93,63 @@ const period = (day, business, user) => ({
   to: `${day} 23:59:59.999`,
 });
 
+/** One PC has one drawer and one closing, whichever business it sells for: its day-close shows for
+ *  this PC always, and for a branch file when that branch belongs to the business shown. */
+const showsClose = (s, business) =>
+  hasTable(s.db, 'day_closes') &&
+  (s.self ||
+    s.db.prepare('SELECT business FROM branches WHERE id = ?').pluck().get(s.info.branch_id) ===
+      business);
+/** The day-close of one person: the money they counted (the last count of each method) and the
+ *  times they closed or reopened that day. null = they did neither. */
+function dayClose(s, user_id, day, business) {
+  if (!showsClose(s, business)) return null;
+  const src = s.db,
+    branch_id = s.info.branch_id;
+  const last = new Map();
+  for (const c of src
+    .prepare(
+      `SELECT payment_method AS method, datetime, counted, expected, note FROM cash_counts
+        WHERE user_id = ? AND branch_id = ? AND substr(datetime, 1, 10) = ? ORDER BY id`,
+    )
+    .all(user_id, branch_id, day))
+    last.set(c.method, {
+      method: c.method,
+      time: time(c.datetime),
+      expected: r2(c.expected),
+      counted: r2(c.counted),
+      difference: r2(c.counted - c.expected),
+      note: c.note || '',
+    });
+  const events = src
+    .prepare(
+      `SELECT action, created_at AS at, note FROM day_closes
+        WHERE user_id = ? AND branch_id = ? AND day = ? ORDER BY id`,
+    )
+    .all(user_id, branch_id, day);
+  if (!last.size && !events.length) return null;
+  const counts = [...last.values()];
+  return { counts, events, difference: r2(counts.reduce((a, c) => a + c.difference, 0)) };
+}
+/** How the day ended at each branch: closed or not, when and by whom (user null = by itself). */
+function closings(db, dir, { day, business, branch } = {}) {
+  if (!isDay(day)) throw new Error('Pick a day');
+  return branches.withSources(db, dir, (sources) =>
+    sources
+      .filter((s) => (!branch || s.info.code === branch) && showsClose(s, business))
+      .map((s) => {
+        const last = s.db
+          .prepare(
+            `SELECT c.action, c.created_at AS at, c.note, c.user_id, u.name FROM day_closes c
+              LEFT JOIN users u ON u.id = c.user_id
+              WHERE c.branch_id = ? AND c.day = ? ORDER BY c.id DESC LIMIT 1`,
+          )
+          .get(s.info.branch_id, day);
+        return { src: s.info.code, srcName: s.info.name, last: last || null };
+      }),
+  );
+}
+
 // What kind of account it is: the role at the last web sign-in, else the staff role of a PIN login.
 function typeOf(src, user) {
   const web =
@@ -105,6 +173,12 @@ function list(db, dir, { day, business, branch } = {}) {
     sources
       .filter((s) => !branch || s.info.code === branch)
       .flatMap((s) => {
+        // whoever counted the money or closed the day belongs here too, without any entry of their own
+        const closed = showsClose(s, business)
+          ? `SELECT user_id FROM day_closes WHERE day = @day AND branch_id = @branch AND user_id IS NOT NULL
+                UNION SELECT user_id FROM cash_counts
+                  WHERE substr(datetime, 1, 10) = @day AND branch_id = @branch AND user_id IS NOT NULL`
+          : '';
         // people with entries that day, and accounts of people who work in this business
         const users = s.db
           .prepare(
@@ -114,13 +188,18 @@ function list(db, dir, { day, business, branch } = {}) {
                 EXISTS (SELECT 1 FROM ledger l WHERE l.user_id = u.id AND l.business = @business
                   AND l.ref_table <> 'opening_entries' AND l.datetime BETWEEN @from AND @to) AS worked
               FROM users u
-              WHERE worked OR (u.active = 1 AND (posKey IS NOT NULL OR (u.role = 'counter' AND u.staff_id IS NOT NULL)
+              WHERE worked ${closed ? `OR u.id IN (${closed})` : ''} OR (u.active = 1 AND (posKey IS NOT NULL OR (u.role = 'counter' AND u.staff_id IS NOT NULL)
                   ${hasTable(s.db, 'activity_log') ? "OR EXISTS (SELECT 1 FROM activity_log a WHERE a.user_id = u.id AND a.action = 'Web login')" : ''})
                 AND (EXISTS (SELECT 1 FROM ledger l WHERE l.user_id = u.id AND l.business = @business)
                   OR NOT EXISTS (SELECT 1 FROM ledger l WHERE l.user_id = u.id)))
               ORDER BY worked DESC, u.name`,
           )
-          .all({ business, from: `${day} 00:00:00`, to: `${day} 23:59:59.999` });
+          .all({
+            business,
+            from: `${day} 00:00:00`,
+            to: `${day} 23:59:59.999`,
+            ...(closed ? { day, branch: s.info.branch_id } : {}),
+          });
         return users.map((u) => ({
           src: s.info.code,
           srcName: s.info.name,
@@ -129,6 +208,7 @@ function list(db, dir, { day, business, branch } = {}) {
           posKey: u.posKey,
           type: typeOf(s.db, u),
           worked: !!u.worked,
+          dayClose: dayClose(s, u.id, day, business),
           ...totals(s.db, period(day, business, u.id)),
         }));
       }),
@@ -155,6 +235,7 @@ function detail(db, dir, { src, user_id, day, business } = {}) {
         `SELECT p.id AS product_id, p.code, p.name, p.unit, p.category, l.qty, l.line_total AS amount FROM ${t} l
           JOIN products p ON p.id = l.product_id WHERE l.${key} = ? ORDER BY l.id`,
       );
+    const noOf = docNumbers(s.db);
     const bill = lines('sale_lines', 'sale_id');
     const visit = lines('opd_lines', 'opd_id');
     const back = lines('sale_return_lines', 'return_id');
@@ -207,6 +288,7 @@ function detail(db, dir, { src, user_id, day, business } = {}) {
           ...x,
           kind: NAMES[ref_table] || ref_table,
           who: d.party,
+          no: d.no,
           note: d.what,
           state: d.reversal ? 'reversal' : /\(reversed\)$/.test(d.what) ? 'reversed' : '',
           items: [],
@@ -214,7 +296,12 @@ function detail(db, dir, { src, user_id, day, business } = {}) {
       }),
     ]
       .sort((a, b) => (a.datetime < b.datetime ? 1 : a.datetime > b.datetime ? -1 : b.id - a.id))
-      .map((x) => ({ ...x, time: time(x.datetime), amount: r2(x.amount) }));
+      .map((x) => ({
+        ...x,
+        no: x.no || noOf(TABLE_OF[x.kind], x.id),
+        time: time(x.datetime),
+        amount: r2(x.amount),
+      }));
 
     // sold and brought back, item by item (reversals cancel themselves out)
     const items = new Map();
@@ -254,6 +341,7 @@ function detail(db, dir, { src, user_id, day, business } = {}) {
       type: typeOf(s.db, user),
       day,
       totals: totals(s.db, P),
+      dayClose: dayClose(s, user.id, day, business),
       items: [...items.values()]
         .filter((x) => x.qty || x.backQty)
         .sort((a, b) => b.amount - a.amount),
@@ -263,4 +351,4 @@ function detail(db, dir, { src, user_id, day, business } = {}) {
   });
 }
 
-module.exports = { list, detail };
+module.exports = { list, detail, closings };

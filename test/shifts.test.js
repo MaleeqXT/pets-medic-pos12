@@ -169,6 +169,38 @@ test('each cashier shows only their own shift, and the shifts add up to the day-
   assert.deepEqual([all.pets_medic.cur.drawer.start, all.pets_medic.cur.drawer.end], [5000, 7200]);
 });
 
+test('who counted the money and closed the day is shown under that person', () => {
+  const periods = require('../src/db/periods');
+  const { db, ali, sara, umar } = clinic();
+  const count = (user_id, time, Cash) =>
+    transactions.recordCashCount(
+      db,
+      { branch_id: 1, user_id, datetime: `${DAY} ${time}:00` },
+      { counts: { Cash }, note: 'evening' },
+    );
+  count(sara, '20:00', 7000);
+  count(sara, '20:10', 7100); // counted again: the last one stands
+  periods.closeDay(db, { branch_id: 1, user_id: umar }, DAY);
+  const P = { day: DAY, business: PM };
+  const of = (id) => shifts.list(db, DIR, P).find((r) => r.user_id === id).dayClose;
+  assert.equal(of(ali), null);
+  const cash = { method: 'Cash', time: '20:10', expected: 7200, counted: 7100 };
+  assert.deepEqual(of(sara), {
+    counts: [{ ...cash, difference: -100, note: 'evening' }],
+    events: [],
+    difference: -100,
+  });
+  // Umar sold nothing and only closed the day: still there
+  const u = shifts.detail(db, DIR, { ...P, src: 'ST', user_id: umar }).dayClose;
+  assert.deepEqual([u.events.length, u.events[0].action, u.counts.length], [1, 'close', 0]);
+  const [st] = shifts.closings(db, DIR, P);
+  assert.deepEqual([st.src, st.last.name, st.last.action], ['ST', 'Umar', 'close']);
+  // one PC, one drawer: the closing shows for its other business too
+  const [kt] = shifts.closings(db, DIR, { ...P, business: 'khosa_traders' });
+  assert.equal(kt.last.name, 'Umar');
+  assert.equal(shifts.closings(db, DIR, { ...P, day: '2026-12-19' })[0].last, null);
+});
+
 test("one person's shift lists what they sold, what came back, every entry and their other days", () => {
   const { db, ali, sara } = clinic();
   const open = (user_id, day = DAY) =>

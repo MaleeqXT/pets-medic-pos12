@@ -14,6 +14,7 @@
 //   supplier  we owe a supplier and the oldest purchase is more than 45 days old    watch
 
 const { evaluate } = require('./evaluation');
+const { docNumbers } = require('../docnumbers');
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
@@ -221,6 +222,7 @@ function accountAlerts(db, opts = {}) {
        WHERE o.business = ? AND o.status = 'open'`,
     )
     .all(business);
+  const noOf = docNumbers(db);
   for (const o of orders) {
     const days = Math.round((new Date(today) - new Date(o.datetime.slice(0, 10))) / DAY);
     if (days < (o.kind === 'sale' ? 1 : 7)) continue;
@@ -233,8 +235,8 @@ function accountAlerts(db, opts = {}) {
       order_id: o.id,
       text:
         o.kind === 'sale'
-          ? `Customer order #${o.id} has been waiting ${days} day(s).`
-          : `Order #${o.id} to this supplier is ${days} days old and not received.`,
+          ? `Customer order ${noOf('orders', o.id)} has been waiting ${days} day(s).`
+          : `Order ${noOf('orders', o.id)} to this supplier is ${days} days old and not received.`,
       amount: 0,
       days,
       balance: 0,
