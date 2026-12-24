@@ -98,4 +98,14 @@ form.onsubmit = async (event) => {
   }
 };
 
+// Online the sign-in page and the app share one address, so the app icon can be added from here too.
+if (location.protocol === "https:")
+  document.head.append(
+    Object.assign(document.createElement("link"), { rel: "manifest", href: "/pos-auth/app.webmanifest" }),
+    Object.assign(document.createElement("link"), {
+      rel: "apple-touch-icon",
+      href: "/pos-auth/app-full-180.png",
+    }),
+  );
+
 loadContext().catch((error) => showError(error.message));

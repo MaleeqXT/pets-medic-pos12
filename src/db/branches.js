@@ -74,16 +74,26 @@ function placeName(db, business, noClinic = 'All branches') {
 /** The books as one business sees them (dir.view): books of the other business that hold none of its
  *  entries are left out, and the rest go by their clinic's name. */
 function viewSources(db, sources, dir) {
-  const business = dir?.view;
+  // one branch picked in the owner's drop-down: its books and nothing else
+  if (dir?.only) sources = sources.filter((s) => isBranch(db, s, dir.only));
+  return businessSources(db, sources, dir?.view);
+}
+// A PC of the other business that is set to a clinic counts as that clinic.
+const isBranch = (db, s, code) =>
+  s.info.code === code ||
+  s.info.clinic === code ||
+  (s.self && homeBusiness(db, s.info.branch_id) !== PETS && clinicSetting(db) === code);
+function businessSources(db, sources, business) {
   if (!business) return sources;
   const home = (s) => homeBusiness(db, s.info.branch_id);
   const names = new Set(sources.filter((s) => home(s) === business).map((s) => s.info.name));
   const others = sources.some((s) => !s.self && home(s) === business);
   return sources.flatMap((s) => {
+    if (s.kept && business !== PETS) return []; // only another clinic's entries in these books
     if (!home(s) || home(s) === business) return [s];
     const used = s.db.prepare('SELECT 1 FROM ledger WHERE business = ? LIMIT 1').get(business);
     if (!used && (!s.self || others)) return []; // with no other books, this PC's own (empty) page
-    const where = s.self ? 'this PC' : 'other PC';
+    const where = s.self || s.kept ? 'this PC' : 'other PC';
     let name = placeName(s.db, business, s.self ? 'This PC' : 'Other PC');
     if (names.has(name)) name += ` (${where})`;
     return [{ ...s, info: { ...s.info, name } }];
@@ -111,7 +121,32 @@ const selfSources = (db, me) =>
         },
       ];
 // A stored branch copy is skipped when it is this PC's own branch (never on the head office).
-const ownCopy = (db, me, info) => !isHeadOffice(db) && info.branch_id === me.id;
+const ownCopy = (db, me, info) =>
+  !isHeadOffice(db) && info.branch_id === (db.place ? db.place.homeId : me.id);
+
+/** This PC's books, the other clinics' entries in them, and the newest copy of every other branch. */
+function allSources(db, dir) {
+  const me = thisBranch(db);
+  const here = selfSources(db, me);
+  for (const s of db.siblings ? db.siblings() : [])
+    if (!dir?.codes || dir.codes.has(s.info.clinic)) here.push(s);
+  const codes = new Set(here.map((s) => s.info.code));
+  const sources = [...here];
+  for (const { file, info } of storedFiles(dir, db)) {
+    if (ownCopy(db, me, info)) continue;
+    const { mtimeMs, size } = fs.statSync(file);
+    const version = [file, mtimeMs, size, dir?.business || ''].join('|');
+    // entries of that clinic were made on this PC too: two sets of books, two names
+    const twice = codes.has(info.code)
+      ? { code: `${info.code}.pc`, clinic: info.code, name: `${info.name} (other PC)` }
+      : {};
+    sources.push({ db: openCopy(dir, file), info: { ...info, ...twice }, version });
+  }
+  return sources;
+}
+const closeSources = (sources) => {
+  for (const s of sources) if (!s.self && !s.kept) s.db.close();
+};
 
 function branchFields({ business, name, code } = {}) {
   if (business !== 'pets_medic' && business !== 'khosa_traders')
@@ -440,6 +475,7 @@ function storedFiles(folder, db) {
       (f) =>
         f &&
         (!folder.codes || folder.codes.has(f.info.code)) &&
+        (!folder.only || folder.only === f.info.code) &&
         ofBusiness(folder, db, f.info.code),
     );
 }
@@ -539,6 +575,7 @@ const BS_KEYS = [
   'staffAdvances',
   'owedToStaff',
   'payables',
+  'goodsReceived',
   'customerAdvances',
   'dueFromOtherBusiness',
   'dueToOtherBusiness',
@@ -639,18 +676,11 @@ function previousPeriod(from, to) {
 // This PC's books plus the newest file of every other branch, open read-only, for reports
 // that read all branches side by side. Closes the files when fn returns.
 function withSources(db, dir, fn) {
-  const me = thisBranch(db);
-  const sources = selfSources(db, me);
-  for (const { file, info } of storedFiles(dir, db)) {
-    if (ownCopy(db, me, info)) continue;
-    const { mtimeMs, size } = fs.statSync(file);
-    const version = [file, mtimeMs, size, dir?.business || ''].join('|');
-    sources.push({ db: openCopy(dir, file), info, version });
-  }
+  const sources = allSources(db, dir);
   try {
     return fn(viewSources(db, sources, dir));
   } finally {
-    for (const s of sources) if (!s.self) s.db.close();
+    closeSources(sources);
   }
 }
 
@@ -669,13 +699,8 @@ function remember(source, key, fn) {
 }
 
 function combined(db, dir, { from, to, business } = {}) {
-  const me = thisBranch(db);
   const today = localNow();
-  const sources = selfSources(db, me);
-  for (const { file, info } of storedFiles(dir, db)) {
-    if (ownCopy(db, me, info)) continue;
-    sources.push({ db: openCopy(dir, file), info });
-  }
+  const sources = allSources(db, dir);
   try {
     const branches = viewSources(db, sources, dir).map((s) => {
       const summary = reports.periodSummary(s.db, { from, to, business });
@@ -690,7 +715,7 @@ function combined(db, dir, { from, to, business } = {}) {
         exportedAt: s.info.exported_at,
         lastEntry: s.info.last_entry,
         lastClosedDay: s.info.last_closed_day || null,
-        daysOld: s.self ? 0 : daysBetween(s.info.exported_at, today),
+        daysOld: s.self || s.kept ? 0 : daysBetween(s.info.exported_at, today),
         summary,
         prev: prev && {
           revenue: prev.revenue,
@@ -729,7 +754,7 @@ function combined(db, dir, { from, to, business } = {}) {
           `${b.name}: latest file is ${b.daysOld} days old (up to ${b.lastEntry || 'no entries'})`,
         );
       if (
-        !b.self &&
+        b.exportedAt &&
         to &&
         b.lastEntry &&
         b.lastEntry.slice(0, 10) < to &&
@@ -796,16 +821,18 @@ function combined(db, dir, { from, to, business } = {}) {
       checks,
     };
   } finally {
-    for (const s of sources) if (!s.self) s.db.close();
+    closeSources(sources);
   }
 }
 
 // Bank receipts from this PC and every branch file (Khosa Traders records most of them).
 function bankReceiptsAll(db, dir, opts) {
   const me = thisBranch(db);
-  const rows = isHeadOffice(db)
-    ? []
-    : reports.bankReceipts(db, opts).map((r) => ({ ...r, fromFile: false }));
+  const rows =
+    isHeadOffice(db) ||
+    (dir?.only && !isBranch(db, { self: true, info: { ...me, branch_id: me.id } }, dir.only))
+      ? []
+      : reports.bankReceipts(db, opts).map((r) => ({ ...r, fromFile: false }));
   for (const { file, info } of storedFiles(dir, db)) {
     if (ownCopy(db, me, info)) continue;
     const x = openCopy(dir, file);
@@ -861,6 +888,8 @@ function setThisBranch(db, branchId, { pinOk = false, reason = '', user_id = nul
     setSetting(db, 'current_branch_id', String(b.id));
     setSetting(db, 'counter_business', b.business);
     setSetting(db, 'branch_locked', '1');
+    // a clinic's PC shows that clinic, also where another one was chosen before
+    if (b.business === PETS && clinicSetting(db)) setSetting(db, 'pm_branch', b.code);
   })();
   return b;
 }
@@ -925,6 +954,8 @@ module.exports = {
   maySee,
   branchLocked,
   clinicSetting,
+  isBranch,
+  homeBusiness,
   placeName,
   setClinic,
   branchInfo,

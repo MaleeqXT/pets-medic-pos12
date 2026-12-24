@@ -168,7 +168,9 @@ function everyBranch(db, dir, opts = {}) {
   return branches.withSources(db, dir, (sources) => {
     const all = sources.map((s) => {
       const R = balancesAsOf(s.db, fromBranch(s, opts));
-      return { ...R, rows: R.rows.map((r) => ({ ...r, ...tag(s) })) };
+      // another clinic in this PC's books: its own customers only, this PC's list is already there
+      const rows = s.kept ? R.rows.filter((r) => r.balance || r.lastBill || r.lastPaid) : R.rows;
+      return { ...R, rows: rows.map((r) => ({ ...r, ...tag(s) })) };
     });
     const used = all.filter((R) => R.rows.length);
     const main = used[0] || all[0] || balancesAsOf(db, opts);

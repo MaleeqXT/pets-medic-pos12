@@ -56,6 +56,53 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .billbar:not([hidden]) {
+    position: fixed;
+    left: 8px;
+    right: 52px;
+    bottom: 10px;
+    z-index: 80;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 46px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--acc);
+    color: #fff;
+    font: inherit;
+    font-size: 14px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  }
+
+  .billbar b {
+    font-size: 16px;
+  }
+
+  /* an iPhone zooms the whole page when a box with smaller text is pressed */
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* quantity on a bill line: room for the bigger figures and for a finger */
+  .rline .qbox input {
+    width: 52px;
+    height: 34px;
+  }
+
+  .rline .edit input {
+    height: 34px;
+  }
+
+  .rline .qbox button {
+    width: 34px;
+    height: 34px;
+  }
+
   /* Admin: the green menu is a drawer that slides in from the left (☰ button in the header) */
   body.office #side {
     position: fixed;
@@ -96,6 +143,19 @@
     flex: 1 1 100%;
     width: auto;
     max-width: none;
+  }
+
+  /* the choice of business gets a line of its own under the page name */
+  .ohead .scopebox {
+    order: 9;
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+
+  .ohead .scopebox select {
+    flex: 1 1 auto;
+    max-width: none;
+    height: 40px;
   }
 
   .ohead .clock {
@@ -168,7 +228,6 @@
   }
 
   /* tile and card grids: two across on a tablet */
-  .dash2,
   .grid2,
   .grid3 {
     grid-template-columns: minmax(0, 1fr);
@@ -179,9 +238,6 @@
   /* phones: one column everywhere, bigger touch targets */
   /* product results on the sale screen: two lines per product. Name and price on top,
      code · company · unit · stock in small grey text under it; no column headings */
-  .itiles {
-    grid-template-columns: 1fr 1fr;
-  }
   .restable .rth {
     display: none;
   }
@@ -649,7 +705,8 @@
     min-height: 60px;
   }
 
-  #view .tablewrap:has(> table.ascards) {
+  #view .tablewrap:has(> table.ascards),
+  #modal .tablewrap:has(> table.ascards) {
     max-height: none !important;
   }
 
@@ -668,9 +725,90 @@
   }
 }
 
-/* fingers need a bigger box than a mouse */
+/* ---- small print and small boxes on phones and tablets (owner, 2026-12-24) ---- */
 @media (max-width: 899px) {
-  .itile {
-    min-height: 42px;
+  /* nothing smaller than 11.5px */
+  th,
+  small,
+  .kpi .l,
+  .nb,
+  .stk span,
+  .slabtot span,
+  .slabboxes span,
+  .scards .bal span,
+  .scards .u-fs11,
+  .xp-mut,
+  .xp-body th {
+    font-size: 11.5px !important;
+  }
+
+  /* the price sheet is as long as it needs to be: the page scrolls, not a box inside it */
+  .pswrap {
+    max-height: none;
+  }
+
+  /* as cards, its boxes look like boxes */
+  .pstable.ascards td input:not([type='checkbox']),
+  .pstable.ascards td select {
+    width: 100% !important;
+    padding: 7px 9px;
+    border-color: var(--line);
+    background: #fff;
+    text-align: left;
+  }
+}
+
+@media (max-width: 599px) {
+  /* a date is never cut off at the year: its box asks for the room, and moves to the next line */
+  input[type='date'],
+  .dstep input[type='date'] {
+    min-width: 0;
+    padding-left: 9px;
+    padding-right: 6px;
+  }
+
+  .fld:has(> input[type='date']),
+  .row > .fld:has(> input[type='date']),
+  .pbar .fld:has(> input[type='date']) {
+    flex: 1 1 142px;
+    min-width: 142px;
+    max-width: none;
+  }
+
+  .dstepw,
+  .dstep {
+    flex: 1 1 100%;
+  }
+
+  .dstep input[type='date'] {
+    flex: 1 1 152px;
+    text-align: center;
+  }
+
+  .ohead .scopebox,
+  .ohead .scopebox select {
+    min-width: 0;
+  }
+
+  /* the group's tiles two in a row, whatever the figure */
+  .grptiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .grptile .v {
+    font-size: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  /* a name needs the whole width: customer and supplier boxes, the role of a user */
+  .row > .fld:has(.combo),
+  .row > .fld:has(#psup, #rasup, #um_role, #um_active) {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  /* 1–5 on the payment buttons are keyboard keys */
+  .pay button small {
+    display: none;
   }
 }

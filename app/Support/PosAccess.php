@@ -19,10 +19,13 @@ class PosAccess
     /** Khosa Traders and The Pets Medic each have their own roles (owner, 2026-12-19). */
     public const BUSINESSES = ['pets_medic', 'khosa_traders'];
 
+    /** A role that sees both businesses and changes nothing; only an Admin makes or gives one. */
+    public const BOTH = 'both';
+
     /** Opens a delivery boy's own page (Khosa Traders). */
     public const DELIVERY = 'delivery.work';
 
-    /** @return array{groups: list<array<string, mixed>>, defaultRoles: array<string, array{business: string, permissions: list<string>}>} */
+    /** @return array{groups: list<array<string, mixed>>, viewOnly: list<string>, defaultRoles: array<string, array{business: string, permissions: list<string>}>} */
     public static function catalog(): array
     {
         static $catalog;
@@ -34,6 +37,12 @@ class PosAccess
     public static function names(): array
     {
         return collect(self::catalog()['groups'])->flatMap(fn (array $group) => array_column($group['permissions'], 'name'))->values()->all();
+    }
+
+    /** What a look-only role may hold: the pages with figures. @return list<string> */
+    public static function viewOnlyNames(): array
+    {
+        return self::catalog()['viewOnly'];
     }
 
     /**

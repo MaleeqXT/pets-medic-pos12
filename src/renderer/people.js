@@ -28,8 +28,7 @@ const sameName = (n) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
-async function loadAway(then) {
-  const biz = shownBusiness();
+async function loadAway(then, biz = shownBusiness()) {
   const r = await window.db.branchAccounts(biz);
   awayRows = r.ok && Array.isArray(r.data) ? r.data : [];
   awayFor = biz;

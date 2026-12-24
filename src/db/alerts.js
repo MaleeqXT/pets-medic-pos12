@@ -46,7 +46,7 @@ function alerts(db, { branch_id, backup, branchFiles, now = null, business: only
       { tab: 'Reports', report: 'exc' },
     );
 
-  // ---- stock the counter received, waiting for the owner's costs ----
+  // ---- stock the counter added: the owner is told, and enters the bill ----
   for (const business of names) {
     const w = db
       .prepare(
@@ -56,8 +56,8 @@ function alerts(db, { branch_id, backup, branchFiles, now = null, business: only
     if (w.n)
       add(
         'warn',
-        `${BUSINESS_NAMES[business]}: ${w.n} deliver${w.n === 1 ? 'y' : 'ies'} from the counter to approve`,
-        `Stock received at the counter since ${w.d.split('-').reverse().join('/')}; it is not in stock until you add the costs and approve.`,
+        `${BUSINESS_NAMES[business]}: ${w.n} deliver${w.n === 1 ? 'y' : 'ies'} added to stock by the cashier`,
+        `Since ${w.d.split('-').reverse().join('/')}. Check them and enter the purchase prices from the supplier's bill.`,
         { tab: 'Stock', stock: 'counter', business },
       );
   }
@@ -221,7 +221,7 @@ function alerts(db, { branch_id, backup, branchFiles, now = null, business: only
       'info',
       `${s.n} ${s.kind === 'sale' ? 'customer' : 'supplier'} order(s) open for over a week`,
       'Close them as done or cancelled.',
-      { tab: 'Dashboard' },
+      { tab: 'DayBook' },
     );
 
   // ---- backups ----

@@ -109,6 +109,7 @@ test('colours follow the days, and long payment lists keep their total', () => {
     money: (v) => 'Rs ' + v,
     formatDate: (d) => d.split('-').reverse().join('/'),
     bizName: (b) => b,
+    shownName: () => 'Khosa Traders',
     shownBusiness: () => PM,
   });
   vm.runInContext(

@@ -1037,6 +1037,25 @@ const MIGRATIONS = [
       ${lock('delivery_events')}
     `);
   },
+  // v21: a delivery may be counted in bags or boxes (10 bags of 15 kg); qty stays the total.
+  (db) => {
+    db.exec(`
+      ALTER TABLE stock_receipt_lines ADD COLUMN packs REAL;
+      ALTER TABLE stock_receipt_lines ADD COLUMN pack_size REAL;
+    `);
+  },
+  // v22: the supplier's name as the cashier wrote it, when they are not on the list.
+  (db) => {
+    db.exec('ALTER TABLE stock_receipts ADD COLUMN supplier_name TEXT');
+  },
+  // v23: who the product comes from, by name (product template, 2026-12-24).
+  (db) => {
+    db.exec('ALTER TABLE products ADD COLUMN supplier TEXT');
+  },
+  // v24: a product that is a shower (bathing a pet): its profit is the Shower markup in Settings.
+  (db) => {
+    db.exec('ALTER TABLE products ADD COLUMN is_shower INTEGER NOT NULL DEFAULT 0');
+  },
 ];
 
 module.exports = { MIGRATIONS, APPEND_ONLY, hashPin };

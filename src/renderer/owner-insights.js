@@ -186,12 +186,12 @@ function insightsFor(business, days) {
     .map((r) => {
       const keep = Math.ceil(r.forecast * 2);
       const extra = r.stock - keep;
-      return { ...r, extra, extraValue: extra * (r.p.avgCost || 0) };
+      return { ...r, extra, extraValue: (extra / r.stock) * (r.p.stockValue || 0) };
     })
     .sort((a, b) => b.extraValue - a.extraValue);
   const notSelling = rows
     .filter((r) => r.stock > 0 && r.forecast < 0.5 && (!r.last || r.last < addDays(t, -60)))
-    .map((r) => ({ ...r, value: r.stock * (r.p.avgCost || 0) }))
+    .map((r) => ({ ...r, value: r.p.stockValue || 0 }))
     .sort((a, b) => b.value - a.value);
   const falling = rows
     .filter((r) => r.prevQty >= 3 && r.qty <= r.prevQty * 0.6)
@@ -285,7 +285,7 @@ reportPages.insights = (box) => {
               kind: "trace",
               title: label,
               financial: true,
-              spec: { business: bizF, source: xpSelf(), accounts, sign: "cr", from, to },
+              spec: { business: bizF || undefined, ...scopeArg(), accounts, sign: "cr", from, to },
             },
             stMoney(value),
           )
@@ -313,7 +313,7 @@ reportPages.insights = (box) => {
     <div class="card">
       <div class="sb">
         <div class="seg" id="insPeriods">${INSIGHT_PERIODS.map(([k, l, d]) => `<button class="${k === insightPeriod ? "on" : ""}" onclick="insightPeriod='${k}';reportPages.insights(document.getElementById('rb'))">${l} <small>(${d} days)</small></button>`).join("")}</div>
-        <span class="muted u-fs12">${formatDate(I.from)} – ${formatDate(I.to)} compared with ${formatDate(I.prevFrom)} – ${formatDate(I.prevTo)} · ${escapeHtml(bizName(bizF))}</span>
+        <span class="muted u-fs12">${formatDate(I.from)} – ${formatDate(I.to)} compared with ${formatDate(I.prevFrom)} – ${formatDate(I.prevTo)} · ${escapeHtml(scopeName())}</span>
       </div>
       <div class="kpi-row u-mt8" id="insMetrics">
         ${metric("Net sales incl. services", I.salesNow, salesAccounts)}
@@ -441,28 +441,19 @@ reportPages.insights = (box) => {
     head,
     rows: reportRows.map((row) => head.map((_, i) => row[i] ?? "")),
     financial: true,
-    extra: `${bizName(bizF)} · ${formatDate(I.from)} to ${formatDate(I.to)} · previous ${formatDate(I.prevFrom)} to ${formatDate(I.prevTo)}`,
+    extra: `${scopeName()} · ${formatDate(I.from)} to ${formatDate(I.to)} · previous ${formatDate(I.prevFrom)} to ${formatDate(I.prevTo)}`,
   };
   document.getElementById("rx").innerHTML = expBar("Insights " + label);
   // Month by month (was the Monthly trend report)
   box.insertAdjacentHTML("beforeend", '<div id="trendbox"></div>');
   trendCard(document.getElementById("trendbox"));
   // Month summary of every product (all branches for The Pets Medic)
-  box.insertAdjacentHTML("beforeend", '<div id="gpbox"></div>');
+  box.insertAdjacentHTML(
+    "beforeend",
+    (bizF
+      ? ""
+      : `<div class="seg" id="gpbiz">${BOTH.map((b) => `<button data-k="${b}" onclick="gpBiz='${b}';gpInsightsCard()">${escapeHtml(bizName(b))}</button>`).join("")}</div>`) +
+      '<div id="gpbox"></div>',
+  );
   gpInsightsCard();
 };
-
-// Small block for other screens (Home, Sales report, monthly report): headlines + a link.
-function insightStrip(days = 30, word = "month", max = 4) {
-  const I = insightsFor(bizF, days);
-  return `<div class="card insightstrip">
-      <div class="sb">
-        <h3 class="u-m0">${icon("lightbulb")} Insights</h3>
-        <button class="btn sm sec" onclick="openOwnerPage('Reports','sales')">Insights &amp; forecast ${icon("arrow-right")}</button>
-      </div>
-      <ul class="headlines">${insightHeadlines(I, word)
-        .slice(0, max)
-        .map((h) => `<li>${h}</li>`)
-        .join("")}</ul>
-    </div>`;
-}

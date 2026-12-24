@@ -59,6 +59,7 @@ function balanceSheet(db, { business, to } = {}) {
     staffAdvances: 0, // salary advances staff still owe (staff:<id>)
     owedToStaff: 0,
     payables: 0,
+    goodsReceived: 0, // in stock, the supplier's bill not entered yet (stock_received)
     customerAdvances: 0,
     capital: 0,
     drawings: 0,
@@ -79,7 +80,8 @@ function balanceSheet(db, { business, to } = {}) {
     } else if (account === 'ap') {
       if (bal <= 0) bs.payables += -bal;
       else bs.supplierAdvances += bal;
-    } else if (account === 'capital') bs.capital += -bal;
+    } else if (account === 'stock_received') bs.goodsReceived += -bal;
+    else if (account === 'capital') bs.capital += -bal;
     // Drawings sit on the capital side: what the owner took out reduces their capital.
     else if (account === 'drawings') bs.drawings += bal;
     // One business owes the other. With both businesses combined these cancel out.
@@ -116,7 +118,12 @@ function balanceSheet(db, { business, to } = {}) {
       bs.dueFromBranches,
   );
   bs.liabilities = round2(
-    bs.payables + bs.customerAdvances + bs.owedToStaff + bs.dueToOtherBusiness + bs.dueToBranches,
+    bs.payables +
+      bs.goodsReceived +
+      bs.customerAdvances +
+      bs.owedToStaff +
+      bs.dueToOtherBusiness +
+      bs.dueToBranches,
   );
   for (const k of [
     'inventory',
@@ -125,6 +132,7 @@ function balanceSheet(db, { business, to } = {}) {
     'staffAdvances',
     'owedToStaff',
     'payables',
+    'goodsReceived',
     'customerAdvances',
     'capital',
     'drawings',

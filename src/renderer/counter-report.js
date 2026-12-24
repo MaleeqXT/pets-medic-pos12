@@ -14,6 +14,7 @@ function crPresets() {
     lastEnd = addDays(m0, -1),
     lastStart = lastEnd.slice(0, 8) + "01";
   return [
+    ["Today", t, t],
     ["Yesterday", addDays(t, -1), addDays(t, -1)],
     ["Last 7 days", addDays(t, -6), t],
     ["This month", m0, t],
@@ -228,6 +229,7 @@ function counterReportDoc(r, opts = { entries: true }) {
     <div class="cr-k"><span>Bills</span><b>${t.bills}</b></div>
   </div>
   ${soldHtml(r.sold)}
+  ${stockHtml(r.stock)}
   <div class="cr-two">
     <div>
       <h4>Money collected by method</h4>
@@ -456,6 +458,7 @@ function counterReportXlsx(r) {
     ),
   ];
   sheets.unshift({ ...soldSheet(r.sold, `${r.branch} · ${period}`), footer });
+  if (r.stock) sheets.splice(1, 0, stockSheet(r.stock, `${r.branch} · ${period}`));
   if (r.credit) sheets.push(creditSheet(r.credit));
   return reportExcel({ sheets });
 }
@@ -474,7 +477,7 @@ async function dayReportPdf(button) {
   toast("Making the PDF…", 6000);
   try {
     const r = counterPeriod(day, day);
-    r.credit = await loadCredit(day);
+    [r.credit, r.stock] = await Promise.all([loadCredit(day), loadStock(day, day)]);
     await saveDocPdf(counterReportDoc(r), crName(r), r.business);
   } finally {
     button.disabled = false;
@@ -485,7 +488,10 @@ async function dayReportPdf(button) {
 function counterReportModal() {
   const t = today();
   const office = mode === "office";
-  let branch = office && hasBranches() ? deBranch : "";
+  // the dashboard: one business at a time, opening on the choice at the top of the page
+  let biz = office ? bizF || viewBiz : shownBusiness();
+  let branch = office ? scopeCode() : "";
+  const inBiz1 = (make) => (office ? withBusiness(biz, make) : make());
   if (!crFrom || !crTo) [crFrom, crTo] = [t.slice(0, 8) + "01", t];
   openModal(`<div class="sb" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
       <h3 class="u-m0">${icon("file-earmark-bar-graph")} Period report</h3>
@@ -499,7 +505,8 @@ function counterReportModal() {
     <div class="flex" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
       <label class="flex" style="gap:4px">From <input type="date" id="crF" value="${crFrom}" max="${t}" class="u-w-auto"></label>
       <label class="flex" style="gap:4px">To <input type="date" id="crT" value="${crTo}" max="${t}" class="u-w-auto"></label>
-      ${office && hasBranches() ? '<label class="flex" style="gap:4px">Branch <select id="crBr" class="u-w-auto"><option value="">All branches</option></select></label>' : ""}
+      ${office && !bizF ? `<label class="flex" style="gap:4px">Business <select id="crBiz" class="u-w-auto">${BOTH.map((b) => `<option value="${b}"${b === biz ? " selected" : ""}>${escapeHtml(bizName(b))}</option>`).join("")}</select></label>` : ""}
+      ${office && hasBranches() ? '<label class="flex" style="gap:4px" id="crBrBox">Branch <select id="crBr" class="u-w-auto"><option value="">All branches</option></select></label>' : ""}
       ${searchBtn("", "crGo")}
       ${crPresets()
         .map(([l, f, to], i) => `<button class="btn sm sec" data-cr="${i}">${l}</button>`)
@@ -513,6 +520,7 @@ function counterReportModal() {
     picked = false; // once the cashier ticks/unticks the box, the period no longer decides it
   const all = document.getElementById("crAll");
   const opts = () => ({ entries: all.checked });
+  const doc = () => inBiz1(() => counterReportDoc(r, opts()));
   let loading = null; // the credit customers come from the books, a moment after the rest
   const draw = () => (loading = load());
   let asked = 0; // only the newest question is drawn
@@ -523,8 +531,7 @@ function counterReportModal() {
     if (to > t) to = t;
     if (f > to) [f, to] = [to, f];
     [crFrom, crTo] = [f, to];
-    const books =
-      office && (await call("periodBooks", { business: shownBusiness(), from: f, to, branch }));
+    const books = office && (await call("periodBooks", { business: biz, from: f, to, branch }));
     const box = document.getElementById("crBr");
     if (question !== asked || !document.getElementById("crDoc") || (office && !books)) return;
     if (box)
@@ -532,15 +539,19 @@ function counterReportModal() {
         new Option("All branches", ""),
         ...books.places.map((b) => new Option(b.name, b.code, false, b.code === branch)),
       );
-    const report = counterPeriod(f, to, books);
+    const report = inBiz1(() => counterPeriod(f, to, books));
     r = report;
     if (!picked) all.checked = r.days.length <= 7; // short periods list every entry
-    showDoc(document.getElementById("crDoc"), counterReportDoc(r, opts()));
-    const credit = await loadCredit(to, office);
+    showDoc(document.getElementById("crDoc"), doc());
+    const [credit, stock] = await Promise.all([
+      loadCredit(to, office, office ? biz : null),
+      loadStock(f, to, office, office ? biz : null),
+    ]);
+    report.stock = stockOf(stock, branch);
     if (credit && branch) credit.rows = credit.rows.filter((x) => x.src === branch);
     report.credit = credit;
     const host = document.getElementById("crDoc");
-    if (r === report && host) showDoc(host, counterReportDoc(r, opts()));
+    if (r === report && host) showDoc(host, doc());
   };
   const go = document.getElementById("crGo");
   go.onclick = draw;
@@ -550,6 +561,15 @@ function counterReportModal() {
       branch = box.value;
       draw();
     };
+  const bizBox = document.getElementById("crBiz");
+  if (bizBox)
+    bizBox.onchange = () => {
+      biz = bizBox.value;
+      branch = "";
+      document.getElementById("crBrBox").hidden = biz === "khosa_traders";
+      draw();
+    };
+  if (box) document.getElementById("crBrBox").hidden = biz === "khosa_traders";
   // dates typed but not searched yet: the file must hold the dates in the boxes
   const ready = () => {
     if (go.classList.contains("due")) {
@@ -572,15 +592,19 @@ function counterReportModal() {
   });
   document.getElementById("crPdf").onclick = async () => {
     await ready();
-    if (r) saveDocPdf(counterReportDoc(r, opts()), crName(r), r.business);
+    if (r) saveDocPdf(doc(), crName(r), r.business);
   };
   document.getElementById("crXls").onclick = async () => {
     await ready();
-    if (r) saveFile(crName(r).replace(/\s+/g, "_") + ".xlsx", counterReportXlsx(r));
+    if (r)
+      saveFile(
+        crName(r).replace(/\s+/g, "_") + ".xlsx",
+        inBiz1(() => counterReportXlsx(r)),
+      );
   };
   document.getElementById("crPrint").onclick = async () => {
     await ready();
-    if (r) call("printDoc", docPrintPage(counterReportDoc(r, opts()), crName(r), r.business));
+    if (r) call("printDoc", docPrintPage(doc(), crName(r), r.business));
   };
   draw();
 }

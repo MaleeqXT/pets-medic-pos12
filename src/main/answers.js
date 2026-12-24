@@ -10,8 +10,8 @@ const path = require('node:path');
 // person asking. (Not here: anything that says "x minutes ago" or looks at the backup folder.)
 const KEPT = new Set(
   `ownerReport trace traceLines findDocument traceParties statementOf entry latestDay dayBook dayEnd soldBetween periodBooks cashierShifts
-   cashierShift returnsList combined groupProducts accounts exceptions partyLedger accountAlerts
-   partyEvaluation compare cashFlow trialBalance stockValueAt expensesByMonth monthly creditCustomers
+   cashierShift returnsList combined groupProducts accounts exceptions scopeState partyLedger accountAlerts
+   partyEvaluation compare cashFlow trialBalance stockValueAt expensesByMonth monthly creditCustomers stockBook
    ageing balancesAsOf accountLedgers allStatements dataHealth branchAccounts customerPurchases historyQuery`
     .split(/\s+/)
     .map((name) => `db:${name}`),

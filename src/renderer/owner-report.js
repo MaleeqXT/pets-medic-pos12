@@ -39,7 +39,7 @@ let orRange = null; // Khosa Traders supplier range picked in the chart
 let orBranch = null; // clinic shown in the daily chart and item list
 let orCustBiz = "khosa_traders";
 let orBiz = "both";
-let orBr = null; // one branch code, or null = every branch whose books are in // both | khosa_traders | pets_medic: which business the report shows
+let orBr = null; // one branch code, or null = every branch whose books are in
 let orSeg = null;
 let orSev = null;
 
@@ -66,13 +66,12 @@ function orDelta(a, b, goodUp = true) {
 }
 const orSum = (a, f = (x) => x) => a.reduce((t, x) => t + (Number(f(x)) || 0), 0);
 
-// Owner report (the menu line; "Reports" until the owner's change of 2026-12-23): the business report for any period, and the day-end report.
+// Owner report (the menu line; "Reports" until the owner's change of 2026-12-23): the business report for any period, and its other views.
 let orPage = "period";
-// The day-end report reads every branch's books (drill.dayEnd), so the online head office has it too.
+// The day-end report is only in the Day book (owner, 2026-12-24).
 const orPageTabs = () =>
   `<div class="seg groups u-mb10" id="orpg">${[
     ["period", `${icon("graph-up")} Business report`],
-    ["dayend", `${icon("calendar-check")} Day-end report`],
     ["returns", `${icon("arrow-return-left")} Returns`],
     ...(deliveriesOn() ? [["deliveries", `${icon("truck")} Deliveries`]] : []),
   ]
@@ -87,14 +86,6 @@ ownerPages.OwnerReport = async (v) => {
   if (orPage === "deliveries") {
     v.innerHTML = orPageTabs();
     v.appendChild(deliveryCard());
-    return;
-  }
-  if (orPage === "dayend") {
-    // the same day-end report as Day book → Day-end: one day's sales, OPD, expenses and money
-    v.innerHTML =
-      orPageTabs() +
-      '<button class="btn sec sm u-mb8" onclick="orRefreshDay(this)">Refresh</button><div id="orde"></div>';
-    reportPages.dayend(document.getElementById("orde"));
     return;
   }
   if (orPage === "returns") {
@@ -165,12 +156,14 @@ async function orRead(opts) {
   return call("ownerReport", opts);
 }
 async function orLoad() {
-  if (orBiz === "khosa_traders") orBr = null;
+  orBr = scopeCode() || null; // the drop-down at the top of the page
   clearTimeout(orAheadTimer);
   const r = await orRead(orOpts());
   if (r) {
-    r.credit = await loadCredit(r.cur.to, true);
-    if (r.credit && r.branch) r.credit.rows = r.credit.rows.filter((x) => x.src === r.branch);
+    [r.credit, r.stock] = await Promise.all([
+      loadCredit(r.cur.to, true),
+      loadStock(r.cur.from, r.cur.to, true),
+    ]);
   }
   return r;
 }
@@ -225,16 +218,6 @@ function orSearch() {
   return orReload();
 }
 
-async function orRefreshDay(button) {
-  button.disabled = true;
-  try {
-    await refresh();
-    if (button.isConnected) await deRun();
-  } finally {
-    button.disabled = false;
-  }
-}
-
 function orRender() {
   const page = document.getElementById("orPage");
   if (!page || !orData) return;
@@ -251,16 +234,20 @@ function orRender() {
     <div class="or-kpis" id="orKpis"></div>
     ${oldFirst ? "" : '<div id="orOld"></div>'}
     <div class="or-verdict" id="orVerdict"></div>
+    ${orSection("checks", "What an owner should check", '<div id="orChecks"></div>')}
     ${hasKT ? orSection("kt", "Khosa Traders — vaccines & medicines", '<div id="orKT"></div>') : ""}
     ${hasPM ? orSection("pm", "The Pets Medic — clinics", '<div id="orPM"></div>') : ""}
     ${orSection("cust", "Customers — who owes", '<div id="orCust"></div>')}
     ${orSection("margin", "Margins — what each rupee of sales earns", '<div id="orMargin"></div>')}
+    ${orSection("stock", "Stock — counted, came in, went out", '<div id="orStock"></div>')}
     ${orSection("flags", "Red flags — things that don't make sense", '<div id="orFlags"></div>')}
     ${orSection("sold", `Sales summary of <span id="osTitle"></span>`, `<div class="or-card" id="orSold"></div>`)}
     ${r.credit ? orSection("credit", "Credit customers — oldest first", `<div class="or-card" id="orCredit"></div>`) : ""}
-    <p class="or-foot">From the books of: ${r.sources.map((s) => `${escapeHtml(s.name)} (${s.self ? "this PC" : "file made " + escapeHtml(formatDate(s.exportedAt)) + " " + escapeHtml(s.exportedAt.slice(11, 16))})`).join(" · ")}. Made ${escapeHtml(formatDate(today()))} ${new Date().toTimeString().slice(0, 5)}.</p>`;
+    <p class="or-foot">From the books of: ${r.sources.map((s) => `${escapeHtml(s.name)} (${s.self || !s.exportedAt ? "this PC" : "file made " + escapeHtml(formatDate(s.exportedAt)) + " " + escapeHtml(s.exportedAt.slice(11, 16))})`).join(" · ")}. Made ${escapeHtml(formatDate(today()))} ${new Date().toTimeString().slice(0, 5)}.</p>`;
   orKpis(r);
   orOld(r);
+  orChecks(r);
+  orStockPart(r);
   if (hasKT) orKT(r);
   if (hasPM) orPM(r);
   orCust(r);
@@ -319,27 +306,9 @@ function orSetCmp(k) {
   orReload();
 }
 
-function orSetBiz(b) {
-  orBiz = b;
-  orSeg = null;
-  orSev = null;
-  orRender();
-}
 // Flags for the business being shown (a flag with no business belongs to both).
 const orFlagsShown = (r) =>
   r.flags.filter((f) => orBiz === "both" || !f.business || f.business === orBiz);
-// The branch picker: every branch, those with no books here yet greyed out.
-function orBranchOptions(r) {
-  const list = r.branches || [];
-  const ready = list.filter((b) => b.ready);
-  return [
-    `<option value="" ${r.branch ? "" : "selected"}>All branches (${ready.length})</option>`,
-    ...list.map(
-      (b) =>
-        `<option value="${escapeHtml(b.code)}" ${r.branch === b.code ? "selected" : ""}>${escapeHtml(b.name)}${b.self && !/this PC/i.test(b.name) ? " (this PC)" : b.ready ? "" : " (no entries yet)"}</option>`,
-    ),
-  ].join("");
-}
 // A branch picked whose books are not on this PC yet: say why it is empty and how to fill it.
 function orNoBooks(r) {
   const name = escapeHtml(orBranchName(r));
@@ -367,11 +336,6 @@ function orBranchWords(r) {
   const n = (r.branches || []).filter((b) => b.ready).length;
   return `all ${n} branch${n === 1 ? "" : "es"} whose books are in`;
 }
-function orSetBranch(code) {
-  orBr = code || null;
-  orBranch = null;
-  orReload();
-}
 function orHeader(r, hasKT) {
   const pre = orPresets();
   const hit = pre.find((p) => p[1] === r.cur.from && p[2] === r.cur.to);
@@ -396,14 +360,6 @@ function orHeader(r, hasKT) {
         ${searchBtn("orSearch()", "orGo")}
       </div>
       <div class="or-tools or-tools2">
-        ${
-          orBiz === "khosa_traders"
-            ? ""
-            : `<span class="or-lab">Branch</span>
-        <select onchange="orSetBranch(this.value)" aria-label="Branch" id="orBr">
-          ${orBranchOptions(r)}
-        </select>`
-        }
         <span class="or-lab">Compare with</span>
         <select onchange="orSetCmp(this.value)" aria-label="Compare with">
           ${[
@@ -432,10 +388,12 @@ function orHeader(r, hasKT) {
       </div>
     </header>
     <nav class="or-toc">${[
+      ["checks", "Owner's checks"],
       hasKT ? ["kt", "Khosa Traders"] : null,
       r.clinics.length && orBiz !== "khosa_traders" ? ["pm", "Clinics"] : null,
       ["cust", "Customers"],
       ["margin", "Margins"],
+      ["stock", "Stock"],
       ["flags", `Red flags (${orFlagsShown(r).length})`],
       ["sold", "Sales summary"],
       ...(r.credit ? [["credit", `Credit customers (${r.credit.rows.length})`]] : []),
@@ -855,7 +813,7 @@ function orvDrawer(s, biz) {
 }
 function orOpenReturns(side) {
   PBAR = { from: orData[side].from, to: orData[side].to > today() ? today() : orData[side].to };
-  rtBranch = orBr || "";
+  scopeBranch = orBr || (bizF === "pets_medic" ? "" : null);
   orPage = "returns";
   render();
 }
@@ -1303,6 +1261,7 @@ function orPM(r) {
     <p class="or-lead help">${lead}</p>
     <div class="or-card"><h3>Branch by branch</h3><div class="or-wide"><table class="or-t or-pmt">${head}${body}</table></div>
       <div class="or-hint help">Profit is from the books: cost of what was sold, and every expense head of each branch. Cash is what the books say each branch holds at the end of the period. Click any figure to see the entries behind it.</div></div>
+    ${orShowers(r)}
     <div class="or-g2">
       <div class="or-card"><div class="or-sb"><h3>Daily sales</h3><select onchange="orBranch=this.value;orPM(orData)">${C.map((c) => `<option ${c.name === orBranch ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div><div id="orLgDaily"></div><div id="orChDaily"></div><div class="or-hint help">Hover to see each day; click a day to open its day book.</div></div>
       <div class="or-card"><div class="or-sb"><h3>${escapeHtml(orBranch || "")} — sales by item</h3><input type="search" id="orQItem" placeholder="Search item" oninput="orItems()"></div><div class="or-scroll" style="max-height:330px"><table class="or-t" id="orTbItems"></table></div></div>
@@ -1350,6 +1309,23 @@ function orPM(r) {
     click: (day) => explain(orvDay(day, "pets_medic")),
   });
   orItems();
+}
+// Showers: nothing is bought for them, so their profit is the Shower markup from Settings (shower.js).
+function orShowers(r) {
+  const { pct, branches } = r.showers || {};
+  if (!branches?.length) return "";
+  const cmp = orView === "cmp",
+    side = orView === "prev" ? "prev" : "cur";
+  const total = (s, k) => orSum(branches, (b) => b[s][k]);
+  const line = (name, get, bold) => {
+    const amount = get(side, "amount"),
+      profit = get(side, "profit");
+    return `<tr class="${bold ? "or-b" : ""}"><td>${escapeHtml(name)}</td><td class="n">${reportNumber(get(side, "qty"))}</td><td class="n">${reportNumber(amount)}</td><td class="n or-b">${reportNumber(profit)}</td><td class="n">${reportNumber(amount - profit)}</td>${cmp ? `<td class="n or-mut">${reportNumber(get("prev", "profit"))}</td>` : ""}</tr>`;
+  };
+  return `<div class="or-card" id="orShowers"><h3>Showers — profit at ${formatQty(pct)}% markup</h3><div class="or-wide"><table class="or-t">
+      <thead><tr><th>Branch</th><th class="n">Showers</th><th class="n">Sales Rs</th><th class="n">Profit Rs</th><th class="n">Not profit Rs</th>${cmp ? `<th class="n">Profit ${escapeHtml(periodShortLabel("prev"))}</th>` : ""}</tr></thead>
+      <tbody>${branches.map((b) => line(b.name, (s, k) => b[s][k])).join("")}${branches.length > 1 ? line("Total", total, true) : ""}</tbody></table></div>
+      <div class="or-hint">Worked out from the markup in Settings. Net profit above counts the full shower sales less the expenses entered.</div></div>`;
 }
 function orItems() {
   const r = orData,
@@ -1443,7 +1419,7 @@ function orCust(r) {
       <p class="or-lead u-m0">Customers owe ${escapeHtml(bizName(orCustBiz))} ${explainLinkIf(orvOwed("cur", orCustBiz), `Rs ${orShort(owed)}`)} at the end of ${escapeHtml(periodLabel("cur"))}.${owed ? ` Only ${Math.round((payers / owed) * 100)}% of it belongs to customers who paid anything in the period.` : ""}<span class="help"> Colours show each customer's behaviour in ${escapeHtml(periodLabel("cur"))}. Click a name for the customer's account.</span></p>
       ${orBiz !== "both" ? "" : `<div class="or-seg">${["khosa_traders", "pets_medic"].map((b) => `<button class="${orCustBiz === b ? "on" : ""}" onclick="orCustBiz='${b}';orSeg=null;orCust(orData)">${escapeHtml(bizName(b))}</button>`).join("")}</div>`}
     </div>
-    ${orCustBiz === shownBusiness() ? `<div class="ldbar">${creditAllButtons(r.cur.to > today() ? today() : r.cur.to, r.branch)}</div>` : ""}
+    ${orCustBiz === shownBusiness() ? `<div class="ldbar">${creditAllButtons(r.cur.to > today() ? today() : r.cur.to)}</div>` : ""}
     <div class="or-g2">
       <div class="or-card"><h3>Balance by payment behaviour</h3><div class="or-hint help">Click a bar to filter the table.</div><div id="orChSegs"></div></div>
       <div class="or-card"><h3>Largest balances</h3><div id="orChTop"></div></div>
@@ -2163,6 +2139,22 @@ function orSheets() {
         ]),
       ]),
     ]);
+    if (r.showers?.branches.length)
+      add(
+        "Clinics showers",
+        [
+          ["Branch", `${C} showers`, `${C} sales`, `${C} profit`, `${C} not profit`, `${P} profit`],
+          ...r.showers.branches.map((b) => [
+            b.name,
+            b.cur.qty,
+            b.cur.amount,
+            b.cur.profit,
+            b.cur.amount - b.cur.profit,
+            b.prev.profit,
+          ]),
+        ],
+        `Profit = ${r.showers.pct}% of the sales (Shower markup in Settings). Net profit is not changed by it.`,
+      );
     const ds = [];
     for (let d = r.cur.from; d <= r.cur.to && ds.length < 400; d = addDays(d, 1)) ds.push(d);
     add("Clinics daily", [
@@ -2238,6 +2230,7 @@ function orSheets() {
       (r.prices[b].spread || []).map((p) => [bizName(b), p.product, p.lo, p.hi, p.bills]),
     ),
   ]);
+  orCheckSheets(r, add);
   add("Red flags", [
     ["Severity", "Business", "What", "Detail", "Ask for", "Rs"],
     ...r.flags.map((f) => [
@@ -2257,7 +2250,9 @@ function orSheets() {
         s.name,
         s.self
           ? "this PC"
-          : `branch file made ${formatDate(s.exportedAt.slice(0, 10))} ${s.exportedAt.slice(11, 16)}`,
+          : !s.exportedAt
+            ? "this PC"
+            : `branch file made ${formatDate(s.exportedAt.slice(0, 10))} ${s.exportedAt.slice(11, 16)}`,
         s.lastEntry ? formatDate(s.lastEntry.slice(0, 10)) : "",
         s.difference,
       ]),
@@ -2313,7 +2308,11 @@ function orSheetsFor(out, b) {
 /** Every product sold in the period, of the business and branches shown. */
 function orSoldRows(r) {
   const all = r.sold || {};
-  const list = orBiz === "both" ? Object.values(all).flat() : all[orBiz] || [];
+  // both: an item says whose it is, so the two businesses' sales stay apart
+  const list =
+    orBiz === "both"
+      ? BOTH.flatMap((b) => (all[b] || []).map((x) => ({ ...x, business: b })))
+      : all[orBiz] || [];
   const many = new Set(list.map((x) => x.branch)).size > 1;
   return soldRows(list.map((x) => ({ ...x, branch: many ? x.branch : "" })));
 }
@@ -2362,16 +2361,15 @@ async function osSearch() {
     to = document.getElementById("ost").value,
     rep = orData;
   if (!from || !to || from > to) return toast("⚠ Pick a From date that is not after the To date");
-  const list = await call("soldBetween", {
-    from,
-    to,
-    business: orBiz,
-    branch: rep.branch || undefined,
-  });
+  const list = await eachBusiness((business) =>
+    call("soldBetween", { from, to, business, branch: rep.branch || undefined }),
+  );
   const f = document.getElementById("osf");
   if (!list || rep !== orData || f?.value !== from || document.getElementById("ost").value !== to)
     return;
-  osOwn = { rep, from, to, rows: orSoldRows({ sold: { [orBiz]: list } }) };
+  const sold = {};
+  for (const x of list) (sold[x.business] ||= []).push({ ...x, business: undefined });
+  osOwn = { rep, from, to, rows: orSoldRows({ sold }) };
   osDraw();
 }
 function osSave(how) {
@@ -2399,6 +2397,7 @@ function orExcel() {
     }),
   );
   sheets.unshift(soldSheet(orSoldRows(orData), periodLabel("cur")));
+  if (orData.stock) sheets.push(stockSheet(orData.stock, periodLabel("cur")));
   if (orData.credit) sheets.push(creditSheet(orData.credit));
   saveFile(`Business_report_${orBiz}_${orFile()}.xlsx`, reportExcel({ sheets, financial: true }));
 }
@@ -2439,7 +2438,7 @@ function orPdf() {
         },
       }) + 10;
   }
-  creditPdf(doc, r.credit, y);
+  creditPdf(doc, r.credit, stockPdf(doc, r.stock, y));
   saveFile(`Business_report_${orBiz}_${orFile()}.pdf`, pdfFinish(doc, reportHead()));
   toast("✓ Saved the PDF report (in Downloads)", 3500);
 }
@@ -2478,7 +2477,7 @@ const OR_CSS = `
 .or-kpi .v{font-size:17px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
 .or-kpi .d{font-size:12px;margin-top:2px;color:var(--sec)}
 .or-up{color:#006c10;font-weight:600}.or-down{color:#b3261e;font-weight:600}
-#orKpis{display:flex;flex-wrap:wrap}#orKpis .or-kpi{flex:1 1 140px;min-width:0}
+#orKpis{display:flex;flex-wrap:wrap}#orKpis .or-kpi{flex:1 1 max(140px,calc(100%/6 - 9px));min-width:0}
 .or-old{margin-top:14px;border:1px dashed #9fb7cf;background:#f4f8fc;border-radius:12px;padding:12px 14px}
 .or-oldh{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;font-size:14px}.or-oldh span{color:var(--sec);font-size:12.5px}
 .or-old .or-kpis{margin-top:10px}.or-kpi.old{border-left-color:#9fb7cf}
@@ -2534,7 +2533,7 @@ const OR_CSS = `
 .or-tools2{padding:10px}
 .or-sp{display:none}
 .or-seg{display:flex}
-.or-seg button{flex:1;padding:9px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.or-seg button{flex:1;padding:9px 4px;font-size:12.5px;line-height:1.2}
 .or-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 8px}
 }
 @media (max-width:599px){.or-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.or-flag{grid-template-columns:1fr;gap:4px}.or-head{padding:12px}.or-head h1{font-size:17px}.or-sub{font-size:12px}.or-kpi .v{font-size:15px}}

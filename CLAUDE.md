@@ -991,10 +991,6 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   core.js; `.pconly` / `.phoneonly` in owner.css). Used by the statement pop-up, the account in full (`partyAccount`) and the counter
   Recovery statement (its A4 document now sits in `#rstmt .pconly`). The PC table, print, PDF and picture are unchanged. Do not give
   these a class containing "grid": a phone rule makes every such class one column.
-- **Suggested items** (owner, 2026-12-23; replaces the "Recently sold" table): with nothing typed, the Sale screen shows tiles with item names only
-  (`suggestedItems`, `itemTiles`): 8 high runners on top (most bills in 30 days, today included), then up to 24 recently sold, newest first, as many as
-  reach the bottom of the bill (`fitRecent`); while few items have been sold, the shop's other products ("More items", A to Z) fill the rest. The boxes stand three in a row, white, with a + (owner, 2026-12-23: smaller ones, tinted ones and raised buttons were tried and taken back). An item on the bill is
-  marked with how many (`markTiles`). The numbers were measured on the shops' own sales (about 9 in 10 of the next items sold are there).
 - **Amounts are never shortened** (owner, 2026-12-19): no "2k" / "1.2M" / "1.5L" anywhere, charts included; `shortAmt` is gone. Chart
   margins follow the longest amount (`orAxisWidth`).
 - **Business report contents bar** (owner, 2026-12-19) scrolls away with the page; it is no longer sticky.
@@ -1155,7 +1151,7 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   apart with their own totals (`businesses[].branches[]`), never one mixed figure. Figures come from the ledger like the app (ar/ap balances, revenue − returns −
   cogs + other − expenses). A new tool must extend PosTool and call `$pos->need(...)`. Retail Plus history is not on the site.
   Setup steps: server/HOSTINGER.md. Tests: tests/Feature/HostedSyncTest.php.
-- **Counter Today page = only today** (owner, 2026-12-23, later the same day): no date search and no Period report there, one button "Today's report PDF". **Period report** is a button on the dashboard's
+- **Counter Today page** (owner, 2026-12-24): shows only today; two buttons, **Period** (any day or dates of the shop's own entries, `counterReportModal`: PDF, Excel, print) and "Today's report PDF". **Period report** is also a button on the dashboard's
   Day-end: the same pop-up (`counterReportModal`), there with a Branch list and every branch's entries (ipc `db:periodBooks`, no cost; `counterPeriod(from, to, books)`).
 - **The ledger template is on every paper of both businesses**: `docPrintPage` + `rpformat.reportPage` (day report, period report, day summary, vaccination card) and the Pets Medic A4 invoice too. Only the OPD prescription keeps
   the clinic's pad.
@@ -1164,8 +1160,9 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   `branches.placeName(db, business)` / `placeName()` (core.js) = what this PC is called on that business's pages: **never show `meta.branch` directly**. `visibleDir(business)` = every branch of the business (Owner report, Branches & group);
   `pageDir(business)` = only the locked clinic (Day book, customers, ledgers, balances, bank receipts). A new report passes the business to one of the two. `viewSources` leaves the other business's books out and renames this PC.
   "Needs you today" (`alerts(db, {business})`) and the drawer count in the Day book are per business too. The user form asks "Access to" (The Pets Medic / Khosa Traders / both) before the role.
-- **Product Excel** (owner, 2026-12-23): code, name, category, unit, opening_stock, purchase_price, sale_price, low_alert, expiry_req + own fields. No urdu_name, trade_price, is_service, business. Rows are for the business on screen;
+- **Product Excel** (owner, 2026-12-23): code, name, category, supplier (2026-12-24), unit, opening_stock, purchase_price, sale_price, low_alert, expiry_req + own fields. No urdu_name, trade_price, is_service, business. Rows are for the business on screen;
   a code of the other business is left out with a warning. Old files (cost, trade_price…) still load; a missing column keeps what the product has.
+  **Supplier** = schema **v23** `products.supplier`, a name spelled as the account (renaming the account renames it; no account = kept with a warning); also on the form, list, filter and price sheet, not sent to the counter. The template fills it in when an item was only ever bought from one supplier.
 - **Units** (owner, 2026-12-23; `src/units.js`): PCS, KG, GRAM, BOX, PACKET, BAG, BOTTLE, VIAL, STRIP, TABLET, LTR, ML, DOZEN, or an own one. Only KG is sold by weight. `UNITS.say(qty, unit)` = "5 pieces", "12.5 kg".
   Sales by item has ONE row per item with the quantity in words ("5 pieces + 2 kg" if its unit was changed).
 - **Pets Medic categories** (owner, 2026-12-23): all 73 products were "Pets"; now Food, Treats, Litter, Accessories, Vaccines, Medicines, Services (RX, bath, cutting, surgery, test, rent) and Old recovery
@@ -1174,13 +1171,75 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
   "Save without delivery". Address and phone come from the customer's account and are only shown; what is missing there is named beside Note ("Note (address and phone number)"). The invoice and the delivery are saved in one transaction (`post sale` with `delivery`). Schema **v20** `deliveries` + `delivery_events` (packed / delivered / cancelled, each with its own time; locked; no money):
   `src/db/deliveries.js`. The delivery boy may also press Cancel (reason required; the invoice stays, the admin is told and can send it again). Packing = sent → Packed, delivery = Packed → Delivered. A reversed invoice cancels its delivery by itself. Delivery boys are web accounts with the role **Delivery boy** (permission `delivery.work` ALONE, else the account
   is not offered; `GET /pos/riders`): `authInfo.rider` opens `rider.js` and nothing else; `db:state` is refused for them. The page asks every 5 s (sound, vibration, notification); the admin every 6 s (`startDeliveryNews`: message on the page
-  and a browser notification). Settings → **Delivery status** (Khosa Traders): list, times, averages per delivery boy, Change boy, Cancel, Send again, Excel. Browsers allow notifications only on this PC or an https address, and a phone
+  and a browser notification). **Owner report → Deliveries** (Khosa Traders): list, times, averages per delivery boy, Change boy, Cancel, Send again, Excel. Browsers allow notifications only on this PC or an https address, and a phone
   gets none while the page is closed (that needs Web Push over https). The same list is **Owner report → Deliveries** (tab, `deliveryCard`; Khosa Traders only, `admin.ownerreport` may read it): quick periods or own dates, status boxes, delivery boy, Find, goods given; **Ledger / Print / PDF / Excel** = the deliveries shown, from date to date, on the ledger template (`deliveryLedgerDoc`); a customer's name opens that customer's own ledger for the same dates;
   it refreshes by itself every 8 s. A past day shows only its own deliveries; today also the older open ones. Tests `test/deliveries.test.js`, `test/web.test.js`, `PosAccessTest`.
 - **Sales & insights tabs are Sales, Customers, Suppliers** (owner, 2026-12-23; Suppliers was "Money owed"): Suppliers = `reportPages.ageing` for suppliers only (Add supplier, balances on any date, Ledger on every row, every ledger in one file). Total days = days since the oldest unpaid bill. Rows of both lists end with Ledger, and Message for a customer who owes. List and ledgers, Supplier payment plan and Bank receipts have no button there any more (`REPORT_OFF_MENU`, owner-reports.js); the code stays, and List and ledgers still opens from Customers & suppliers. **Customers tab** with nobody chosen = the same balances (`agBar` + `agRun`: any date, Excel, PDF, every statement) and Add customer, both businesses; a name opens that customer's page, where From / To show.
 - **Foot of every ledger, report and invoice page** (owner, 2026-12-23): left the printed time (with page x of y on report PDFs), middle "**Copyright © <year>** All rights reserved.", right the business (`footHtml` in rpformat.js, `pdfFinish` in reportpdf.js).
 - **Tick boxes in the customer list** (owner, 2026-12-23): on the Customers tab the list that opens under "Customer" has a tick box per name (`makeSearchable(sel, ticks)`; the table has none). A click on the name opens that customer; ticked ones (`agPicked`) are the only rows below, with one Print / PDF / Excel of their ledgers up to the day shown (`agPickedBar`, `agSavePicked`).
 - **Stock report columns** (owner, 2026-12-23): Came in, Went out, Should be left, In stock now, Worth (Rs); no Adj column: a stock correction counts as came in (found) or went out (damaged, missing).
+- **One drop-down on top of every admin report** (owner, 2026-12-24; `owner-scope.js`; replaces the separate Branch lists of the Owner report, Day book, Day-end, Returns, Expenses by month):
+  All businesses | Khosa Traders | The Pets Medic (all branches) | each clinic; only what the login may see. The choice stays from page to page. `bizF` = the business of the page, `""` = all
+  (reports only); `viewBiz` = the last real business, used by pages about one business (products, stock in / out / count, customers & suppliers, settings, collections); `scopeBranch` = the clinic. `followsScope()` lists the pages.
+  "All businesses" is never one mixed figure: side by side with a "Together" column (`sideBySide`), or a Business column (`eachBusiness`, `scopeBalances`); files that carry a letterhead are made per business (`withBusiness`).
+  Every report handler takes `scope: {branch}` (`...scopeArg()` on the screen, `scopeBooks(o)` / `scopeDir(o)` in ipc.js). `src/db/scopebooks.js` joins the chosen branches into read-only books in memory: another
+  branch's ids are + 1,000,000,000 x its place (`scopeOwnId`, `scopeSrcOf`, `ownId` in docnumbers.js), one product per business + unit + code, customers stay per branch. Such pages show `appData` = the joined snapshot
+  (`db:scopeState`); `ownData` = this PC's own, `withOwn(fn)` runs on it. Nothing can be posted or reversed from joined books. A new report must send `scopeArg()` and work with `bizF === ""`. Test `test/scopebooks.test.js`.
+- **No business switch in the left menu** (owner, 2026-12-24; replaces every older note about "the switch" there): the "Show" list at the top (`scopeSelect`) is the only place to change business or branch; `setMode(b)` is what links and
+  alerts call. The logo, name and colour at the top left say which business is shown.
+- **Look-only owner login** (owner, 2026-12-24; web accounts): role "Owner (view only)", business `both` in Laravel (`PosAccess::BOTH`; only an Admin makes or gives one): both businesses, every branch, all admin pages with figures, salaries
+  included; no counter, settings, users or WhatsApp. The server lets it run only the actions in `LOOK` (access.js), so **a new action that only reads belongs in `LOOK`; never one that saves**. The screens hide the buttons (`viewOnly()`,
+  `styles/viewonly.css`: add a new changing button there); Stock shows only its Reports. It opens on All businesses. Tests `test/access.test.js`, PosAccessTest.
+- **Day-end is only under Day book** (owner, 2026-12-24; the tab in Owner report is gone, also on the online head office, whose Day book now has "Day-end"). Its branch table's "Total sales" is the sales, as in the line above it (it used to take the expenses off).
+- **Stock = Products, Stock in, Stock out, Count, Reports** (owner, 2026-12-24; replaces "one tab per job" of 2026-12-15): Stock in = What came in / Add a purchase / From the cashier; Stock out = What went out
+  (sold, sent to branches, damaged, back to supplier, count less) / Send to a branch (Pets Medic only) / Return to a supplier / Damaged, expired or lost; Count = Count the shelf / Differences found. The cashier's Stock tab = In stock,
+  Stock in, Stock out (permission `counter.stock`), no cost. Every list, the Stock report and the In / out log come from one function, `stockMoves(business)` in `stock-moves.js` (from the snapshot); a new kind of stock entry goes there AND in
+  `ownerchecks.js`. A count writes "(counted N)" in its note; that is how the difference is known.
+- **Owner report: "What an owner should check" and "Stock"** (owner, 2026-12-24): `src/db/ownerchecks.js` answers about 26 plain questions per business (profit, cash, stock, prices, customers, suppliers, entries) with Act now / Have a look /
+  Fine / Not known and the entries behind each; `rep.checks[business]`, drawn by `owner-checks.js`, also in Excel and PDF. One set per business, never one figure for both. A question that cannot be answered says "Not known", never "Fine".
+  Test `test/ownerchecks.test.js`.
+- **Cashier's Stock in** (owner, 2026-12-24; replaces the "New stock arrived" pop-up): the form is on Stock → Stock in itself, both businesses: search the item, write how much came in the item's own unit, save (`rcvFormHtml`,
+  `rcvDraft` in counter-stock.js; "+ Stock in" beside every item of the list). A KG item is written as bags of so many kg (schema **v21** `stock_receipt_lines.packs` / `pack_size`, `qty` = the total). It goes into stock at once (see "Stock in does not wait" below). Refused in receiving.js: part of a piece (`UNITS.whole`), the same bill number again. The owner is warned (`rcvWarnings`): written twice, already bought, no bill or photo, not what was ordered. The cashier has no stock-out form.
+  Below the form: **Stock entries** (`stock-entries.js`; owner, 2026-12-24, replaces "Written down here" + "What came in" there): deliveries, purchases and stock from a branch in one searchable list, never returns or counts; each opens its **Bill of entry** (print, PDF, photo of the supplier's bill).
+  Supplier, bill number, note and photo are optional; a supplier not on the list is typed (schema **v22** `stock_receipts.supplier_name`), the owner picks the account when approving.
+  Every day and period report has the stock part: `src/db/stockbook.js` + `stocklist.js` (`loadStock`, `stockHtml`, `stockSheet`, `stockPdf`): what the cashier added (by whom, added / taken out) and what changed the stock without a sale. Owner checks `delivered` and `mixedunits`
+  (items counted in pieces that are sold loose and as full bags: at The Pets Medic nearly all food; its prices are per kg).
+- **Find sales** (owner, 2026-12-24; `owner-findsales.js`, Sales & insights → Sales): one search for an item, supplier, company, category or customer → how much was sold between two dates, by item / customer / month / bill, bought and left; also in the top search (Ctrl+K). A supplier's sales = sales of the items
+  that name them as supplier or were ever bought from them; an item with several suppliers counts under each and the page says so; neither = "Supplier not known".
+- **No Stock out at the counter** (owner, 2026-12-24): it is in the dashboard, Stock management → Stock out.
+- **Phones** (owner, 2026-12-24: "all the features should also work on a phone"; salesmen open customer statements in the market): every counter and admin screen was opened at 390 px, both businesses, nothing cut off. Sale screen: a bar at the
+  foot (`#billbar`, `drawBillBar`) shows items and total and goes to the bill. Boxes have 16px text below 900px (an iPhone zooms the page on smaller text). The app puts the cursor in a search box with `focusBox(el)`, never `el.focus()`: on a
+  touch screen that opens the keyboard. A salesman = a web account whose role has only `counter.accounts` (statements, PDF, Excel; it can also receive payments).
+  Below 600px a date box never cuts the year, a name takes the whole width, nothing is smaller than 11.5px, the price sheet is cards. `beforeinstallprompt` + `public/pos-auth/app.webmanifest` + My account → **App icon** (`installApp`, auth.js) put
+  the app on a phone or desktop with its own icon (web version); the icon opens `/` on the address it was added from, so add it again after moving to the online address.
+- **One place per question** (owner, 2026-12-24, after an audit of repeats; replaces every older note that says such a page or its code stays): removed the pages By company (Find sales → Companies),
+  Settings → Delivery status (Owner report → Deliveries, needs `admin.ownerreport`), the products month summary on Branches & group (it is in Insights), and the unreachable code of the old Home page (`ownerPages.Dashboard`), Vouchers
+  (counter and admin, with the journal form), Bank receipts and Supplier payment plan (`src/payplan.js`). The books are untouched: old vouchers still post, show in Day book and reverse through `db:reverse` (no button; there were none in the books),
+  and `db:bankReceipts` / `db:compare` still answer. Before adding a page, check that no page already answers the question.
+- **One stock worth** (owner, 2026-12-24): a product's worth = `stockValue` in the snapshot (state.js: Σ qty_delta × cost of its stock moves), so the Stock report, Insights, Slow stock, Owner report, Stock value, balance sheet and the
+  Claude tool all show the same figure. **Never quantity × `avgCost`** for what stock is worth: once an item has been below zero that gives another number. `avgCost` is only the cost of the next piece. Test in `test/ownerchecks.test.js`.
+- **No suggested items on the sale screen** (owner, 2026-12-24, both businesses; replaces the High runners / Recently sold tiles of 2026-12-23): the space under the product search stays blank until something is typed (`drawRes`, `fitBlank`).
+- **Stock in does not wait for the owner** (owner, 2026-12-24; replaces every older note about approving deliveries): what the cashier writes down goes into stock at once (`recordReceived` in transactions.js: Dr inventory / Cr
+  `stock_received` at the last known cost; "Goods received, bill not entered" on the balance sheet, a liability). The owner is told (menu badge "+1", Needs you today, Stock in → **Added by the cashier**, which keeps the record) and enters the
+  purchase price: `clearReceived` takes that entry out and `recordPurchase` takes its place in one transaction; what was sold in between puts the price difference in COGS. Or takes it out again with a reason. Status values are unchanged:
+  pending = in stock, price missing · approved = price entered · rejected = taken out. Old waiting deliveries go into stock at the next start (`receiving.stockWaiting`). Stock lists show the delivery on its day and the purchase only for what the owner
+  changed (`stockMoves`, stockbook.js). A closed day refuses stock in like any other entry. Test `test/stockreceipt.test.js`.
+- **Shower markup** (owner, 2026-12-24; The Pets Medic only): schema **v24** `products.is_shower` (product form → Type = Shower; also a service, so no stock); sold on the normal Sale screen, no button of its own. Settings → Shop has three
+  markups: Sales (suggested price), OPD, **Shower** (`ui.showerMarkup`, default 25). `src/db/shower.js`: shower profit = that share of the PRICE (Rs 1,000 at 25% = Rs 250), after returns and bill discounts; a name ticked on this PC counts for every branch.
+  Shown in Owner report → The Pets Medic → Showers, and in Excel / PDF. It is a worked-out figure: ledger, net profit and balance sheet stay as entered, and the counter never gets the percentage. Test `test/shower.test.js`.
+- **Delivery notifications on phones** (owner, 2026-12-24; web version, `src/web/push.js`): the delivery boy hears of a new or cancelled delivery, the person who sent it hears packed / delivered / cancelled, also while the app is closed. The browsers' own
+  Web Push (free, no package): encrypted for that phone, sent after the entry is saved, never waited for (no internet = tried again for about 12 minutes; the page shows the news anyway). Shop key and phones are in `<data>/push.json`, never in the books or git. Turned on per phone
+  (button on the delivery page, in the "who delivers it" pop-up, My account); signing out or changing the account stops that phone. A phone needs the https address; an iPhone also the app icon. On screen a cashier is told of their own orders only
+  (`deliveryNews`), the owner's side of all. Test `test/push.test.js` (no message leaves the PC in tests).
+- **What a screen works as** (owner, 2026-12-24; replaces every older note about changing this PC's branch, the clinic list of The Pets Medic and "Use this PC's counter"): Settings → This PC has ONE list
+  with the four places (Khosa Traders, Satellite Town, Queens Road, Bhalwal), changed with the owner code only. The choice belongs to the SCREEN (web: cookie `pmscreen_<port>`; desktop app: 'desktop') and is
+  kept in `screens.json` beside the books (`src/db/screens.js`, `db:setScreenPlace`, permission `admin.pcbranch`): **no row of the books changes and no other screen does**. `current_branch_id`, `counter_business`,
+  `pm_branch` in the settings stay what the PC itself is (set once by Save & lock on a new PC).
+  - Posting: `ctx(payload)` in ipc.js gives an entry the branch of its business (`branchOf`): pass it the payload. A return or reversal goes to the branch of the entry it corrects. On this Khosa Traders PC the clinic in `pm_branch` (Satellite Town)
+    keeps branch 4 numbers (`-B4-`), so they never clash with that clinic's own PC; Queens Road and Bhalwal use their own (`-B2-`, `-B3-`).
+  - Reading: `books()` shows The Pets Medic's entries of the screen's clinic only; the other clinics' entries in the same database are extra sources (`kept`, `exported_at` null) in `branches.withSources`, so every report has the
+    same totals whichever place the screen is on. Never read `current_branch_id` / `counter_business` from `db` in ipc.js: use `place()` or `books()`.
+  - Known limit: a branch FILE or online copy of a PC that entered for several clinics is still read as one clinic elsewhere. Test `test/screens.test.js`.
 - Two renderer files must not have a function of the same name (all are global; the later file wins without an error).
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test
   without Electron: `npm run ui-test` (headless Edge over CDP against `test/ui-serve.js`).
@@ -1217,9 +1276,9 @@ refused in `src/main/ipc.js` without the PIN. Excel/PDF libs load from `node_mod
 
 ## Reports (owner mode)
 
-Day-end, Day book, Cash book, Vouchers, Exceptions · Owner report (any period, click-through) · Insights & forecast, Sales, Sales by company (KT),
+Day-end, Day book, Cash book, Exceptions · Owner report (any period, click-through) · Insights & forecast, Find sales, Sales,
 OPD/service (PM) · P&L, Balance sheet, Monthly trend, Monthly T.P.M (PM) · Who owes / we owe,
-Bank receipts · All branches (own page) · Stock (with low-stock + expiry alerts).
+All branches (own page) · Stock (with low-stock + expiry alerts).
 
 ## Coding conventions
 

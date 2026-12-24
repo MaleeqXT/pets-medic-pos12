@@ -1,9 +1,8 @@
 "use strict";
-/* Owner side: the sidebar screens table (O), Home page, attention list and month pace. */
+/* Owner side: the admin pages table, data health and "Needs you today". */
 
 let oTab = "OwnerReport";
 const OTABS = [
-  "Dashboard",
   "Reports",
   "OwnerReport",
   "DayBook",
@@ -29,81 +28,8 @@ const ownerPages = {};
 const bizRows = (list) => list.filter(inBiz);
 const custName = (id) => party(id)?.name || "Walk-in";
 
-ownerPages.Dashboard = async (v) => {
-  const seq = renderSeq,
-    t = today();
-  const [a, day, pace, alertList] = await Promise.all([
-    loadAccounts(),
-    loadAccounts(t, t),
-    monthPaceCard(),
-    alertsCard(),
-  ]);
-  if (seq !== renderSeq) return; // the owner moved to another page while this loaded
-  const dayTotal = (d) =>
-    bizRows(appData.sales)
-      .filter((s) => s.date === d)
-      .reduce((x, s) => x + saleRev(s), 0) +
-    bizRows(appData.opd)
-      .filter((o) => o.date === d)
-      .reduce((x, o) => x + opdTotal(o), 0);
-  const retail = bizRows(appData.sales)
-      .filter((s) => s.date === t)
-      .reduce((x, s) => x + saleRev(s), 0),
-    opd = bizRows(appData.opd)
-      .filter((o) => o.date === t)
-      .reduce((x, o) => x + opdTotal(o), 0);
-  const stockP = bizRows(appData.products).filter((p) => !p.isService && p.active);
-  const low = stockP.filter((p) => p.qty > 0 && p.qty <= lowOf(p)).length,
-    zero = stockP.filter((p) => p.qty <= 0).length,
-    needs = stockP.filter((p) => !p.counted).length;
-  const days = [6, 5, 4, 3, 2, 1, 0].map((n) => addDays(t, -n)),
-    per = days.map((d) => Math.max(0, dayTotal(d))),
-    max = Math.max(1, ...per);
-  const dayName = (d) =>
-    new Date(d + "T00:00:00").toLocaleDateString("en-GB", { weekday: "short" });
-  v.appendChild(
-    makeElement(`<div>
-        <div class="kpis4">
-          <div class="kp"><span class="l">Sales today</span><span class="v">${money(retail + opd)}</span><span class="s">${isKT() ? `${bizRows(appData.sales).filter((s) => s.date === t).length} bills` : `Shop ${formatNumber(retail)} · OPD ${formatNumber(opd)}`}</span>
-          </div>
-          <div class="kp"><span class="l">Profit today</span><span class="v ${day.netProfit < 0 ? "neg" : ""}">${money(day.netProfit)}</span><span class="s">${formatNumber(day.grossProfit)} before expenses</span>
-          </div>
-          <div class="kp"><span class="l">Customers owe us</span><span class="v">${money(a.ar)}</span><span class="s">receivables</span>
-          </div>
-          <div class="kp"><span class="l">We owe suppliers</span><span class="v">${money(a.ap)}</span><span class="s">payables</span>
-          </div>
-        </div>
-        <div class="kpis-mini"><span>Cash & wallets <b>${money(a.cash)}</b></span><span>Stock value <b>${money(a.inv)}</b></span>
-      ${Math.abs(a.difference) >= 1 ? `<span class="chip danger">Books off by ${formatNumber(a.difference)}</span>` : `<span class="chip ok">Books balance ${icon("check-lg")}</span>`}${needs ? `<span class="chip warn">${needs} not counted yet</span>` : ""}${low ? `<span class="chip warn">${low} low</span>` : ""}${zero ? `<span class="chip danger">${zero} out of stock</span>` : ""}
-        </div>
-      </div>`),
-  );
-  const row = makeElement(`<div class="dash2"></div>`);
-  row.appendChild(alertList);
-  row.appendChild(
-    makeElement(`<div class="card">
-        <h3>Sales, last 7 days</h3>
-        <div class="bars" role="img" aria-label="Sales for each of the last 7 days">${days
-          .map(
-            (
-              d,
-              i,
-            ) => `<div class="bar" title="${escapeHtml(formatDate(d))}: ${money(per[i])}"><b class="bv">${formatNumber(per[i])}</b><i class="${i === 6 ? "now" : ""}" style="height:${Math.round((per[i] / max) * 78)}%"></i><span>${dayName(d)}</span>
-      </div>`,
-          )
-          .join("")}</div>
-        <h3 style="margin-top:16px">Quick actions</h3>
-        <div class="qa"><button class="btn sec" onclick="oTab='Stock';skTab='in';render()">Stock-in</button><button class="btn sec" onclick="oTab='Parties';render()">Pay a supplier</button><button class="btn sec" onclick="oTab='Products';render()">New product</button><button class="btn sec" onclick="backup()">Backup now</button><button class="btn sec" onclick="oTab='Reports';rTab='dayend';render()">Day-end</button>
-        </div>
-      </div>`),
-  );
-  v.appendChild(row);
-  v.appendChild(makeElement(insightStrip(30, "month", 5)));
-  v.appendChild(pace);
-};
-
 /* ---- Data health (master data to tidy before the numbers can be trusted). Shown in
-   Reports → Exceptions; the Dashboard has one alert that opens it (owner's tidy-up 2026-12-06). ---- */
+   Day book → Exceptions; "Needs you today" has one line that opens it (owner's tidy-up 2026-12-06). ---- */
 const DH_OPEN = {
   no_cost: ["Stock", "Enter stock with its cost"],
   no_price: ["Products", "Set a price"],
@@ -151,75 +77,12 @@ async function dataHealthCard() {
     </div>`);
 }
 
-// Dashboard: this month so far against the same days of last month, so the comparison is fair mid-month.
-async function monthPaceCard() {
-  const t = today(),
-    cur = t.slice(0, 7),
-    prev = shiftMonth(cur, -1);
-  const sameDay = `${prev}-${String(Math.min(+t.slice(8), +monthEnd(prev).slice(8))).padStart(2, "0")}`;
-  const res = await call(
-    "compare",
-    [
-      { from: `${prev}-01`, to: sameDay },
-      { from: `${cur}-01`, to: t },
-    ],
-    bizF || undefined,
-  );
-  if (!res) return makeElement("<div></div>");
-  const [A, B] = res;
-  const cell = (label, k, goodUp = true) => {
-    const d = (B[k] || 0) - (A[k] || 0),
-      cls = !d ? "" : d > 0 === goodUp ? "pos" : "neg";
-    return `<div class="kpi">
-        <div class="l">${label}</div>
-        <div class="v s">${money(B[k] || 0)}</div>
-        <div class="${cls} u-fs11">${d > 0 ? "▲" : d < 0 ? "▼" : ""} ${percentChange(B[k] || 0, A[k] || 0)} vs ${money(A[k] || 0)}</div>
-      </div>`;
-  };
-  return makeElement(`<div class="card">
-      <div class="sb">
-        <h3>This month so far vs ${escapeHtml(prev)} (1st to ${escapeHtml(sameDay.slice(8))})</h3><button class="btn sm sec" onclick="openOwnerPage('Reports','sales')">Insights &amp; forecast ${icon("arrow-right")}</button>
-      </div>
-      <div class="kpi-row">${cell("Sales", "sales")}${cell("OPD", "opd")}${cell("Gross profit", "grossProfit")}${cell("Expenses", "expenses", false)}${cell("Net profit", "netProfit")}${cell("Recovered", "recovered")}</div>
-    </div>`);
-}
-
-/* ---- Dashboard: what needs the owner's attention ---- */
-async function alertsCard() {
-  const list = await call("alerts", bizF || undefined);
-  if (!list) return makeElement("<div></div>");
-  window.__alertCount = list.length;
-  const nb = document.getElementById("nbHome");
-  if (nb) {
-    nb.textContent = list.length || "";
-    nb.hidden = !list.length;
-  }
-  if (!list.length)
-    return makeElement(
-      `<div class="card">
-          <h3>Needs your attention</h3><span class="chip ok">${icon("check-lg")} Nothing needs attention</span>
-        </div>`,
-    );
-  window.__alertOpen = list.map((a) => a.open);
-  return makeElement(`<div class="card">
-      <h3>Needs your attention (${list.length})</h3>
-    ${list
-      .map(
-        (a, i) => `<div class="alrow"><span class="dot ${a.level}"></span>
-        <div style="flex:1;min-width:0"><b>${escapeHtml(a.title)}</b>
-          <div class="muted" style="font-size:12.5px">${escapeHtml(a.detail)}</div>
-        </div><button class="btn sm sec" onclick="openAlert(${i})">Open</button>
-      </div>`,
-      )
-      .join("")}
-    </div>`);
-}
 async function openAlert(i) {
   const o = window.__alertOpen[i] || {};
   if (o.business && o.business !== bizF) setMode(o.business); // e.g. a Khosa Traders alert
   oTab = o.tab || "DayBook";
   if (OMOVED[oTab]) OMOVED[oTab](); // a page that now lives inside another one
-  if (o.report && ["dayend", "vouchers", "exc"].includes(o.report)) {
+  if (o.report && ["dayend", "exc"].includes(o.report)) {
     oTab = "DayBook"; // the daily checks are views of Day book now
     dbView = o.report;
   } else if (o.report) rTab = o.report;
@@ -238,40 +101,47 @@ async function needsToday() {
   const seq = renderSeq;
   const [list, al] = await Promise.all([
     call("alerts", bizF || undefined),
-    window.db.accountAlerts(bizF).then((r) => (r.ok ? r.data : null)),
+    Promise.all(
+      (bizF ? [bizF] : BOTH).map((b) =>
+        window.db
+          .accountAlerts(b)
+          .then((r) => (r.ok && r.data ? { ...r.data, business: b } : null)),
+      ),
+    ),
   ]);
   const box = document.getElementById("ntd");
   if (seq !== renderSeq || !box || !list) return;
   const rows = list.map((a) => ({ ...a }));
   // collections: only what is due today, and what waits for the owner (not the whole alert list)
-  const C = al && al.collections;
-  if (C && C.counts.today) {
-    const broken = C.today.filter((t) => t.why === "broken").length;
-    rows.push({
-      level: broken ? "danger" : "warn",
-      title: `${C.counts.today} collection call(s) due today in ${bizName(bizF)}`,
-      detail: `${broken ? `${broken} broken promise(s). ` : ""}Promises due and call-backs: ${C.today
-        .slice(0, 3)
-        .map((r) => r.name)
-        .join(", ")}${C.today.length > 3 ? "…" : ""}`,
-      open: { tab: "Alerts" },
-    });
+  for (const one of al) {
+    const C = one?.collections;
+    if (C && C.counts.today) {
+      const broken = C.today.filter((t) => t.why === "broken").length;
+      rows.push({
+        level: broken ? "danger" : "warn",
+        title: `${C.counts.today} collection call(s) due today in ${bizName(one.business)}`,
+        detail: `${broken ? `${broken} broken promise(s). ` : ""}Promises due and call-backs: ${C.today
+          .slice(0, 3)
+          .map((r) => r.name)
+          .join(", ")}${C.today.length > 3 ? "…" : ""}`,
+        open: { tab: "Alerts", business: one.business },
+      });
+    }
+    const mine = C ? C.cleanup.filter((r) => r.why === "ask_owner") : [];
+    if (mine.length)
+      rows.push({
+        level: "warn",
+        title: `${mine.length} account(s) wait for your decision`,
+        detail: `Noted "Owner to decide" after a call: ${mine
+          .slice(0, 3)
+          .map((r) => `${r.name} (${formatNumber(r.balance)})`)
+          .join(", ")}. See Collections → Clean-up.`,
+        open: { tab: "Alerts", business: one.business },
+      });
   }
-  const mine = C ? C.cleanup.filter((r) => r.why === "ask_owner") : [];
-  if (mine.length)
-    rows.push({
-      level: "warn",
-      title: `${mine.length} account(s) wait for your decision`,
-      detail: `Noted "Owner to decide" after a call: ${mine
-        .slice(0, 3)
-        .map((r) => `${r.name} (${formatNumber(r.balance)})`)
-        .join(", ")}. See Collections → Clean-up.`,
-      open: { tab: "Alerts" },
-    });
   const rank = { danger: 0, warn: 1, info: 2 };
   rows.sort((a, b) => (rank[a.level] ?? 3) - (rank[b.level] ?? 3));
   window.__alertOpen = rows.map((a) => a.open);
-  window.__alertCount = rows.length;
   if (!rows.length) {
     box.innerHTML = `<div class="ntd ok"><b>${icon("check-circle-fill")} Nothing needs you today</b></div>`;
     return;

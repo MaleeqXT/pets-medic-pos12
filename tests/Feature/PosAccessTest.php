@@ -40,7 +40,7 @@ class PosAccessTest extends TestCase
         // A blank password keeps the old one; the username and role can change.
         $this->putJson("/pos/users/{$id}", ['name' => 'Imran Khan', 'username' => 'imran', 'password' => '', 'role' => $this->roleId('Manager')])
             ->assertOk()->assertJsonPath('role', 'Manager');
-        $this->getJson('/pos/access')->assertOk()->assertJsonCount(2, 'users')->assertJsonCount(6, 'roles');
+        $this->getJson('/pos/access')->assertOk()->assertJsonCount(2, 'users')->assertJsonCount(7, 'roles');
         $this->postJson('/logout')->assertNoContent();
         $this->postJson('/login', ['username' => 'imran', 'password' => 'till-two-9'])->assertOk();
         $this->postJson('/logout')->assertNoContent();
@@ -249,6 +249,31 @@ class PosAccessTest extends TestCase
         $till->fresh()->update(['password' => 'reset-by-admin']);
         $this->app['auth']->forgetGuards();
         $this->getJson('/pos/session')->assertUnauthorized();
+    }
+
+    public function test_the_look_only_owner_sees_both_businesses_and_only_an_admin_gives_that_role(): void
+    {
+        $name = 'Owner (view only)';
+        $owner = $this->account('khan', $name);
+        $this->actingAs($owner)->getJson('/pos/session')->assertOk()
+            ->assertJson(['business' => null, 'viewOnly' => true, 'branches' => ['*'], 'permissions' => PosAccess::viewOnlyNames()]);
+        foreach (['/pos/access', '/pos/riders'] as $page) {
+            $this->getJson($page)->assertForbidden();
+        }
+        $this->actingAs($this->account('till', 'Cashier'))->getJson('/pos/session')->assertJson(['viewOnly' => false]);
+
+        // a manager of one business who may add users cannot give it, and does not see it
+        $chief = User::factory()->create()->assignRole($this->role('Chief', ['users.view', 'users.create', 'roles.manage', ...PosAccess::viewOnlyNames()]));
+        $this->actingAs($chief)->postJson('/pos/users', ['name' => 'X', 'username' => 'xxx', 'password' => 'password', 'role' => $this->roleId($name)])->assertUnprocessable();
+        $this->postJson('/pos/roles', ['name' => 'Look', 'business' => 'both', 'permissions' => ['admin.sales']])->assertUnprocessable();
+        $this->getJson('/pos/access')->assertOk()->assertJsonMissing(['name' => $name]);
+
+        // an Admin can; such a role never gets anything that changes the books or the users
+        $this->actingAs($this->account('boss', PosAccess::ADMIN));
+        $this->postJson('/pos/roles', ['name' => 'Look', 'business' => 'both', 'permissions' => ['admin.sales', 'counter.sale']])->assertUnprocessable();
+        $this->postJson('/pos/roles', ['name' => 'Look', 'business' => 'both', 'permissions' => ['admin.sales']])->assertCreated()->assertJson(['business' => 'both', 'branches' => ['*']]);
+        Role::findByName($name, 'web')->givePermissionTo('users.delete', 'counter.sale');
+        $this->assertSame(PosAccess::viewOnlyNames(), $owner->fresh()->posPermissions());
     }
 
     public function test_the_delivery_boys_an_invoice_can_be_sent_to(): void

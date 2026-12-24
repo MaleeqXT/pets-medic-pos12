@@ -258,3 +258,34 @@ test('the short product template: purchase_price, one business, missing columns 
   assert.deepEqual([b.unit, b.cost, b.business], ['BOX', 50, 'pets_medic']);
   db.close();
 });
+
+test('the supplier column: spelled as the account, kept when a file or a save leaves it out', () => {
+  const { openDatabase } = require('../src/db/connection');
+  const master = require('../src/db/master');
+  const db = openDatabase(':memory:');
+  const ctx = { branch_id: 1, user_id: 1, datetime: '2026-12-01 10:00:00' };
+  const party = { type: 'supplier', business: 'khosa_traders' };
+  const id = master.saveParty(db, ctx, { ...party, name: 'HIVET INTERNATIONAL' });
+  const load = (rows) => master.importProducts(db, ctx, rows, { defaultBusiness: 'khosa_traders' });
+  const supplier = (code) =>
+    db.prepare('SELECT supplier FROM products WHERE code = ?').pluck().get(code);
+  const r = load([
+    { code: 'V1', name: 'Vaccine 1', unit: 'VIAL', supplier: ' hivet international ' },
+    { code: 'V2', name: 'Vaccine 2', unit: 'VIAL', supplier: 'New Seller' },
+    { code: 'V3', name: 'Vaccine 3', unit: 'VIAL', supplier: 'new seller' },
+  ]);
+  assert.equal(supplier('V1'), 'HIVET INTERNATIONAL');
+  assert.equal(r.warnings.filter((w) => /no account yet/.test(w.msg)).length, 1, 'told once');
+  assert.equal(r.left, 0);
+  load([{ code: 'V1', name: 'Vaccine 1', unit: 'VIAL', sale_price: 5 }]);
+  assert.equal(supplier('V1'), 'HIVET INTERNATIONAL', 'an old file has no supplier column');
+  load([{ code: 'V2', name: 'Vaccine 2', unit: 'VIAL', supplier: '' }]);
+  assert.equal(supplier('V2'), null, 'an empty cell takes it off');
+  // a renamed supplier: the products follow, and it is in the change log
+  master.saveParty(db, ctx, { ...party, id, name: 'Hivet Intl' });
+  assert.equal(supplier('V1'), 'Hivet Intl');
+  assert.ok(
+    master.productChanges(db).some((c) => c.field === 'supplier' && c.new_value === 'Hivet Intl'),
+  );
+  db.close();
+});

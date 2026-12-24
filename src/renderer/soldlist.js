@@ -15,16 +15,23 @@ function soldRows(lines) {
   // the category set on this PC counts, so the owner sets it once for every branch's sales
   const own = new Map(
     (appData?.products || [])
-      .filter((p) => p.business === shownBusiness() && p.category)
-      .map((p) => [p.name.trim().toUpperCase(), p.category]),
+      .filter((p) => p.category && (mode === "office" ? inBiz(p) : p.business === shownBusiness()))
+      .map((p) => [p.business + "|" + p.name.trim().toUpperCase(), p.category]),
   );
   for (const l of lines) {
     const unit = l.unit === "SERVICE" ? l.unit : UNITS.normUnit(l.unit),
+      // all businesses: the same name in both stays two items
       key =
-        (l.unit === "SERVICE" ? "service|" : "") + l.name.trim().replace(/\s+/g, " ").toUpperCase(),
+        (l.business ? l.business + "|" : "") +
+        (l.unit === "SERVICE" ? "service|" : "") +
+        l.name.trim().replace(/\s+/g, " ").toUpperCase(),
       x = by.get(key) || { name: l.name.trim(), units: {}, returned: 0, amount: 0, at: [] };
     x.category ||=
-      (l.unit === "SERVICE" ? "" : own.get(l.name.trim().toUpperCase())) || l.category || "";
+      (l.unit === "SERVICE"
+        ? ""
+        : own.get((l.business || shownBusiness()) + "|" + l.name.trim().toUpperCase())) ||
+      l.category ||
+      "";
     x.units[unit] = (x.units[unit] || 0) + l.qty;
     x.returned += l.returned || 0;
     x.amount += l.amount;
@@ -184,7 +191,7 @@ function soldSheet(rows, period) {
   return {
     name: "Sales summary",
     title: "Sales summary",
-    subtitle: `${bizName(shownBusiness())} · ${period}`,
+    subtitle: `${shownName()} · ${period}`,
     landscape: true,
     blocks: [
       {

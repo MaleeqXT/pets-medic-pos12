@@ -42,6 +42,7 @@
     expenses: 'Expense',
     adjustments: 'Stock Adjustment',
     stock_transfers: 'Branch Transfer',
+    stock_receipts: 'Stock Received',
   };
   // prefix → [table, the column that tells the two kinds apart, its values]
   const KINDS = {
@@ -67,13 +68,18 @@
   };
   const EXTRA = { orders: 'kind', payments: 'direction', vouchers: 'kind' };
 
+  // Where several branches' books are read as one (src/db/scopebooks.js), an entry of another
+  // branch carries its own id plus SLOT x that branch's place in the list. The number is its own.
+  const SLOT = 1e9;
+  const ownId = (id) => id % SLOT;
+
   /** The number of one record. row: { id, branch_id, kind?/direction? } */
   function docNo(table, row) {
     const made = PREFIX[table];
     if (!made || row?.id == null) return `#${row?.id ?? '?'}`;
     const prefix = typeof made === 'function' ? made(row) : made;
     const branch = row.branch_id == null ? '' : `B${row.branch_id}-`;
-    return `${prefix}-${branch}${String(row.id).padStart(6, '0')}`;
+    return `${prefix}-${branch}${String(ownId(row.id)).padStart(6, '0')}`;
   }
 
   /** Its name and number as every ledger writes it: "Sale Invoice INV-B4-000123". */
@@ -132,7 +138,7 @@
   /** Does a record carry the number asked for? row: { id, no, note } */
   function matches(asked, row) {
     if (!asked) return false;
-    if (asked.prefix !== 'RP' && row.id === asked.id) {
+    if (asked.prefix !== 'RP' && ownId(row.id) === asked.id) {
       const [prefix, branch] = String(row.no).split('-');
       if (!asked.prefix) return true;
       if (prefix === asked.prefix && (asked.branch == null || branch === `B${asked.branch}`))
@@ -141,5 +147,5 @@
     return (!asked.prefix || asked.prefix === 'RP') && oldNo(row.note)?.no === asked.id;
   }
 
-  return { PREFIX, KINDS, NAME, docNo, docRef, docNumbers, oldNo, parse, matches };
+  return { SLOT, ownId, PREFIX, KINDS, NAME, docNo, docRef, docNumbers, oldNo, parse, matches };
 });

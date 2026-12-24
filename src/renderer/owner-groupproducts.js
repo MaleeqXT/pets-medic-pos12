@@ -43,7 +43,12 @@ async function productsAcrossCard(host, opts) {
     host,
     `<div class="card"><h3>${icon("boxes")} ${escapeHtml(opts.title)}</h3><div class="empty waiting">Adding up every branch…</div></div>`,
   );
-  const r = await call("groupProducts", { from: opts.from, to: opts.to, business: opts.business });
+  const r = await call("groupProducts", {
+    from: opts.from,
+    to: opts.to,
+    business: opts.business,
+    ...scopeArg(),
+  });
   if (!host.isConnected || host.request !== request || seq !== renderSeq) return;
   if (!r) {
     host.textContent = "Could not load the product summary. Refresh to retry.";
@@ -138,16 +143,21 @@ function gpSearch() {
   else box.value = gpMonth;
   gpInsightsCard();
 }
+let gpBiz = "pets_medic"; // all businesses: one product list at a time
 function gpInsightsCard() {
   const host = document.getElementById("gpbox");
   if (!host) return;
+  const business = bizF || gpBiz;
+  document
+    .querySelectorAll("#gpbiz button")
+    .forEach((b) => b.classList.toggle("on", b.dataset.k === business));
   if (!gpMonth) gpMonth = gpLastMonth();
   const to = gpMonth === today().slice(0, 7) ? today() : monthEnd(gpMonth);
   productsAcrossCard(host, {
     from: gpMonth + "-01",
     to,
-    business: bizF,
-    title: `Month summary: products${bizF === "pets_medic" ? " across branches" : ""}`,
+    business,
+    title: `Month summary: products${business === "pets_medic" && !scopeCode() ? " across branches" : ""}`,
     monthPicker: true,
   });
 }

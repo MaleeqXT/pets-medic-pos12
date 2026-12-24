@@ -179,6 +179,24 @@ function questions(wanted, id) {
   const money = ['money:Cash', 'ar', 'ap', 'inventory', 'revenue:retail', 'cogs'];
   return [
     ['state'],
+    // the drop-down at the top of the owner's pages, for all branches and for one
+    ...['', 'QR'].flatMap((branch) => {
+      const scope = { branch };
+      return [
+        ['scopeState', { business: wanted, scope }],
+        ['accounts', { ...spec, scope }],
+        ['cashFlow', { ...spec, scope }],
+        ['trialBalance', { business: wanted, to: range.to, scope }],
+        ['stockValueAt', { business: wanted, to: range.to, includeZero: true, scope }],
+        ['expensesByMonth', { business: wanted, to: range.to, scope }],
+        ['exceptions', { ...spec, scope }],
+        ['bankReceipts', { ...spec, scope }],
+        ['balancesAsOf', { side: 'ar', business: wanted, scope }],
+        ['dayBook', { ...spec, day: DAY, scope }],
+        ['returnsList', { ...spec, scope }],
+        ['trace', { ...spec, accounts: money, scope }],
+      ];
+    }),
     ['ageing', { side: 'ar', business: wanted }],
     ['ageing', { side: 'ap', business: wanted }],
     ['accountAlerts', wanted],
@@ -363,6 +381,9 @@ test('an account of one business cannot change the other', async (t) => {
     ['exportBranchFile', {}], // holds both businesses
     ['closeMonth', '2026-11', ''],
     ['setCounterBusiness', KT],
+    ['setThisBranch', 4, {}], // the PC is The Pets Medic's
+    ['setThisBranch', 2, {}],
+    ['setClinic', 'QR', {}],
     ['cashCount', { Cash: 1 }], // this PC's drawer is The Pets Medic's
     ['closeDay', DAY],
   ]) {

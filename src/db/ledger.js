@@ -14,6 +14,7 @@ const ACC = {
   inventory: 'inventory',
   ar: 'ar', // receivable; a negative balance = customer advance (liability)
   ap: 'ap', // payable;    a negative balance = supplier advance (asset)
+  received: 'stock_received', // goods in stock whose supplier's bill the owner has not entered yet
   capital: 'capital',
   revRetail: 'revenue:retail',
   revOpd: 'revenue:opd', // consultation & services

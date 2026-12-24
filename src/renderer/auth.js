@@ -7,6 +7,7 @@ function showSignIn(error = "") {
   bill = null;
   visit = null;
   bizF = "";
+  scopeReset();
   adminSearchText = "";
   closeModal();
   document.getElementById("moremenu")?.remove();
@@ -118,6 +119,8 @@ function myAccount() {
   const a = authInfo.account;
   openModal(`<h3>My account</h3>
     <p class="muted u-m0">${escapeHtml(a.name)} &middot; username <b>${escapeHtml(a.username)}</b> &middot; ${escapeHtml(a.role)}</p>
+    ${installBox()}
+    ${phoneNewsBox()}
     <form id="passwordForm" onsubmit="saveMyPassword(event)">
       <input type="text" autocomplete="username" value="${escapeHtml(a.username)}" hidden>
       <div class="fld u-mt10"><label for="pwNow">Current password</label><input id="pwNow" type="password" autocomplete="current-password" required></div>
@@ -125,7 +128,53 @@ function myAccount() {
       <div class="fld u-mt10"><label for="pwAgain">New password again</label><input id="pwAgain" type="password" autocomplete="new-password" minlength="8" required></div>
       <div class="sb u-mt12"><span></span><div class="flex"><button type="button" class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" type="submit">Change password</button></div></div>
     </form>`);
-  setTimeout(() => document.getElementById("pwNow")?.focus(), 50);
+  setTimeout(() => focusBox(document.getElementById("pwNow")), 50);
+}
+
+/* ---- the app's own icon on a phone or a desktop (web version) ---- */
+const onItsOwn = () => matchMedia("(display-mode: standalone)").matches || !!navigator.standalone;
+function installBox() {
+  if (!window.PM_WEB || onItsOwn()) return "";
+  return `<div class="sb u-mt10" id="installBox"><span><b>App icon</b><br><span class="muted u-fs12">Opens the app with one ${touchScreen() ? "tap" : "click"}</span></span>
+      <button type="button" class="btn sec" onclick="installApp()">${icon(touchScreen() ? "phone" : "pc-display")} Add to ${touchScreen() ? "this phone" : "the desktop"}</button></div>`;
+}
+async function installApp() {
+  const ask = window.installPrompt;
+  if (ask) {
+    window.installPrompt = null; // the browser lets it be asked once
+    ask.prompt();
+    if ((await ask.userChoice).outcome === "accepted") {
+      closeModal();
+      toast("✓ The app icon was added", 4000);
+    }
+    return;
+  }
+  // iPhones, and browsers that do not offer it themselves: the few taps it takes
+  const phone = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    ? "iphone"
+    : /Android/.test(navigator.userAgent)
+      ? "android"
+      : "pc";
+  const steps = {
+    iphone: [
+      "Open this page in Safari",
+      "Tap the Share button",
+      "Tap Add to Home Screen, then Add",
+    ],
+    android: [
+      "Open this page in Chrome",
+      "Tap the three dots at the top right",
+      "Tap Add to Home screen, then Install or Add",
+    ],
+    pc: [
+      "Open this page in Chrome or Edge",
+      "Click the install icon at the right end of the address bar",
+      "Click Install. The icon can then be put on the desktop or the taskbar",
+    ],
+  }[phone];
+  openModal(`<h3>${icon(phone === "pc" ? "pc-display" : "phone")} App icon</h3>
+    <ol class="steps">${steps.map((t) => `<li>${t}</li>`).join("")}</ol>
+    <div class="sb u-mt12"><span></span><button type="button" class="btn" onclick="closeModal()">OK</button></div>`);
 }
 async function saveMyPassword(event) {
   event.preventDefault();
@@ -149,7 +198,7 @@ async function openPos() {
     const changed = await call("setWorkspace", "counter");
     if (!changed) return;
     authInfo = changed;
-    if (authInfo.canManage && !authInfo.business && bizF) setPosBiz(bizF);
+    if (authInfo.canManage && !authInfo.business && viewBiz) setPosBiz(viewBiz);
   }
   mode = "counter";
   cSub = "sale";
@@ -183,6 +232,7 @@ async function signOutOfApp() {
   )
     return;
   sessionStorage.removeItem("posBiz");
+  await stopPhoneNews();
   const logout = await window.db.signOut();
   if (!logout.ok && logout.code !== "AUTH_REQUIRED") {
     toast(logout.error);

@@ -53,20 +53,10 @@ module.exports = [
       if(!/1,100.*300.*800/.test(f)) throw Error('totals '+f); // the reversed bill is not counted
     }
     mode='counter'; bizF='pets_medic'; closeModal(); cSub='sale'; render(); await sleep(100);
-    // nothing typed: name tiles, high runners (most bills in 30 days) first, each item once
-    const tiles=()=>[...document.querySelectorAll('#res .itile')], names=()=>tiles().map(x=>x.innerText.trim());
-    if(!names().includes('Cat Food 1kg')||/\\d\\d:\\d\\d|PCS|out/.test(names().join(' '))) throw Error('name tiles '+names());
-    if(new Set(names()).size!==names().length) throw Error('each item once');
-    const real=appData.sales, some=appData.products.filter(x=>x.business===bizF&&x.active!==false).slice(0,1)[0];
-    const many=Array.from({length:45},(_,i)=>({...some,id:900000+i,name:'Busy item '+i})); appData.products.push(...many);
-    appData.sales=many.flatMap((x,i)=>Array.from({length:i<3?5:1},(_,k)=>({...real[0],id:900000+i*10+k,business:bizF,isReturn:false,isReversal:false,reversedBy:null,date:today(),time:'10:'+String(i).padStart(2,'0'),lines:[{productId:x.id}]})));
-    const s=suggestedItems(); if(s.high.length!==3||s.high.some(x=>x.id>900002)||s.recent.length!==24||s.recent[0].id!==900044) throw Error('busy day: '+s.high.length+' high, '+s.recent.length+' recent');
-    drawRes(''); if(document.querySelector('#res .itile').className!=='itile high') throw Error('high runners on top');
-    appData.sales=real; appData.products=appData.products.filter(x=>x.id<900000); drawRes('');
-    const first=()=>tiles().find(x=>x.innerText.trim()==='Cat Food 1kg');
-    first().click(); if(bill.lines.length!==1||bill.lines[0].productId!==p) throw Error('click adds the item');
-    first().click(); if(!first().classList.contains('on')||first().dataset.n!=='2') throw Error('the box shows how many are on the bill: '+first().dataset.n);
-    if(tiles().filter(x=>x.classList.contains('on')).length!==1) throw Error('only that box is marked');
+    // nothing typed: blank, no suggestions (owner, 2026-12-24); a search finds the item, a click adds it
+    if(document.getElementById('res').innerHTML) throw Error('blank until something is typed');
+    drawRes('cat food'); const hit=[...document.querySelectorAll('#res .rtr')].find(x=>x.innerText.includes('Cat Food 1kg'));
+    hit.click(); if(bill.lines.length!==1||bill.lines[0].productId!==p) throw Error('click adds the item');
     bill=null;
     const r=_reportData['Statement Udhar Test'], row=r.rows.find(x=>x[5]===4);
     if(row[4]!=='8961234567890'||row[7]!==1000||row[8]!==600) throw Error('excel '+JSON.stringify(row));
@@ -225,18 +215,9 @@ module.exports = [
       if(sheets?.join()!=='Balances,Statements')throw Error('statement workbook');
     }finally{saveFile=old;}
     await a.click('#rg [data-g=o]','#agnew');await a.wait('#agtable');if(ageSide!=='ap'||!a.el('#agnew').textContent.includes('supplier')||a.el('#rg .on').textContent!=='Suppliers')throw Error('Suppliers tab');
-    if(document.querySelector('#rt:not([hidden]),#rt [data-r=bank],#rt [data-r=ledgers],#rt [data-r=payplan]'))throw Error('Suppliers has one page');
-    rTab='payplan';render();await a.wait('#ppb');
-    a.set('#ppb',33.25);await a.click('#ppo [onclick="ppRun()"]','#pptable');
-    await a.files('#ppo .exp');
-    if(!a.el('#pptable').textContent.includes('33.25'))throw Error('payment plan');
-    await a.click('#pptable .link','#modalbg.show #plt');await a.click('#modal .modal-x');
-    rTab='bank';render();await a.wait('#bko .exp'); await a.click('#rb [data-q=today]','#bko .exp');
-    a.set('#bankQuery','sales-aud-001');const rows=await a.files('#bko .exp');
-    if(!rows.some(r=>r[4]===10.25 && r[5]==='SALES-AUD-001'))throw Error('receipt');
-    await a.click('.bizseg [data-k=khosa_traders]','#bko .exp');
-    if(a.el('#bko').textContent.includes('SALES-AUD-001'))throw Error('company filter');
-    await a.click('#rg [data-g=s]','#insPeriods');await a.tab('company','#co .exp');await a.files('#co .exp');
-    return !!document.querySelector('#rt [data-r=company]') && !document.querySelector('#rt [data-r=opd]');`,
+    if(document.querySelector('#rt:not([hidden]),#rt [data-r=ledgers]'))throw Error('Suppliers has one page');
+    pickScope('khosa_traders');await a.wait('#agtable, #ago');await a.click('#rg [data-g=s]','#insPeriods');
+    // one place per question (owner, 2026-12-24): Find sales has the companies
+    return !document.querySelector('#rt [data-r=company]') && !document.querySelector('#rt [data-r=opd]') && !!document.querySelector('#rt [data-r=find]');`,
   ],
 ];

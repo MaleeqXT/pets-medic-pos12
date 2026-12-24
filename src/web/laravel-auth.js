@@ -30,8 +30,18 @@ async function askLaravel(session) {
       signal: AbortSignal.timeout(15000),
     });
     if (!response.ok) return response.status >= 500 ? undefined : null;
-    const { posUserId, posKey, name, username, role, permissions, branches, business, csrfToken } =
-      await response.json();
+    const {
+      posUserId,
+      posKey,
+      name,
+      username,
+      role,
+      permissions,
+      branches,
+      business,
+      viewOnly,
+      csrfToken,
+    } = await response.json();
     const linked = Number.isSafeInteger(posUserId) && posUserId > 0;
     return (linked || posKey) && typeof csrfToken === 'string'
       ? {
@@ -43,6 +53,7 @@ async function askLaravel(session) {
           permissions,
           branches,
           business,
+          viewOnly,
           csrfToken,
           headers,
         }

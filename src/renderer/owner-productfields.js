@@ -15,6 +15,18 @@ function productValues(key) {
   }
   return [...seen.values()].sort((a, b) => a.localeCompare(b));
 }
+/** Suppliers to choose from: the accounts of one business, then names already on its products. */
+function supplierNames(business) {
+  const names = [
+    ...appData.parties
+      .filter((p) => p.business === business && p.type !== "customer" && p.active !== false)
+      .map((p) => p.name),
+    ...appData.products.filter((p) => p.business === business && p.supplier).map((p) => p.supplier),
+  ];
+  return names
+    .filter((n, i) => names.findIndex((x) => sameText(x, n)) === i)
+    .sort((a, b) => a.localeCompare(b));
+}
 // The value is always in the input #id; the dropdown fills it, "+ Add new…" shows it for typing.
 function pickBox(id, label, value, choices, { blank = true, onchange = "", show = (c) => c } = {}) {
   const list = value && !choices.some((c) => sameText(c, value)) ? [value, ...choices] : choices;
@@ -41,9 +53,15 @@ function pickedValue(id, choices) {
 }
 
 /* ---- the list: columns, filters, sorting ---- */
-const prFilter = { q: "" }; // q, category, unit, stock, and "x:<key>" for own list fields
+const prFilter = { q: "" }; // q, category, supplier, unit, stock, and "x:<key>" for own list fields
 const prSort = { key: "name", dir: 1 };
-const productMargin = (p) => (p.avgCost > 0 ? ((p.retail - p.avgCost) / p.avgCost) * 100 : null);
+// a shower has no cost: its share of profit is the Shower markup from Settings
+const productMargin = (p) =>
+  p.isShower
+    ? appData.settings.showerMarkup
+    : p.avgCost > 0
+      ? ((p.retail - p.avgCost) / p.avgCost) * 100
+      : null;
 const ownValue = (f, p) => {
   const v = (p.extra || {})[f.key];
   if (v == null) return "";
@@ -56,6 +74,7 @@ function productColumns(all) {
     ["name", "Name", (p) => p.name, null],
     ["code", "Code", (p) => p.code, (p) => escapeHtml(p.code)],
     has("category") && ["category", "Category", (p) => p.category, (p) => escapeHtml(p.category)],
+    has("supplier") && ["supplier", "Supplier", (p) => p.supplier, (p) => escapeHtml(p.supplier)],
     ["unit", "Unit", (p) => p.unit, (p) => escapeHtml(p.unit || "")],
     ...appData.productFields
       .filter((f) => f.show)
@@ -95,6 +114,7 @@ const STOCK_FILTERS = {
 function productFilters(all) {
   const boxes = [
     ["category", "All categories", productValues("category")],
+    ["supplier", "All suppliers", productValues("supplier")],
     ["unit", "All units", productValues("unit")],
     ...appData.productFields
       .filter((f) => f.type === "list")
@@ -153,11 +173,13 @@ function shownProducts(all, columns) {
   const keep = (p) =>
     !!p.active !== prRemoved &&
     (!q ||
-      [p.name, p.code, p.company, p.category, ...Object.values(p.extra || {})]
+      [p.name, p.code, p.company, p.supplier, p.category, ...Object.values(p.extra || {})]
         .join(" ")
         .toLowerCase()
         .includes(q)) &&
-    ["category", "unit"].every((k) => !prFilter[k] || sameText(p[k] || "", prFilter[k])) &&
+    ["category", "supplier", "unit"].every(
+      (k) => !prFilter[k] || sameText(p[k] || "", prFilter[k]),
+    ) &&
     (!prFilter.stock || (!p.isService && STOCK_FILTERS[prFilter.stock][1](p))) &&
     appData.productFields.every(
       (f) => !prFilter["x:" + f.key] || (p.extra || {})[f.key] === prFilter["x:" + f.key],

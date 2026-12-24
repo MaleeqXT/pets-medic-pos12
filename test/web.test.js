@@ -130,6 +130,13 @@ test('the app runs in a browser: pages, sign-in, workspaces and downloads', asyn
   const home = await fetch(`${BASE}/`, { redirect: 'manual' });
   assert.equal(home.status, 302);
   assert.equal(home.headers.get('location'), '/src/renderer/index.html');
+  // the app icon on a phone or desktop opens the address itself
+  const icon = await fetch(new URL('/pos-auth/app.webmanifest', home.url));
+  assert.equal(icon.headers.get('content-type'), 'application/manifest+json');
+  const app = await icon.json();
+  assert.deepEqual([app.start_url, app.display], ['/', 'standalone']);
+  for (const i of app.icons) assert.equal((await fetch(new URL(i.src, home.url))).status, 200);
+  assert.equal((await fetch(new URL('/pos-auth/login.js', home.url))).status, 404);
   const page = await (await fetch(`${BASE}/src/renderer/index.html`)).text();
   assert.match(page, /<script src="web-bridge.js"><\/script>/);
   for (const lib of [
@@ -509,7 +516,12 @@ test('the browser reserves a WhatsApp tab during the click and reports blocked p
   const response = new Promise((resolve) => {
     respond = resolve;
   });
-  const document = { documentElement: { classList: { add() {} } } };
+  window.addEventListener = () => {};
+  const document = {
+    documentElement: { classList: { add() {} } },
+    head: { append() {} },
+    createElement: () => ({}),
+  };
   const fetch = () => {
     requests++;
     return response;
@@ -540,7 +552,14 @@ test('an invoice goes to a delivery boy, who sees only his own page', async (t) 
     permissions: defaultRoles['Delivery boy'].permissions,
     business: 'khosa_traders',
   });
-  const people = { boss: ADMIN, one: rider(7), two: rider(8) };
+  const cashier = {
+    ...rider(6),
+    name: 'Cashier',
+    username: 'cashier',
+    role: 'Khosa Traders Cashier',
+    permissions: ['counter.sale'],
+  };
+  const people = { boss: ADMIN, one: rider(7), two: rider(8), till: cashier };
   const as = {};
   for (const [token, account] of Object.entries(people)) {
     sessions.set(token, account);
@@ -621,5 +640,34 @@ test('an invoice goes to a delivery boy, who sees only his own page', async (t) 
   assert.deepEqual(
     news.rows.map((r) => r.status),
     ['delivered', 'packed'],
+  );
+  // a cashier hears only of the orders they sent
+  assert.deepEqual((await need(as.till('deliveryNews', since))).rows, []);
+  await need(
+    as.till('post', 'sale', {
+      business: 'khosa_traders',
+      customer_id: farm,
+      payment_method: 'Credit',
+      lines: [{ product_id: product, qty: 1 }],
+      delivery: { rider: people.two.posKey },
+    }),
+  );
+  const [second] = (await need(as.two('myDeliveries'))).rows;
+  await need(as.two('deliveryStep', second.id, 'packed'));
+  await need(as.two('deliveryStep', second.id, 'delivered'));
+  const told = (await need(as.till('deliveryNews', since))).rows;
+  assert.deepEqual(
+    told.map((r) => [r.no === second.no, r.status]),
+    [
+      [true, 'delivered'],
+      [true, 'packed'],
+    ],
+  );
+  assert.equal((await need(as.boss('deliveryNews', since))).rows.length, 4);
+  // phone notifications: the shop's key, and only a browser's own push service as address
+  assert.match(await need(as.one('pushKey')), /^[\w-]{87}$/);
+  assert.equal(
+    (await as.one('pushSave', { endpoint: 'https://evil.example/x', keys: {} })).ok,
+    false,
   );
 });

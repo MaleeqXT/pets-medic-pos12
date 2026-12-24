@@ -282,11 +282,10 @@ test('45: receipts and screens use dd/mm/yyyy', () => {
 });
 
 // ---------- 46, 47. charts ----------
-test('46/47: contents bar scrolls with the page, measured chart labels, amounts on the 7-day bars', () => {
+test('46/47: contents bar scrolls with the page, measured chart labels', () => {
   const rep = src('src/renderer/owner-report.js');
   assert.match(rep, /\.or-toc\{display:flex/); // not locked (owner, 2026-12-19)
   assert.match(rep, /getComputedTextLength/);
-  assert.match(src('src/renderer/owner-home.js'), /class="bv">\$\{formatNumber\(per\[i\]\)\}/);
 });
 
 // ---------- 48. same number of days ----------
@@ -346,10 +345,10 @@ test('the owner header switch never changes the counter business of this PC', ()
   assert.doesNotMatch(body, /setCounterBusiness/);
   assert.match(
     core,
-    /const shownBusiness = \(\) => \(mode === "office" && bizF \? bizF : posBiz\(\) \|\| counterBusiness\(\)\);/,
+    /const shownBusiness = \(\) =>\s+mode === "office" \? bizF \|\| viewBiz \|\| counterBusiness\(\) : posBiz\(\) \|\| counterBusiness\(\);/,
   );
-  // the counter business is set in Settings → This PC, owner only
-  assert.match(src('src/renderer/owner-settings.js'), /call\("setCounterBusiness", b\)/);
+  // what a screen works as is chosen in Settings → This PC with the owner code (test/screens.test.js)
+  assert.match(src('src/renderer/owner-settings.js'), /call\("setScreenPlace", to\.code, v\.pin\)/);
   const ipc = src('src/main/ipc.js');
   const j = ipc.indexOf("handle('db:setCounterBusiness'");
   assert.match(ipc.slice(j, j + 120), /requireOffice\(\)/);

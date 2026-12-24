@@ -120,6 +120,7 @@ function sandbox(business = 'pets_medic') {
         (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c],
       ),
     bizName: (b) => (b === 'khosa_traders' ? 'Khosa Traders' : 'The Pets Medic'),
+    shownName: () => 'The Pets Medic',
     party: (id) => ({ 1: { name: 'Ali Farm' }, 2: { name: 'Vet Supplies' } })[id],
     moneyModes: () => ['Cash', 'JazzCash', 'EasyPaisa', 'Bank'],
     saleRev: (s) => s.total,
@@ -139,6 +140,7 @@ function sandbox(business = 'pets_medic') {
   vm.runInContext(
     counter.slice(a, b) +
       read('src/renderer/soldlist.js') +
+      read('src/renderer/stocklist.js') +
       ';this.sold = { soldFrom, soldUnits };' +
       read('src/renderer/counter-report.js'),
     ctx,
@@ -274,14 +276,14 @@ test('the Excel file is formatted: colours, borders, number formats, frozen head
   assert.equal(XLSX.read(file).Sheets['A & B'].B4.v, 1234.5);
 });
 
-test('Today has only its own PDF; the period report is in the dashboard day-end', () => {
+test('Today has its own PDF and the Period button; the dashboard day-end has it too', () => {
   const today = read('src/renderer/counter.js');
   assert.ok(today.includes('onclick="dayReportPdf(this)"'));
-  assert.ok(!today.includes('counterReportModal()'));
+  assert.ok(today.includes('onclick="counterReportModal()"')); // the Period button (2026-12-24)
   assert.match(read('src/renderer/owner-reports.js'), /id="deday"[\s\S]{0,400}Period report/);
   assert.ok(read('src/renderer/index.html').includes('<script src="counter-report.js"></script>'));
   const m = read('src/renderer/counter-report.js');
-  assert.ok(m.includes('saveDocPdf(counterReportDoc(r, opts()), crName(r), r.business)'));
+  assert.ok(m.includes('saveDocPdf(doc(), crName(r), r.business)'));
   assert.ok(m.includes('call("printDoc", docPrintPage('));
 });
 

@@ -783,6 +783,107 @@ function recordPurchase(db, ctx, input) {
   });
 }
 
+// ---------- stock received at the counter (owner, 2026-12-24: it does not wait for the owner) ----------
+
+/** What the product cost the last time it was bought; else its average cost. */
+function lastCost(db, product_id) {
+  const last = db
+    .prepare(
+      `SELECT l.unit_cost FROM purchase_lines l JOIN purchases x ON x.id = l.purchase_id
+        WHERE l.product_id = ? AND l.unit_cost > 0 AND x.reversed_of IS NULL
+          AND NOT EXISTS (SELECT 1 FROM purchases r WHERE r.reversed_of = x.id)
+        ORDER BY x.datetime DESC, l.id DESC LIMIT 1`,
+    )
+    .pluck()
+    .get(product_id);
+  return last ?? getProduct(db, product_id).cost;
+}
+
+/**
+ * The goods go into stock when the cashier writes them down, at the last known cost, against
+ * "goods received, bill not entered". r: { id, business, note?, lines: [{ product_id, qty }] }
+ */
+function recordReceived(db, ctx, r) {
+  return post(db, ctx, (c) => {
+    let total = 0;
+    for (const l of r.lines) {
+      const cost = lastCost(db, l.product_id);
+      total += round2(l.qty * cost);
+      moveStock(db, c, {
+        business: r.business,
+        product_id: l.product_id,
+        qty_delta: l.qty,
+        reason: 'purchase',
+        ref_table: 'stock_receipts',
+        ref_id: r.id,
+        cost,
+      });
+    }
+    return {
+      ref_table: 'stock_receipts',
+      ref_id: r.id,
+      business: r.business,
+      note: r.note,
+      entries: [
+        { account: ACC.inventory, debit: total },
+        { account: ACC.received, credit: total },
+      ],
+    };
+  });
+}
+
+/**
+ * Takes that entry out again: the owner entered the bill (the real purchase follows at once), or the
+ * delivery was wrong. real: the bill's lines [{ product_id, qty, unit_cost }]. What was sold in the
+ * meantime left at the old cost, so its difference goes to the cost of goods sold, not to the stock.
+ * false = the delivery never went into stock (written down before 2026-12-24).
+ */
+function clearReceived(db, ctx, r, real = []) {
+  const moves = db
+    .prepare(
+      "SELECT * FROM stock_moves WHERE ref_table = 'stock_receipts' AND ref_id = ? AND reversed_of IS NULL ORDER BY id",
+    )
+    .all(r.id);
+  if (!moves.length) return false;
+  post(db, ctx, (c) => {
+    let received = 0;
+    let stock = 0;
+    for (const m of moves) {
+      const q = m.qty_delta;
+      const bill = real.filter((l) => Number(l.product_id) === m.product_id);
+      const billQty = bill.reduce((a, l) => a + Number(l.qty), 0);
+      const billCost = bill.reduce((a, l) => a + Number(l.qty) * Number(l.unit_cost), 0);
+      const here = Math.min(q, Math.max(0, stockQty(db, m.product_id, c.branch_id)));
+      const sold = Math.min(q - here, billQty);
+      const value = q * m.cost + (sold > 0 ? sold * (billCost / billQty - m.cost) : 0);
+      received += round2(q * m.cost);
+      stock += value;
+      moveStock(db, c, {
+        business: m.business,
+        product_id: m.product_id,
+        qty_delta: -q,
+        reason: 'purchase',
+        ref_table: 'stock_receipts',
+        ref_id: r.id,
+        cost: value / q,
+        reversed_of: m.id,
+      });
+    }
+    return {
+      ref_table: 'stock_receipts',
+      ref_id: r.id,
+      business: r.business,
+      note: r.why,
+      entries: [
+        { account: ACC.received, debit: received },
+        { account: ACC.inventory, credit: round2(stock) },
+        { account: ACC.cogs, debit: round2(stock) - round2(received) },
+      ],
+    };
+  });
+  return true;
+}
+
 function checkStockSnapshot(expected, actual, product) {
   if (expected !== undefined && (!Number.isFinite(expected) || Math.abs(actual - expected) > 1e-9))
     throw new PostingError(`Stock changed for "${product.name}". Refresh and count again.`);
@@ -1530,7 +1631,10 @@ function reverse(db, ctx, table, id, comment) {
   const reason = String(comment || '').trim();
   if (!reason) throw new PostingError('A reversal needs a comment saying why');
 
-  return post(db, ctx, (c) => {
+  // a correction belongs to the branch of the entry, whatever this screen works as
+  const branch_id =
+    db.prepare(`SELECT branch_id FROM ${table} WHERE id = ?`).pluck().get(id) ?? ctx.branch_id;
+  return post(db, { ...ctx, branch_id }, (c) => {
     const orig = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id);
     if (!orig) throw new PostingError(`${table} #${id} not found`);
     if (orig.reversed_of != null) throw new PostingError('A reversal cannot itself be reversed');
@@ -1616,6 +1720,8 @@ module.exports = {
   recordExpense,
   recordPayment,
   recordPurchase,
+  recordReceived,
+  clearReceived,
   recordAdjustment,
   recordCount,
   recordOpening,

@@ -60,12 +60,21 @@ class User extends Authenticatable implements OAuthenticatable
         return $this->hasRole(PosAccess::ADMIN);
     }
 
+    /** Sees both businesses and every branch, and cannot change anything (the POS server refuses it). */
+    public function isPosViewOnly(): bool
+    {
+        return ! $this->isPosAdmin() && ($this->roles->first()?->isViewOnly() ?? false);
+    }
+
     /** @return list<string> */
     public function posPermissions(): array
     {
-        return $this->isPosAdmin()
-            ? PosAccess::names()
-            : array_values(array_intersect(PosAccess::names(), $this->getAllPermissions()->pluck('name')->all()));
+        if ($this->isPosAdmin()) {
+            return PosAccess::names();
+        }
+        $offered = $this->isPosViewOnly() ? PosAccess::viewOnlyNames() : PosAccess::names();
+
+        return array_values(array_intersect($offered, $this->getAllPermissions()->pluck('name')->all()));
     }
 
     /**
@@ -76,7 +85,7 @@ class User extends Authenticatable implements OAuthenticatable
      */
     public function posBranches(): array
     {
-        if ($this->isPosAdmin()) {
+        if ($this->isPosAdmin() || $this->isPosViewOnly()) {
             return ['*'];
         }
         $all = [...$this->roles->flatMap(fn (Role $role): array => $role->branches ?? []), ...($this->branches ?? [])];
@@ -84,10 +93,10 @@ class User extends Authenticatable implements OAuthenticatable
         return in_array('*', $all, true) ? ['*'] : array_values(array_unique($all));
     }
 
-    /** The one business this account works for; null = both (Admin only). */
+    /** The one business this account works for; null = both (Admin, or a look-only role). */
     public function posBusiness(): ?string
     {
-        return $this->isPosAdmin() ? null : ($this->roles->first()?->business ?? PosAccess::BUSINESSES[0]);
+        return $this->isPosAdmin() || $this->isPosViewOnly() ? null : ($this->roles->first()?->business ?? PosAccess::BUSINESSES[0]);
     }
 
     /** @param list<string> $branches */

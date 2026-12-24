@@ -9,6 +9,9 @@ const fs = require('fs');
 const XLSX = require('xlsx');
 const { creditCustomers } = require('./creditcustomers');
 const { soldProducts } = require('./drill');
+const { stockBook } = require('./stockbook');
+const UNITS = require('../units');
+const { STOCK_IN, STOCK_OUT } = require('./ownerchecks');
 const { docNumbers } = require('../docnumbers');
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -200,6 +203,58 @@ function branchSheets(db, { from, to, business, branch }) {
       p.bank_ref,
       p.note,
       reversal('payments', p.status),
+    ]),
+  ];
+  const book = stockBook(db, { business, from, to: to.slice(0, 10) });
+  const reason = Object.fromEntries([...STOCK_IN, ...STOCK_OUT]);
+  const STATUS = { pending: 'Waiting for the owner', approved: 'Added', rejected: 'Rejected' };
+  sheets['Stock written down'] = [
+    [
+      'Date',
+      'Time',
+      'No.',
+      'Product',
+      'Qty',
+      'Unit',
+      'Bags or boxes',
+      'Expiry',
+      'Supplier',
+      'Bill',
+      'By',
+      'Status',
+      'Note',
+    ],
+    ...book.noted.flatMap((x) =>
+      x.lines.map((l) => [
+        x.date,
+        x.time,
+        x.no,
+        l.name,
+        l.qty,
+        l.unit,
+        l.packs ? `${l.packs} x ${UNITS.say(l.packSize, l.unit)}` : '',
+        l.expiry,
+        x.supplier,
+        x.billNo,
+        x.by,
+        STATUS[x.status],
+        [x.note, x.decidedNote].filter(Boolean).join(' · '),
+      ]),
+    ),
+  ];
+  sheets['Stock moved, not sold'] = [
+    ['Date', 'Time', 'No.', 'Product', 'Reason', 'Qty', 'Unit', 'From / to', 'By', 'Note'],
+    ...book.moved.map((x) => [
+      x.date,
+      x.time,
+      x.no,
+      x.name,
+      reason[x.kind] + (x.reversal ? ' (reversed)' : ''),
+      x.qty,
+      x.unit,
+      x.party,
+      x.by,
+      x.note,
     ]),
   ];
   sheets['Stock on hand'] = [

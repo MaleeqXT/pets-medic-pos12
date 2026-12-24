@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('db', {
   ledgerPicture: call('db:ledgerPicture'), // same page as the PDF, saved as PNG
   savePdf: call('db:savePdf'), // (html, { name }) → saved PDF path, or null
   savePicture: call('db:savePicture'), // (html, { name, width }) → saved file path, or null
+  scopeState: call('db:scopeState'), // ({ business, scope: { branch } }) → the snapshot of the books picked
   exceptions: call('db:exceptions'), // ({ from, to, business })
   partyLedger: call('db:partyLedger'), // (partyId, { from, to })
   accountAlerts: call('db:accountAlerts'), // (business) alerts + collections (who to call, promises, clean-up)
@@ -96,6 +97,7 @@ contextBridge.exposeInMainWorld('db', {
   updateBranch: call('db:updateBranch'), // (id, { business, name, code }) admin
   deleteBranch: call('db:deleteBranch'), // (id) admin
   setClinic: call('db:setClinic'), // (clinic code | '*', { pin, reason })
+  setScreenPlace: call('db:setScreenPlace'), // (branch code, Admin PIN): this screen only, no data changes
   setThisBranch: call('db:setThisBranch'), // (branch id) — only before the first entry
   exportBranchFile: call('db:exportBranchFile'), // ({ day }?) → { file, name, excel, info } (save dialog)
   exportBranchExcel: call('db:exportBranchExcel'), // ({ from, to }) → file name (save dialog)
@@ -133,6 +135,9 @@ contextBridge.exposeInMainWorld('db', {
   deliveries: call('db:deliveries'), // ({ from, to }) admin: every delivery with its times
   deliveryNews: call('db:deliveryNews'), // (since) → { last, rows }: packed / delivered / cancelled by the delivery boy after that
   cancelDelivery: call('db:cancelDelivery'), // (id, reason) admin
+  pushKey: call('db:pushKey'), // () → the shop's public key for phone notifications, or null
+  pushSave: call('db:pushSave'), // (the browser's subscription) this phone gets the person's notifications
+  pushRemove: call('db:pushRemove'), // (endpoint) no more on this phone
   myDeliveries: call('db:myDeliveries'), // () → the signed-in delivery boy's own
   deliveryStep: call('db:deliveryStep'), // (id, 'packed' | 'delivered' | 'cancelled', reason when cancelled)
   savePet: call('db:savePet'),
@@ -140,6 +145,7 @@ contextBridge.exposeInMainWorld('db', {
   productChanges: call('db:productChanges'),
   logMessage: call('db:logMessage'), // ({ party_id, pet_id?, kind, phone, text, channel })
   openWhatsApp: call('db:openWhatsApp'), // (phone, text)
+  stockBook: call('db:stockBook'), // ({ business, from, to, everyBranch }) → deliveries written down, stock moved without a sale
   creditCustomers: call('db:creditCustomers'), // ({ business, asOf, everyBranch }) → who owes, oldest first, payments since
   ageing: call('db:ageing'), // ({ side: 'ar'|'ap', business, asOf })
   branchAccounts: call('db:branchAccounts'), // (business) → customers and suppliers in the other branches' books, with their balance there

@@ -10,12 +10,14 @@ function productPayload(p, over = {}) {
     urdu_name: p.nameUr,
     company: p.company,
     category: p.category,
+    supplier: p.supplier,
     unit: p.unit,
     sale_price: p.retail,
     trade_price: p.tp,
     low_alert: p.lowAlert,
     expiry_req: p.expiryReq,
     is_service: p.isService,
+    is_shower: p.isShower,
     business: p.business,
     active: p.active,
     ...over,
@@ -71,7 +73,11 @@ function drawProducts() {
   const row = (p) => {
     const chips =
       (p.sellByWeight ? ' <span class="chip">wt</span>' : "") +
-      (p.isService ? ' <span class="chip">svc</span>' : "") +
+      (p.isShower
+        ? ' <span class="chip">shower</span>'
+        : p.isService
+          ? ' <span class="chip">svc</span>'
+          : "") +
       (!p.isService && !p.counted ? ' <span class="chip warn">no stock yet</span>' : "");
     const acts = p.active
       ? `${p.isService ? "" : `<button type="button" class="btn sm sec" title="Stock card: every movement of this product" onclick="productLedgerModal(${p.id})">${icon("card-list")} Card</button>`}
@@ -141,6 +147,7 @@ function editProduct(id) {
         sellByWeight: false,
         qty: 0,
         avgCost: 0,
+        stockValue: 0,
         retail: 0,
         tp: 0,
         lowAlert: null,
@@ -158,7 +165,7 @@ function editProduct(id) {
     </div>
     <div class="row u-mt6">
       ${pickBox("fu", "Unit", p.unit || "PCS", unitChoices(), { blank: false, onchange: "unitHint()", show: UNITS.label })}
-      <div class="fld"><label>Business</label><select id="fb" ${p.counted ? "disabled" : ""}>${Object.entries(
+      <div class="fld"><label>Business</label><select id="fb" onchange="kindBox()" ${p.counted ? "disabled" : ""}>${Object.entries(
         appData.meta.businessNames,
       )
         .map(
@@ -170,7 +177,8 @@ function editProduct(id) {
     </div>
     <div class="row u-mt6">
       ${pickBox("fca", "Category", p.category, productValues("category"))}
-      <div class="fld"><label for="fr">Price <span class="perunit"></span></label><input id="fr" type="number" value="${p.retail}"></div>
+      ${pickBox("fsu", "Supplier", p.supplier, supplierNames(p.business))}
+      <div class="fld"><label for="fr">Price <span class="perunit"></span></label><input id="fr" type="number" value="${p.retail}" oninput="kindHint()"></div>
     </div>
   ${
     p.counted || id
@@ -181,14 +189,38 @@ function editProduct(id) {
   }
   ${sug ? `<div class="muted" style="font-size:11px;color:var(--ok);margin-top:4px">Suggested price @${appData.settings.retailMarkup}%: ${money(sug)}</div>` : ""}
     ${appData.productFields.length ? `<div class="ownfields u-mt6">${ownFieldBoxes(p)}</div>` : ""}
-    <div class="row u-mt6"><label class="flex u-fs12"><input type="checkbox" id="fs" ${p.isService ? "checked" : ""} ${p.counted ? "disabled" : ""} class="u-w-auto"> service</label>&nbsp;&nbsp;<label class="flex u-fs12"><input type="checkbox" id="fa" ${p.active ? "checked" : ""} class="u-w-auto"> active</label>
+    <div class="row u-mt6"><div class="fld"><label for="fkind">Type</label><select id="fkind" data-kind="${p.isShower ? "shower" : p.isService ? "service" : "product"}" onchange="this.dataset.kind=this.value;kindHint()" ${p.counted ? "disabled" : ""}></select></div><label class="flex u-fs12"><input type="checkbox" id="fa" ${p.active ? "checked" : ""} class="u-w-auto"> active</label>
     </div>
+    <div class="hint u-mt8" id="fkindhint" hidden></div>
     <div class="hint u-mt8" id="funit"></div>
     <div class="sb u-mt12"><span></span>
       <div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveProduct(${id || 0})">${id ? "Update" : "Save"}</button>
       </div>
     </div>`);
   unitHint();
+  kindBox();
+}
+// A product is kept in stock; a shower or another service is not. Showers are Pets Medic's only.
+function kindBox() {
+  const box = document.getElementById("fkind"),
+    kinds = [
+      ["product", "Product (kept in stock)"],
+      ...(document.getElementById("fb").value === "pets_medic" ? [["shower", "Shower"]] : []),
+      ["service", "Other service"],
+    ];
+  box.innerHTML = kinds.map(([k, n]) => `<option value="${k}">${n}</option>`).join("");
+  box.value = kinds.some(([k]) => k === box.dataset.kind) ? box.dataset.kind : "service";
+  kindHint();
+}
+function kindHint() {
+  const kind = document.getElementById("fkind").value,
+    hint = document.getElementById("fkindhint"),
+    stock = document.getElementById("foq"),
+    pct = appData.settings.showerMarkup,
+    price = Math.max(0, +document.getElementById("fr").value || 0);
+  if (stock) stock.closest(".row").style.display = kind === "product" ? "" : "none";
+  hint.hidden = kind !== "shower";
+  hint.textContent = `Shower markup ${pct}%: a shower of ${money(price)} makes ${money((price * pct) / 100)} profit.`;
 }
 // Units offered in the form: pieces, kg, gram, box… (src/units.js), then any other already in use.
 function unitChoices() {
@@ -235,10 +267,12 @@ async function saveProduct(id) {
     name,
     unit: pickedValue("fu", unitChoices()) || "PCS",
     category: pickedValue("fca", productValues("category")),
+    supplier: pickedValue("fsu", supplierNames(g("fb").value)),
     extra: ownFieldValues(),
     business: g("fb").value,
     sale_price: Math.max(0, +g("fr").value || 0),
-    is_service: g("fs").checked,
+    is_service: g("fkind").value !== "product",
+    is_shower: g("fkind").value === "shower",
     active: g("fa").checked,
     opening_qty: g("foq") ? Math.max(0, +g("foq").value || 0) : 0,
     _form: true,
@@ -252,10 +286,15 @@ async function saveProduct(id) {
   }
 }
 function dlTemplate() {
+  // no supplier written yet, but always bought from the same one: filled in, ready to check
+  const bought = suppliersOfItems();
+  const supplierOf = (p) =>
+    p.supplier || (bought.get(p.id)?.size === 1 ? [...bought.get(p.id)][0] : "");
   const cols = [
     "code",
     "name",
     "category",
+    "supplier",
     "unit",
     "opening_stock",
     "purchase_price",
@@ -270,6 +309,7 @@ function dlTemplate() {
       p.code,
       p.name,
       p.category || "",
+      supplierOf(p),
       p.unit || "PCS",
       p.qty,
       p.avgCost,

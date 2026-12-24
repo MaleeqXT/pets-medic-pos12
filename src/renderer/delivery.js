@@ -2,12 +2,15 @@
 /* Khosa Traders deliveries (owner, 2026-12-23), web version only because the delivery boys sign in
    with web accounts:
      askDelivery        the pop-up on Save invoice: who delivers it, where to, a message
-     deliveryNews…      the admin is told when an order is packed and when it is delivered
-     deliveryCard       Owner report → Deliveries, also Settings → Delivery status: every delivery of
+     phoneNews          notifications on this phone, also while the app is closed (src/web/push.js)
+     deliveryNews…      the admin is told when an order is packed and when it is delivered;
+                        a cashier is told of the orders they sent
+     deliveryCard       Owner report → Deliveries: every delivery of
                         the days chosen, its status and how long each step took
    The delivery boy's own page is rider.js. The books' side is src/db/deliveries.js. */
 
-const deliveriesOn = () => !!authInfo?.permissions && !headOffice() && isKT();
+const deliveriesOn = () =>
+  !!authInfo?.permissions && !headOffice() && (isKT() || (mode === "office" && !bizF));
 
 /** 45 → "45 sec", 750 → "13 min", 3900 → "1 h 05 min". */
 function tookText(seconds) {
@@ -65,15 +68,78 @@ async function allowNotifications(after) {
       "Notifications are blocked for this page. Allow them in the browser's site settings.",
       5000,
     );
+  else if (answer === "granted") await phoneNews();
   after?.();
+}
+const deliveryWorker = async () => {
+  const worker = await navigator.serviceWorker?.register("delivery-worker.js");
+  if (worker) await navigator.serviceWorker.ready;
+  return worker;
+};
+/** Who is told about deliveries: a delivery boy, and whoever sells for Khosa Traders. */
+const hearsDeliveries = () =>
+  !!authInfo?.permissions &&
+  !authInfo.viewOnly &&
+  (authInfo.rider ||
+    (onlyBusiness() !== "pets_medic" && (can("counter.sale") || can("admin.ownerreport"))));
+/** Gives the shop this phone's push address, each time the app opens. false = this browser cannot. */
+async function phoneNews() {
+  if (!hearsDeliveries() || !canNotify() || Notification.permission !== "granted") return false;
+  try {
+    const key = await window.db.pushKey();
+    const worker = key.ok && key.data && "PushManager" in window && (await deliveryWorker());
+    if (!worker) return false;
+    let phone = await worker.pushManager.getSubscription();
+    const sameKey =
+      phone &&
+      btoa(String.fromCharCode(...new Uint8Array(phone.options.applicationServerKey)))
+        .replaceAll("+", "-")
+        .replaceAll("/", "_")
+        .replaceAll("=", "") === key.data;
+    if (phone && !sameKey) {
+      await phone.unsubscribe();
+      phone = null;
+    }
+    phone ||= await worker.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: key.data,
+    });
+    return (await window.db.pushSave(phone.toJSON())).ok;
+  } catch {
+    return false; // no internet, or a browser without push: the page still shows the news
+  }
+}
+/** Signing out: this phone may be used by somebody else next. */
+async function stopPhoneNews() {
+  try {
+    const worker = canNotify() && (await navigator.serviceWorker?.getRegistration());
+    const phone = await worker?.pushManager?.getSubscription();
+    if (phone) await window.db.pushRemove(phone.endpoint);
+  } catch {
+    /* nothing to stop */
+  }
+}
+const bellButton = (text, after = "") =>
+  `<button type="button" class="btn sec sm" onclick="allowNotifications(${after})">${icon("bell")} ${text}</button>`;
+/** My account: are notifications on for this phone? */
+function phoneNewsBox() {
+  if (!window.PM_WEB || !hearsDeliveries()) return "";
+  const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent) && !onItsOwn();
+  const state = !canNotify()
+    ? `<span class="muted u-fs12">${iphone ? "Add the app icon first, then open the app from it" : "Needs the app's online (https) address"}</span>`
+    : Notification.permission === "granted"
+      ? `<span class="chip ok">${icon("bell-fill")} On</span>`
+      : Notification.permission === "denied"
+        ? `<span class="muted u-fs12">Blocked: allow them in the browser's site settings</span>`
+        : bellButton("Turn on", "myAccount");
+  return `<div class="sb u-mt10" id="bellBox"><span><b>Delivery notifications</b><br><span class="muted u-fs12">${authInfo.rider ? "When an order is sent to you" : "When your order is packed or delivered"}</span></span>${state}</div>`;
 }
 async function notify(title, body, tag) {
   if (!canNotify() || Notification.permission !== "granted") return;
   const options = { body, tag, icon: "../assets/brand/kt-logo.png", vibrate: [300, 150, 300] };
   try {
     // phones show notifications only through a service worker
-    const worker = await navigator.serviceWorker?.register("delivery-worker.js");
-    if (worker) await navigator.serviceWorker.ready;
+    const worker = await deliveryWorker();
     if (worker) await worker.showNotification(title, options);
     else new Notification(title, options);
   } catch {
@@ -118,7 +184,8 @@ async function askDelivery(party, { title, ok, none, summary = "", note = "" }) 
             ? `<p class="dlproblem">${icon("exclamation-triangle-fill")} ${escapeHtml(problem)}</p>`
             : `<div class="fld u-mt10"><label>Delivery boy</label><div class="riderlist">${list.map((r) => riderChoice(r, list.length === 1)).join("")}</div></div>
         ${address || phone ? `<p class="dlto" id="dlto">${address ? `<span>${icon("geo-alt-fill")} ${escapeHtml(address)}</span>` : ""}${phone ? `<span>${icon("telephone-fill")} ${escapeHtml(phone)}</span>` : ""}</p>` : ""}
-        <div class="fld u-mt10"><label for="dlmsg">Note (${missing || "optional"})</label><textarea id="dlmsg" rows="3" maxlength="500">${escapeHtml(note)}</textarea></div>`
+        <div class="fld u-mt10"><label for="dlmsg">Note (${missing || "optional"})</label><textarea id="dlmsg" rows="3" maxlength="500">${escapeHtml(note)}</textarea></div>
+        ${canNotify() && Notification.permission === "default" ? `<div class="u-mt10" id="dlbell">${bellButton("Tell me when it is delivered", "()=>document.getElementById('dlbell')?.remove()")}</div>` : ""}`
         }
         <div class="dlbtns u-mt12">
           <button type="button" class="btn sec" id="dlback">Go back</button>
@@ -162,13 +229,9 @@ let newsTimer = null,
 /** Called when the screens open. Asks every 6 seconds; what happened meanwhile is shown at once. */
 function startDeliveryNews() {
   clearInterval(newsTimer);
-  if (
-    !authInfo?.permissions ||
-    !can("admin.settings", "admin.ownerreport") ||
-    onlyBusiness() === "pets_medic"
-  )
-    return;
+  if (!hearsDeliveries() && !(authInfo?.viewOnly && can("admin.ownerreport"))) return;
   if (headOffice()) return;
+  phoneNews();
   newsTimer = setInterval(checkDeliveryNews, 6000);
   checkDeliveryNews();
 }
@@ -208,9 +271,11 @@ function showDeliveryNews(e) {
   card.querySelector(".dlx").onclick = () => card.remove();
   card.querySelector(".dlopen").onclick = () => {
     box.remove();
-    openDeliveryStatus();
+    if (can("admin.ownerreport")) openDeliveryStatus(); // a cashier has no such page
   };
   box.appendChild(card);
+  // at the counter it would stay in front of the payment buttons
+  if (mode === "counter") setTimeout(() => card.remove(), 15000);
   notify(`${e.no} ${what}`, about, `d${e.id}`);
 }
 async function openDeliveryStatus() {
@@ -229,15 +294,11 @@ async function openDeliveryStatus() {
   if (!onlyBusiness()) bizF = "khosa_traders";
   dlFrom = dlTo = null; // today, and whatever is still open
   dlStatus = dlBoy = dlFind = "";
-  if (can("admin.ownerreport")) {
-    orPage = "deliveries";
-    return openOwnerPage("OwnerReport");
-  }
-  sTab = "delivery";
-  openOwnerPage("Settings");
+  orPage = "deliveries";
+  openOwnerPage("OwnerReport");
 }
 
-/* ---- Owner report → Deliveries (also Settings → Delivery status) ---- */
+/* ---- Owner report → Deliveries ---- */
 let dlFrom = null,
   dlTo = null,
   dlStatus = "", // "" = every status
@@ -276,7 +337,7 @@ function deliveryCard() {
         <label>Delivery boy <select id="dlboy" onchange="dlBoy=this.value;drawDeliveries()"><option value="">All</option></select></label>
         <label class="u-flex1">Find <input id="dlfind" type="search" placeholder="Customer, invoice number, address or product" value="${escapeHtml(dlFind)}" oninput="dlFind=this.value;drawDeliveries()"></label>
       </div>
-      ${canNotify() && Notification.permission === "default" ? `<p class="dlask u-mt8">${icon("bell")} <span>Get a Windows notification when an order is packed or delivered, also when this page is behind another window.</span> <button type="button" class="btn sm" onclick="allowNotifications(()=>this.closest('.dlask').remove())">Turn on</button></p>` : ""}
+      ${canNotify() && Notification.permission === "default" ? `<p class="dlask u-mt8">${icon("bell")} <span>Get a notification when an order is packed or delivered, also when this page is not in front.</span> <button type="button" class="btn sm" onclick="allowNotifications(()=>this.closest('.dlask').remove())">Turn on</button></p>` : ""}
       <div id="dlout" class="u-mt10"></div>
     </div>`);
   setTimeout(loadDeliveries, 0);

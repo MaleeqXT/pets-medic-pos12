@@ -1,81 +1,4 @@
-/* owner.css — Owner home page: figure boxes, alerts, 7-day chart, quick actions. */
-
-.kpis4 {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 8px;
-}
-
-@media (max-width: 1100px) {
-  .kpis4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.kp {
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px 13px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  box-shadow: 0 1px 2px rgba(18, 28, 40, 0.04);
-}
-
-.kp .l {
-  font-size: 11.5px;
-  color: var(--muted);
-  font-weight: 600;
-}
-
-.kp .v {
-  font-size: 19px;
-  font-weight: 750;
-  font-variant-numeric: tabular-nums;
-}
-
-.kp .s {
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
-.kpis-mini {
-  display: flex;
-  gap: 14px;
-  flex-wrap: wrap;
-  align-items: center;
-  font-size: 12.5px;
-  color: var(--muted);
-  margin: 0 2px 10px;
-}
-
-.kpis-mini b {
-  color: var(--ink);
-}
-
-.dash2 {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
-}
-
-@media (max-width: 1000px) {
-  .dash2 {
-    grid-template-columns: 1fr;
-  }
-}
-
-.alrow {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  padding: 7px 0;
-  border-top: 1px solid var(--line2);
-  font-size: 12.5px;
-}
+/* owner.css — admin pages: alert dots, insights, statements and lists. */
 
 .dot {
   flex: 0 0 8px;
@@ -90,59 +13,6 @@
 
 .dot.danger {
   background: #dc2626;
-}
-
-.bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  height: 130px;
-}
-
-.bar {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  height: 100%;
-}
-
-.bar i {
-  display: block;
-  width: 100%;
-  background: #b9dccf;
-  border-radius: 5px 5px 2px 2px;
-  min-height: 2px;
-}
-
-.bar i.now {
-  background: #19a37f;
-}
-
-.bar .bv {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ink, #191919);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.bar span {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.qa {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.qa .btn {
-  padding: 6px 8px;
-  font-size: 12.5px;
 }
 
 .rcpt {
@@ -195,10 +65,6 @@
   margin: 3px 0;
 }
 
-.insightstrip {
-  border-left: 3px solid var(--acc, #0f6e56);
-}
-
 .grid2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -228,13 +94,6 @@ body.office.kt #side button.on {
 body.office.kt #side .sback {
   border-color: #33508f;
 }
-.bizseg button .bi {
-  margin-right: 5px;
-}
-body.kt .bizseg button.on {
-  color: #0f2557;
-}
-
 /* ---- All branches ---- */
 .brfiles {
   display: grid;
@@ -857,45 +716,6 @@ body.kt .bizseg button.on {
 .sktabs button .bi {
   margin-right: 5px;
 }
-.outpick {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 12px;
-}
-.outpick button {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: #fff;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.outpick button .bi {
-  font-size: 20px;
-  color: var(--acc);
-}
-.outpick button small {
-  color: var(--muted);
-}
-.outpick button:hover {
-  border-color: var(--acc);
-}
-.outpick button.on {
-  border-color: var(--acc);
-  box-shadow: 0 0 0 1px var(--acc);
-}
-@media (max-width: 600px) {
-  .outpick {
-    grid-template-columns: 1fr;
-  }
-}
-
 /* Settings → This PC: is the PC locked to its branch? */
 .brlock {
   border-left: 4px solid #d97706;
@@ -1393,4 +1213,213 @@ body.office:not(.showhelp) .sb > .help:first-child + * {
 }
 .rtop .pills[hidden] {
   display: none;
+}
+
+/* Stock in and Stock out (stock-moves.js): one button per reason, with its quantity */
+.smvk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.smvk button {
+  flex: 1 1 130px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.smvk button span {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.smvk button:hover,
+.smvk button.on {
+  border-color: var(--acc);
+}
+.smvk button.on {
+  box-shadow: 0 0 0 1px var(--acc);
+}
+.smv .chip {
+  white-space: nowrap;
+}
+.chip.mv-lost,
+.chip.mv-count {
+  background: #faeeda;
+  color: var(--warn);
+}
+
+/* Owner report: the owner's questions (owner-checks.js) */
+.chk-biz {
+  margin: 14px 0 6px;
+  font-size: 14px;
+  color: var(--acc);
+}
+.chk-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.chk-grid .or-card {
+  margin-bottom: 0;
+}
+.chk {
+  border-top: 1px solid var(--line);
+}
+.chk summary,
+.chk-s {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 0;
+}
+.chk summary {
+  cursor: pointer;
+  list-style: none;
+}
+.chk summary::-webkit-details-marker {
+  display: none;
+}
+.chk summary:hover b {
+  text-decoration: underline;
+}
+.chk-t {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.chk-t span {
+  color: #4b5260;
+  font-size: 12.8px;
+}
+.chk-dot {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11.5px;
+}
+.chk-dot.s-act {
+  background: #dc3c3d;
+  color: #fff;
+}
+.chk-dot.s-look {
+  background: #fbb315;
+  color: #3a2600;
+}
+.chk-dot.s-ok {
+  background: #dff1e3;
+  color: #0b6b1d;
+}
+.chk-dot.s-info {
+  background: #eceef2;
+  color: #4b5260;
+}
+.chk-n {
+  color: #8a8f98;
+  transition: transform 0.15s;
+}
+.chk[open] .chk-n {
+  transform: rotate(180deg);
+}
+/* an open question takes the whole width, so its table is readable */
+.chk-grid .or-card:has(details[open]) {
+  grid-column: 1 / -1;
+}
+.chk-body {
+  padding: 0 0 10px 32px;
+}
+@media (max-width: 980px) {
+  .chk-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .chk-body {
+    padding-left: 0;
+  }
+}
+/* these tables do not sort */
+#orPage .or-t.plain th {
+  cursor: default;
+}
+
+/* Month by month (trendCard): bars standing side by side; on a phone one line per month */
+.mbars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  overflow-x: auto;
+  height: 200px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mbar {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 54px;
+  font-size: 10px;
+}
+
+.mbt {
+  width: 70%;
+}
+
+.mbt i {
+  display: block;
+  height: calc(var(--part) * 140px);
+  background: var(--brand);
+  border-radius: 3px 3px 0 0;
+}
+
+.mbar.old .mbt i {
+  background: #9fb7cf;
+}
+
+@media (max-width: 599px) {
+  .mbars {
+    display: block;
+    height: auto;
+    border: 0;
+  }
+
+  .mbar {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    gap: 8px;
+    min-width: 0;
+    padding: 5px 0;
+    font-size: 12px;
+  }
+
+  .mbar .mbm {
+    order: -1;
+  }
+
+  .mbar .mbt {
+    order: 0;
+    width: 100%;
+  }
+
+  .mbar .mbv {
+    order: 1;
+  }
+
+  .mbt i {
+    width: calc(var(--part) * 100%);
+    height: 14px;
+    border-radius: 0 3px 3px 0;
+  }
 }

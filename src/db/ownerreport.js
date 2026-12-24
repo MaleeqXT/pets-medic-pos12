@@ -7,6 +7,8 @@
 
 const branches = require('./branches');
 const reports = require('./reports');
+const shower = require('./shower');
+const { factsOf, ownerChecks } = require('./ownerchecks');
 
 const PM = 'pets_medic';
 const KT = 'khosa_traders';
@@ -777,7 +779,7 @@ function redFlags(rep, exc) {
         'Check the Exceptions report',
       );
     if (
-      !s.self &&
+      s.exportedAt &&
       s.lastEntry &&
       s.lastEntry.slice(0, 10) < rep.cur.to &&
       s.exportedAt.slice(0, 10) < rep.cur.to
@@ -881,6 +883,15 @@ const isDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
  * opts: { cur: {from, to}, prev: {from, to} | 'before' | 'year', month: 'YYYY-MM', today }
  * With no period it opens on the month of the latest entry (this PC or any branch file).
  */
+const hasEntries = (part, facts) =>
+  !!(
+    part.summary.revenue ||
+    part.summary.expenses ||
+    part.summary.purchases ||
+    facts.stock.some((p) => p.moves) ||
+    facts.owing.length ||
+    facts.owed.length
+  );
 function ownerReport(db, dir, { month, cur: c0, prev: p0, today, branch } = {}) {
   const now = today || new Date().toISOString().slice(0, 10);
   let cur;
@@ -924,7 +935,7 @@ function ownerReport(db, dir, { month, cur: c0, prev: p0, today, branch } = {}) 
     // on this PC yet still opens (empty, with `noBooks`); a code that is no branch at all = all.
     const known = [...have, ...missing].some((b) => b.code === branch);
     const pick = branch && known ? branch : null;
-    const sources = pick ? allSources.filter((s) => s.info.code === pick) : allSources;
+    const sources = pick ? allSources.filter((s) => branches.isBranch(db, s, pick)) : allSources;
     const rep = {
       cur: { ...cur, daysSoFar: daysSoFar(cur, now) },
       prev: { ...prev, daysSoFar: daysSoFar(prev, now) },
@@ -935,10 +946,15 @@ function ownerReport(db, dir, { month, cur: c0, prev: p0, today, branch } = {}) 
       customers: {},
       prices: {},
       sold: { [PM]: [], [KT]: [] }, // each product: how much of it was sold in the period
+      checks: {}, // the owner's questions, answered per business (ownerchecks.js)
     };
     const parts = { [PM]: { cur: [], prev: [] }, [KT]: { cur: [], prev: [] } };
+    const facts = { [PM]: [], [KT]: [] };
     const exc = [];
     const branchRows = [];
+    // showers, branch by branch; what is ticked on this PC counts for every branch
+    const showers = { pct: shower.showerMarkup(db), branches: [] };
+    const ownShowers = shower.showerNames(db);
     for (const s of sources) {
       const info = s.info;
       const one = { cur: {}, prev: {} };
@@ -947,16 +963,37 @@ function ownerReport(db, dir, { month, cur: c0, prev: p0, today, branch } = {}) 
           branches.remember(s, `part|${biz}|${r.from}|${r.to}`, () => partOf(s.db, biz, r));
         one.cur[biz] = part(cur);
         one.prev[biz] = part(prev);
-        const sold = branches.remember(s, `sold|${biz}|${cur.from}|${cur.to}`, () =>
-          require('./drill').soldProducts(s.db, {
-            from: cur.from,
-            to: `${cur.to} 23:59:59.999`,
-            business: biz,
-          }),
-        );
+        const soldIn = (r) =>
+          branches.remember(s, `sold|${biz}|${r.from}|${r.to}`, () =>
+            require('./drill').soldProducts(s.db, {
+              from: r.from,
+              to: `${r.to} 23:59:59.999`,
+              business: biz,
+            }),
+          );
+        const sold = soldIn(cur);
+        const names = biz === PM && new Set([...ownShowers, ...shower.showerNames(s.db)]);
+        if (names.size) {
+          const inCur = shower.showersIn(sold, names);
+          const inPrev = shower.showersIn(soldIn(prev), names);
+          if (inCur.qty || inCur.amount || inPrev.qty || inPrev.amount)
+            showers.branches.push({ name: info.name, cur: inCur, prev: inPrev });
+        }
         rep.sold[biz].push(...sold.map((x) => ({ ...x, branch: info.name })));
-        parts[biz].cur.push({ branch: info.name, code: info.code, part: one.cur[biz] });
-        parts[biz].prev.push({ branch: info.name, code: info.code, part: one.prev[biz] });
+        // books of the other business's PC go by the clinic it is set to
+        const name =
+          s.self && !dir?.view && branches.homeBusiness(s.db, info.branch_id) !== biz
+            ? branches.placeName(s.db, biz, 'This PC')
+            : info.name;
+        facts[biz].push({
+          branch: name,
+          code: info.code,
+          facts: branches.remember(s, `facts|${biz}|${cur.from}|${cur.to}|${now}`, () =>
+            factsOf(s.db, biz, { ...cur, today: now, branch_id: info.branch_id, code: info.code }),
+          ),
+        });
+        parts[biz].cur.push({ branch: name, code: info.code, part: one.cur[biz] });
+        parts[biz].prev.push({ branch: name, code: info.code, part: one.prev[biz] });
       }
       const bs = branches.remember(s, `bs|${cur.to}`, () =>
         reports.balanceSheet(s.db, { to: cur.to }),
@@ -1000,7 +1037,17 @@ function ownerReport(db, dir, { month, cur: c0, prev: p0, today, branch } = {}) 
       rep.customers[biz] = customersOf(parts[biz].cur, parts[biz].prev, withData > 1);
       rep.prices[biz] = lowPrices(parts[biz].cur.flatMap((x) => x.part.lines));
     }
+    // a PC with nothing of a business in its books is not one of its branches here
+    for (const biz of [PM, KT]) {
+      const used = facts[biz].filter((_, i) =>
+        hasEntries(parts[biz].cur[i].part, facts[biz][i].facts),
+      );
+      if (used.length) rep.checks[biz] = ownerChecks(rep, biz, used);
+    }
     rep.clinics = branchRows;
+    for (const b of showers.branches)
+      for (const x of [b.cur, b.prev]) x.profit = shower.showerProfit(x.amount, showers.pct);
+    rep.showers = showers;
     rep.flags = redFlags(rep, exc);
     return rep;
   });

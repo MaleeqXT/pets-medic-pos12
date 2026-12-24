@@ -77,6 +77,11 @@
           "label": "Settings"
         },
         {
+          "name": "admin.pcbranch",
+          "label": "Change this PC's branch or company",
+          "hint": "In Settings → This PC, so tick Settings too. The Admin PIN and a reason are still asked"
+        },
+        {
           "name": "admin.staff",
           "label": "Salaries, staff setup and activity"
         },
@@ -128,6 +133,15 @@
         }
       ]
     }
+  ],
+  "viewOnly": [
+    "admin.daybook",
+    "admin.ownerreport",
+    "admin.sales",
+    "admin.statements",
+    "admin.stock",
+    "admin.staff",
+    "admin.group"
   ],
   "defaultRoles": {
     "Manager": {
@@ -184,6 +198,18 @@
     "Khosa Traders Cashier": {
       "business": "khosa_traders",
       "permissions": ["counter.sale", "counter.expense", "counter.recovery", "counter.today"]
+    },
+    "Owner (view only)": {
+      "business": "both",
+      "permissions": [
+        "admin.daybook",
+        "admin.ownerreport",
+        "admin.sales",
+        "admin.statements",
+        "admin.stock",
+        "admin.staff",
+        "admin.group"
+      ]
     },
     "Delivery boy": {
       "business": "khosa_traders",

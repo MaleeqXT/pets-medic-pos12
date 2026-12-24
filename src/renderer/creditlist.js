@@ -68,9 +68,18 @@ function creditPaymentLines(x) {
 const creditPhone = (x) => (/^(92)?(\d)\2{8,}$/.test(x.phone || "") ? "" : x.phone || "");
 
 /** Reads the list. everyBranch: this PC and every branch the person sees (admin reports). */
-async function loadCredit(asOf, everyBranch = false) {
-  const r = await call("creditCustomers", { business: shownBusiness(), asOf, everyBranch });
-  return r && Array.isArray(r.rows) ? r : null;
+async function loadCredit(asOf, everyBranch = false, business = null) {
+  const ask = (b) => call("creditCustomers", { business: b, asOf, everyBranch });
+  // a page that follows the drop-down: its businesses, and only the branch chosen
+  const page = everyBranch && !business && followsScope();
+  const parts = await Promise.all(
+    page && !bizF ? BOTH.map(ask) : [ask(business || shownBusiness())],
+  );
+  if (!parts.every((r) => r && Array.isArray(r.rows))) return null;
+  const rows = parts.flatMap((r, i) =>
+    parts.length > 1 ? r.rows.map((x) => ({ ...x, business: BOTH[i] })) : r.rows,
+  );
+  return { ...parts[0], rows: page ? rows.filter((x) => inScope(x.src)) : rows };
 }
 
 /** The list as HTML, for a page or a document. credit.note says which days or name were picked.
@@ -80,7 +89,7 @@ function creditHtml(credit, panel) {
   if (!credit) return "";
   const { rows, asOf, note } = credit;
   const everyone = panel?.all || rows;
-  const many = new Set(everyone.map((x) => x.src)).size > 1;
+  const many = new Set(everyone.map((x) => (x.business || "") + x.src)).size > 1;
   const bands = [...CREDIT_BANDS]
     .map(([upTo, label, colour], i) => {
       const mine = everyone.filter((x) => creditBand(x.days)[1] === label);
@@ -132,7 +141,7 @@ function creditTop(credit) {
     rest = rows.slice(CREDIT_TOP);
   return {
     top,
-    many: new Set(rows.map((x) => x.src)).size > 1,
+    many: new Set(rows.map((x) => (x.business || "") + x.src)).size > 1,
     title: `Credit customers${rest.length ? `, top ${CREDIT_TOP}` : ""} (${formatDate(credit.asOf)})`,
     // [label, amount] rows under the table
     foot: [
@@ -186,7 +195,7 @@ function creditSheet(credit) {
   return {
     name: "Credit customers",
     title: "Credit customers, oldest first",
-    subtitle: `${bizName(shownBusiness())} · as on ${formatDate(asOf)}${credit.note ? ` · ${credit.note}` : ""}`,
+    subtitle: `${shownName()} · as on ${formatDate(asOf)}${credit.note ? ` · ${credit.note}` : ""}`,
     landscape: true,
     blocks: [
       {

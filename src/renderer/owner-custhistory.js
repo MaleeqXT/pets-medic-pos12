@@ -29,16 +29,13 @@ let chRows = [];
 const chKey = (r) => (r.self ? "" : r.src + ":") + r.party_id;
 const chChosen = () => chRows.find((r) => chKey(r) === String(chCust));
 async function chLoad() {
-  const R = await call("balancesAsOf", {
-    side: "ar",
-    business: bizF || undefined,
-    asOf: today(),
-  });
+  const R = await scopeBalances({ side: "ar", asOf: today() });
   const rows = R?.rows || [];
   // an account opened here for a branch's customer, not used yet: the branch's own line is enough
-  const away = new Set(rows.filter((r) => !r.self).map((r) => sameName(r.name)));
+  const who = (r) => (r.business || "") + sameName(r.name);
+  const away = new Set(rows.filter((r) => !r.self).map(who));
   const unused = (r) => r.self && !r.balance && !r.lastBill && !r.lastPaid;
-  return rows.filter((r) => !(unused(r) && away.has(sameName(r.name))));
+  return rows.filter((r) => !(unused(r) && away.has(who(r))));
 }
 
 reportPages.custhist = async (box) => {
@@ -50,7 +47,7 @@ reportPages.custhist = async (box) => {
   if (chCust && !chChosen()) chCust = "";
   const here = new Set(list.map(chKey)); // ticks of the other business are dropped
   for (const k of agPicked) if (!here.has(k)) agPicked.delete(k);
-  const branchesHere = new Set(list.map((r) => r.src)).size > 1;
+  const branchesHere = !bizF || new Set(list.map((r) => r.src)).size > 1;
   box.innerHTML = `<div class="card">
       <div class="hint help">Everything one customer bought: each product with quantity and amount, month by month, and every bill. Old Retail Plus bills and the bills made in this app are shown together. Nothing here changes the books.</div>
       <div class="row">
@@ -134,6 +131,7 @@ function chList(out) {
 function customerDetail(src, id) {
   closeModal();
   const own = src === xpSelf();
+  if (scopeBranch && scopeBranch !== src) scopeBranch = ""; // not of the branch now chosen
   chCust = (own ? "" : src + ":") + id;
   chFrom = chTo = chRp = "";
   rTab = "custhist";

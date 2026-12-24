@@ -39,6 +39,7 @@ const { makeElectron } = require('./electron');
 const context = require('./context');
 const chromium = require('./chromium');
 const laravelAuth = require('./laravel-auth');
+const { makePush } = require('./push');
 
 // ---------- options ----------
 // The address people open from outside: https only (books must travel encrypted); plain http
@@ -206,10 +207,18 @@ const outOfDate = () =>
 
 // ---------- sessions: one per browser ----------
 const shared = {}; // one sync service for all sessions
+// notifications on phones (deliveries); the online dashboard makes no entries, so it sends none
+if (!opts.headOffice)
+  safely(() => {
+    shared.push = makePush(path.join(path.dirname(dbPath), 'push.json'), {
+      site: opts.public?.secure ? opts.public.origin : null,
+    });
+  });
 const sessions = new Map();
 const newId = () => crypto.randomBytes(18).toString('base64url');
 // Practice and real books can run on the same hostname. Cookies are shared across ports.
 const sessionCookieName = `pmsid_${opts.port}`;
+const screenCookieName = `pmscreen_${opts.port}`; // what this browser works as (src/db/screens.js)
 const sessionCookie = (id) => ({
   'set-cookie': `${sessionCookieName}=${id}; Path=/; HttpOnly; SameSite=Strict${opts.public?.secure ? '; Secure' : ''}`,
 });
@@ -229,6 +238,12 @@ function newSession() {
         if (opts.demo && route.startsWith('/pos/whatsapp/'))
           throw new Error('The WhatsApp autobot does not run in the practice books.');
         return laravelAuth.request(context.current().identity, method, route, body);
+      },
+      // create = the screen is being given a place: from now on this browser has a name of its own
+      screenId: (create) => {
+        const { session: s } = context.current() || {};
+        if (s && !s.screen && create) s.screen = newId();
+        return s?.screen || null;
       },
       restartApp: () => restartSelf(),
     });
@@ -307,6 +322,7 @@ const TYPES = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -323,11 +339,12 @@ const PUBLIC = [
   /^\/src\/renderer\//,
   /^\/src\/assets\//,
   /^\/src\/[a-z-]+\.js$/,
+  /^\/pos-auth\/app[\w-]*\.(webmanifest|png)$/, // the shortcut on a phone or desktop
   /^\/node_modules\/(xlsx|jspdf|jspdf-autotable)\/dist\//,
 ];
 function sendStatic(req, res, url) {
   if (!PUBLIC.some((re) => re.test(url))) return notFound(res);
-  const file = path.join(ROOT, url);
+  const file = path.join(ROOT, url.startsWith('/pos-auth/') ? 'public' : '', url);
   if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile())
     return notFound(res);
   // The browser keeps its copy and asks "still this one?" each time (no-cache + ETag): a changed
@@ -442,7 +459,10 @@ const server = http.createServer(async (req, res) => {
       session = newSession();
       setCookie = sessionCookie(session.id);
     }
-    if (needsSession && session) session.last = Date.now();
+    if (needsSession && session) {
+      session.last = Date.now();
+      session.screen = cookies(req)[screenCookieName] || session.screen || null;
+    }
     let identity = null;
     let unlinkedAccount = false;
     if (needsSession) {
@@ -485,6 +505,11 @@ const server = http.createServer(async (req, res) => {
         () => api[name](...args),
         identity,
       );
+      // kept for a year, also after signing out: the place belongs to the screen, not the person
+      if (out?.ok && name === 'setScreenPlace')
+        setCookie = {
+          'set-cookie': `${screenCookieName}=${session.screen}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000${opts.public?.secure ? '; Secure' : ''}`,
+        };
       if (out?.ok && name === 'signOut') setCookie = rotateSessionId(session);
       if (out?.ok && name === 'authStatus') {
         out.data.loginUrl = laravelAuth.loginUrl(

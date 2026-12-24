@@ -17,6 +17,7 @@ const PS_COLS = [
   ["expiry_req", "Expiry", "bool", 50],
   ["active", "Active", "bool", 50],
   ["category", "Category", "text", 100],
+  ["supplier", "Supplier", "text", 150],
   ["urdu_name", "Urdu name", "text", 120],
 ];
 // The owner's own fields (Size, Flavour…) follow as "x:<key>" columns.
@@ -75,7 +76,7 @@ function psRows() {
     .filter(
       (p) =>
         !q ||
-        [p.code, p.name, p.company, p.category, ...Object.values(p.extra || {})]
+        [p.code, p.name, p.company, p.supplier, p.category, ...Object.values(p.extra || {})]
           .join(" ")
           .toLowerCase()
           .includes(q),
@@ -307,12 +308,12 @@ async function productLog(v) {
     return !p || inBiz(p);
   });
   const label = (f) =>
-    ({ sell_by_weight: "Sold by weight", company: "Company" })[f] ||
+    ({ sell_by_weight: "Sold by weight", company: "Company", is_shower: "Shower" })[f] ||
     (PS_COLS.find((c) => c[0] === f) || [f, f])[1];
   const fmt = (f, x) =>
     x == null
       ? '<span class="muted">blank</span>'
-      : ["sell_by_weight", "expiry_req", "active"].includes(f)
+      : ["sell_by_weight", "expiry_req", "active", "is_shower"].includes(f)
         ? +x
           ? "yes"
           : "no"

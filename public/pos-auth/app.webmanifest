@@ -1,0 +1,30 @@
+{
+  "id": "/",
+  "name": "Pets Medic POS",
+  "short_name": "Pets Medic",
+  "description": "Point of sale of The Pets Medic and Khosa Traders",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f6e56",
+  "theme_color": "#0f6e56",
+  "icons": [
+    {
+      "src": "/pos-auth/app-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/pos-auth/app-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/pos-auth/app-full-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

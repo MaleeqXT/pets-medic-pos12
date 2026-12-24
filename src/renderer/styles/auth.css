@@ -149,3 +149,17 @@ body.auth-page {
     padding: 26px 24px 29px;
   }
 }
+
+/* My account: the app icon, and the steps to add it by hand */
+#installBox {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.steps {
+  margin: 0;
+  padding-left: 22px;
+  font-size: 14px;
+  line-height: 2;
+}

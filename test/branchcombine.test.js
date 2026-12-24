@@ -143,6 +143,8 @@ test('the day Excel file has the sales and money but no cost or profit', () => {
     'Sales',
     'Expenses',
     'Recoveries',
+    'Stock written down',
+    'Stock moved, not sold',
     'Stock on hand',
     'Credit customers', // who owes, oldest first (2026-12-22)
   ]);

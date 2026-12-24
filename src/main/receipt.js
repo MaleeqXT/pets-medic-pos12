@@ -24,7 +24,16 @@ function receiptData(db, table, id) {
   const of = ['sales', 'opd', 'sale_returns', 'payments', 'vouchers', 'orders'].includes(table)
     ? db.prepare(`SELECT business FROM ${table} WHERE id = ?`).pluck().get(id)
     : null;
-  const branch = placeName(db, of, BUSINESS_NAMES[of]);
+  // a clinic whose entries were made on another branch's PC keeps its own name
+  const own =
+    of &&
+    db
+      .prepare(
+        `SELECT b.name FROM ${table} x JOIN branches b ON b.id = x.branch_id WHERE x.id = ? AND b.business = ?`,
+      )
+      .pluck()
+      .get(id, of);
+  const branch = own || placeName(db, of, BUSINESS_NAMES[of]);
   // the number of any document (src/docnumbers.js), as in the ledgers and the search
   const noOf = docNumbers(db);
   const invNo = (n) => noOf('sales', n);

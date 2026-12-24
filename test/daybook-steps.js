@@ -39,12 +39,11 @@ module.exports = [
     a.el('.daynav [title="Day after"]').click();await a.wait('#dbBody .xp-day');
     a.el('.daynav .dtoday').click();await a.wait('#dbBody .xp-day');
     if(dbDay!==today() || !a.el('#dbBody').innerText.includes('over 0.25'))throw Error('drawer '+a.el('#dbBody').innerText.slice(0,420));
-    a.set('#dbBranch',__dbData.find(x=>x.self).src,'change');
     if(!/Sales by category/.test(a.el('#dbsold').innerText)||!document.querySelector('#dbBody').lastElementChild.matches('#dbsold'))throw Error('products sold at the end');
     a.set('#dbType','vouchers','change');a.set('#dbFind','Drawer audit');
     if(document.querySelectorAll('#dbBody .xp-rows tr').length!==1)throw Error('search');
     a.el('#dbRefresh').click();await a.wait('#dbRefresh:not(:disabled)');
-    if(a.el('#dbFind').value!=='Drawer audit'||a.el('#dbType').value!=='vouchers'||!a.el('#dbBranch').value)throw Error('lost filters');
+    if(a.el('#dbFind').value!=='Drawer audit'||a.el('#dbType').value!=='vouchers')throw Error('lost filters');
     const data=await a.files('.daynav .dexp');
     if(!data.some(r=>r.includes(41.25))||JSON.stringify(data).includes('Transfer audit'))throw Error('filtered workbook');
     a.el('#dbBody .xp-rows a').click();await a.wait('#xp.on #xpBody table');
@@ -76,37 +75,12 @@ module.exports = [
     const a=dayTest;await a.tab(3,'#deo .exp');
     a.el('#dbr [title="Day before"]').click();await a.wait('#deo .exp');
     a.el('#dbr .dtoday').click();await a.wait('#deo .exp');
-    const pl=await loadAccounts(today(),today());
+    const pl=(await window.db.accounts({from:today(),to:today(),business:bizF})).data;
     const rows=await a.files('#deo .exp');
     if(!rows.some(r=>r.includes('Total sales') && r.includes(pl.revenue)) || !rows.some(r=>r.includes(0.25)))throw Error('day-end totals '+JSON.stringify(rows).slice(0,420));
     const pet=[...document.querySelectorAll('#deo .xp-a')].find(e=>e.textContent==='Daybook pet');
     pet.click();await a.wait('#xp.on #xpBody table');xpClose();
     return true;`,
-  ],
-  [
-    'Vouchers: receipt, journal validation, lines, post once, filter, downloads and reversal',
-    `
-    const a=dayTest;
-    // no menu opens this page any more (owner, 2026-12-23): its rules are tested in the place of Exceptions
-    const exceptions=reportPages.exc;reportPages.exc=reportPages.vouchers;await a.tab(4,'#vo .exp');
-    a.set('#vSearch','Drawer audit');a.el('#vo .rcpt').click();await a.wait('#modalbg.show #rpaper');closeModal();
-    a.set('#vSearch','');a.el('[onclick="journalModal()"]').click();
-    a.el('#modal button.link').click();a.el('#modal button.del').click();
-    a.set('#modal tbody tr:nth-child(1) select','money:Cash','change');
-    a.set('#modal tbody tr:nth-child(2) select','capital','change');
-    a.set('#modal tbody tr:nth-child(1) input','12.35');
-    a.set('#jvn','Journal audit');a.el('#jPost').click();
-    if(a.el('#jdiff').textContent.indexOf('12.35')<0 || journalPosting)throw Error('unbalanced');
-    a.set('#modal tbody tr:nth-child(2) td:nth-child(4) input','12.35');
-    const btn=a.el('#jPost');btn.click();btn.click();
-    await a.wait('#vo button.link');for(let i=0;i<80 && journalPosting;i++)await sleep(50);
-    a.set('#vKindFilter','journal','change');a.set('#vSearch','Journal audit');
-    if(document.querySelectorAll('#vo tbody tr').length!==1)throw Error('posting '+a.el('#vo').innerText);
-    if(!(await a.files('#vo .exp')).some(r=>r.includes(12.35)))throw Error('journal amount');
-    a.el('#vo button.link').click();a.set('#rvr','Journal test reversal');
-    a.el('#modal .sb button:last-child').click();await a.wait('#vo .chip.danger');
-    reportPages.exc=exceptions;
-    return appData.vouchers.filter(x=>x.note==='Journal audit').length===1;`,
   ],
   [
     'Exceptions: date validation, checks, count variance, navigation and downloads',
@@ -140,7 +114,7 @@ module.exports = [
       if(!a.el('#dbBody').innerText.includes('Drawer audit'))throw Error('late response');
       a.el('.daynav [title="Day after"]').click();await a.wait('#dbBody .xp-day');
       if(dbDay!==today())throw Error('future date');
-      a.el('.bizseg [data-k=khosa_traders]').click();await a.wait('#dbBody .xp-day');
+      pickScope('khosa_traders');await a.wait('#dbBody .xp-day');
       if(a.el('#dbBody').innerText.includes('Drawer audit'))throw Error('wrong business');
       await a.tab(2,'#ko .exp');
       return !a.el('#ko').innerText.includes('Drawer audit');

@@ -138,7 +138,7 @@ module.exports = [
       try { returnModal(open.id); if(!/today/.test(a.el('#rolder').textContent)) throw Error('hint'); } finally { open.date=was; closeModal(); }
     } finally { sale.date=old; }
     try {
-    await window.db.unlock('1234'); mode='office'; bizF=sale.business; orPage='period'; orCur=null; orBr=null; await refresh(); openOwnerPage('OwnerReport');
+    await window.db.unlock('1234'); mode='office'; bizF=sale.business; orPage='period'; orCur=null; await refresh(); openOwnerPage('OwnerReport');
     const tile=await a.wait(()=>document.querySelector('#orKpis [data-k="Returns"]'));
     if(!/Today: Rs \\d/.test(tile.textContent)) throw Error('dashboard tile '+tile.textContent);
     tile.querySelector('a').click();
@@ -420,23 +420,92 @@ module.exports = [
     } finally {askConfirm=oldConfirm;}`,
   ],
   [
+    'POS on a phone: the bar to the bill, no zoom, the keyboard stays away',
+    `
+    const keep={bill,seen:billInView,touch:window.matchMedia,sub:cSub};
+    try{
+      cSub='sale';bill=null;render();
+      const p=appData.products.find(p=>p.business===shownBusiness()&&!p.sellByWeight);
+      addToBill(p.id);addToBill(p.id);
+      billInView=false;drawBillBar();
+      const bar=document.getElementById('billbar');
+      if(bar.hidden||!/1 item/.test(bar.textContent)||!bar.textContent.includes(document.getElementById('btot').textContent))throw Error('bar: '+bar.textContent);
+      if((getComputedStyle(bar).display==='none')!==(innerWidth>=900))throw Error('the bar is for phones only');
+      billInView=true;drawBillBar();if(!bar.hidden)throw Error('bar over the bill');
+      const q=document.getElementById('q');
+      q.blur();focusBox(q);if(document.activeElement!==q)throw Error('PC: ready to type');
+      window.matchMedia=()=>({matches:true});
+      q.blur();addToBill(p.id);if(document.activeElement===q)throw Error('phone: the keyboard opened');
+      return true;
+    }finally{window.matchMedia=keep.touch;bill=keep.bill;cSub=keep.sub;render();}`,
+  ],
+  [
+    'on a phone: every price is in reach, the app icon is offered, the period report fits',
+    `
+    const t=document.createElement('table');t.innerHTML='<thead><tr><th>Name</th><th>Price</th></tr></thead><tbody><tr><td><input value="A"></td><td><input value="10"></td></tr></tbody>';
+    const wrap=document.createElement('div');wrap.className='pswrap';wrap.append(t);document.body.append(wrap);
+    try{if(!labelCells(t)||t.rows[1].cells[1].dataset.l!=='Price')throw Error('price sheet as cards');}finally{wrap.remove();}
+    const keep=[window.PM_WEB,window.installPrompt];
+    try{
+      window.PM_WEB=true;if(!installBox().includes('installApp()'))throw Error('no button for the icon');
+      window.installPrompt=null;await installApp();
+      if(document.querySelectorAll('#modal .steps li').length!==3)throw Error('steps to add the icon');
+      closeModal();
+      let asked=0;window.installPrompt={prompt(){asked++},userChoice:Promise.resolve({outcome:'dismissed'})};
+      await installApp();if(asked!==1||window.installPrompt)throw Error('the browser asks once');
+    }finally{[window.PM_WEB,window.installPrompt]=keep;closeModal();}
+    if(!SCREEN_CSS.includes('max-width:599px'))throw Error('documents on a phone');
+    return true;`,
+  ],
+  [
     'POS Stock: filters, delivery search, quantity edit, remove and owner queue',
     `
     const a=posCheck;
     a.el('.ctabs [onclick*="stock"]').click();
     for(let i=0;i<document.querySelectorAll('#stkseg button').length;i++)
       document.querySelectorAll('#stkseg button')[i].click();
-    a.el('[onclick="newStockReceipt()"]').click();
+    // stock out is the owner's page (2026-12-24)
+    if(document.querySelector('#stkparts [data-k=out]'))throw Error('no stock out for the cashier');
+    // from the list of items straight to the form, and taken off again
+    a.el('#stkparts [data-k=have]').click();
+    a.el('#stkl [onclick^="stockInFor("]').click();
+    if(!a.el('#rvl .rvline'))throw Error('cashier stock in');
+    a.el('#rvl button.del').click();
     const supplier=a.el('#rvs');
     if(supplier.options.length>1)supplier.selectedIndex=1;
     a.input('#rvq','POS-UI');a.el('#rvr .resrow').click();
-    a.el('#rvl button.del').click();
     a.input('#rvq','POS-UI');a.el('#rvr .resrow').click();
     a.input('#rvqty0','0'); a.el('#rvsave').click();
-    if (saving || !document.querySelector('#modalbg.show')) throw Error('invalid delivery submitted');
+    if (saving || !rcvDraft.lines.length) throw Error('empty delivery submitted');
+    a.input('#rvqty0','1.5'); a.el('#rvsave').click();
+    if (saving || !rcvDraft.lines.length) throw Error('half a piece submitted');
+    // counted in boxes: 2 boxes of 6 = 12; then back to pieces
+    a.el('#rvl .rvhow .link').click();a.input('#rvqty0','2');a.input('#rvsize0','6');
+    if(!/12 pieces/.test(a.el('#rvsum0').textContent))throw Error('boxes');
+    a.el('#rvl .rvhow .link').click();
     a.input('#rvqty0','2');a.input('#rvb','POS-AUDIT-DELIVERY');
+    if(supplier.options.length<2)a.input('#rvsname','Audit Seller');
+    const rvWas=prod(rcvDraft.lines[0].productId).qty;
     a.el('#rvsave').click();
     const row=await a.wait(()=>appData.stockReceipts.find(r=>r.billNo==='POS-AUDIT-DELIVERY'));
+    await a.wait(()=>document.querySelector('#rvlist'));
+    // one searchable list: by bill number, by item with its total, and nothing for a wrong word
+    a.input('#seq','audit-delivery');
+    if(document.querySelectorAll('#rvlist tbody tr').length!==1)throw Error('entry search');
+    a.input('#seq','no such thing');
+    if(document.querySelector('#rvlist'))throw Error('wrong search');
+    a.input('#seq',row.no);
+    if(!/came 1 time: 2 pieces/.test(a.el('.setotal').textContent))throw Error('entry total');
+    a.el('#rvlist [onclick^="stockEntryBill"]').click();
+    const paper=a.el('#seDoc').shadowRoot.textContent;
+    if(!/Bill of entry/.test(paper)||!paper.includes(row.no)||!/2 pieces/.test(paper)||/cost/i.test(paper))throw Error('bill of entry');
+    closeModal();a.input('#seq','');
+    // the day report and its Excel sheet name the delivery
+    const stock=await loadStock(today(),today());
+    if(!/POS-AUDIT-DELIVERY/.test(stockHtml(stock))||!/Added to stock/.test(stockHtml(stock)))throw Error('day report');
+    if(!stockSheet(stock,'').blocks[0].rows.length)throw Error('excel');
+    // in stock at once: the cashier does not wait for the owner
+    if(prod(row.lines[0].productId).qty!==rvWas+2)throw Error('not in stock');
     return row.status==='pending' && row.lines[0].qty===2;`,
   ],
   [
@@ -547,11 +616,11 @@ module.exports = [
         a.el('#modal [onclick^="reopenDay("]').click();
         await a.wait(()=>!isDayClosed(today()));
       }
-      if(document.querySelector('#view input[type=date], #view [onclick^="counterReportModal"]'))throw Error('Today shows only today');
+      if(document.querySelector('#view input[type=date]'))throw Error('Today shows only today');
       const realPdf=saveDocPdf; let day;
       try { saveDocPdf=(doc,name)=>{day=[docPrintPage(doc,name),name];}; a.el('#daypdf').click(); await a.wait(()=>day); } finally {saveDocPdf=realPdf;}
       if(!day[1].startsWith('Day report')||!day[0].startsWith('<!--report-page:')||!day[0].includes('Sales summary')) throw Error('day PDF');
-      counterReportModal();
+      a.el('#dayperiod').click();
       for(const button of document.querySelectorAll('[data-cr]'))button.click();
       a.el('#crAll').click();
       const oldSave=saveFile, oldCall=call, oldPdf=saveDocPdf;

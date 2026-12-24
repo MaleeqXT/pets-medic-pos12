@@ -5,7 +5,7 @@
 //
 // The desktop app signs in with PINs and does not use this file.
 
-const { groups } = require('../access/permissions.json');
+const { groups, viewOnly: VIEW_PAGES } = require('../access/permissions.json');
 
 const names = (key) => groups.find((g) => g.key === key).permissions.map((p) => p.name);
 const ALL = groups.flatMap((g) => g.permissions.map((p) => p.name));
@@ -94,6 +94,7 @@ const RULES = {
   ageing: customers,
   branchAccounts: customers, // only the branches this person may see
   creditCustomers: [...c('today'), ...customers],
+  stockBook: [...c('today', 'stock'), ...BOOKS],
   followUps: customers,
   addFollowUp: customers,
   logMessage: customers,
@@ -119,6 +120,10 @@ const RULES = {
   deliveries: a('settings', 'ownerreport'),
   cancelDelivery: a('settings'),
   myDeliveries: ['delivery.work'],
+  // notifications on the person's own phone
+  pushKey: ['delivery.work', ...c('sale'), ...a('settings', 'ownerreport')],
+  pushSave: ['delivery.work', ...c('sale'), ...a('settings', 'ownerreport')],
+  pushRemove: ANY,
   deliveryStep: ['delivery.work'],
 
   // stock
@@ -159,6 +164,7 @@ const RULES = {
   alerts: BOOKS,
   dataHealth: a('daybook'),
   exceptions: a('daybook', 'sales'),
+  scopeState: a('sales', 'stock'),
   accounts: trail,
   ownerReport: a('ownerreport'),
   compare: a('sales', 'statements'),
@@ -193,9 +199,10 @@ const RULES = {
   saveUi: a('settings'),
   setPin: a('settings'),
   setCutoff: a('settings'),
-  setCounterBusiness: a('settings'),
-  setThisBranch: a('settings'),
-  setClinic: a('settings'),
+  setCounterBusiness: a('pcbranch'),
+  setThisBranch: a('pcbranch'),
+  setScreenPlace: a('pcbranch'),
+  setClinic: a('pcbranch'),
   importParties: a('settings'),
   historyImport: a('settings'),
   retailPlusRead: a('settings'),
@@ -223,6 +230,26 @@ const RULES = {
   staffLedger: a('staff'),
   activity: a('staff'),
 };
+// A look-only account (the owner's own login, 2026-12-24: every figure of both businesses, nothing
+// to change) may run these and nothing else. Anything new is refused until it is listed here.
+const LOOK = new Set(
+  `authStatus signIn signOut setWorkspace state scopeState clockCheck warm appVersion syncStatus
+  lock printDoc savePdf savePicture partyLedger ledgerPdf ledgerPicture printStatement
+  partyEvaluation accountAlerts ageing branchAccounts creditCustomers stockBook followUps receiptPreview
+  daySummary periods deliveryNews deliveries openReceipt openStockBill productChanges productLedger
+  dayBook dayEnd soldBetween periodBooks returnsList cashierShifts cashierShift trace findDocument
+  traceLines traceParties statementOf entry ownerLatestDay alerts dataHealth exceptions accounts
+  ownerReport compare monthly bankReceipts balancesAsOf allStatements accountLedgers
+  accountLedgersDoc customerPurchases historyQuery cashFlow trialBalance stockValueAt
+  expensesByMonth combined groupProducts branchFiles exportBranchExcel staffList salarySheet
+  staffLedger activity`.split(/\s+/),
+);
+/** args: of the user page, only the person's own password. */
+const looksOnly = (channel, args = []) => {
+  const name = actionOf(channel);
+  return LOOK.has(name) || (name === 'userAccess' && args[0] === 'changePassword');
+};
+
 // The channel has another name than the window.db action.
 const CHANNEL_NAMES = { latestDay: 'ownerLatestDay' };
 
@@ -262,4 +289,15 @@ function allowed(channel, args, { permissions, office }) {
   return rule.some((p) => (isDelivery(p) || isCounter(p) !== office) && permissions.includes(p));
 }
 
-module.exports = { ALL, RULES, CHANNEL_NAMES, actionOf, clean, profile, allowed };
+module.exports = {
+  ALL,
+  RULES,
+  LOOK,
+  VIEW_PAGES,
+  CHANNEL_NAMES,
+  actionOf,
+  clean,
+  profile,
+  allowed,
+  looksOnly,
+};

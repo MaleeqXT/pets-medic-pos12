@@ -32,8 +32,10 @@ const PARENT = {
   staff_changes: ['staff_id', 'staff'],
   delivery_events: ['delivery_id', 'deliveries'],
 };
-const counterIs = (biz) =>
-  `coalesce((SELECT value FROM main.settings WHERE key = 'counter_business'), 'pets_medic') = ${biz}`;
+const counterIs = (biz, place) =>
+  place
+    ? `'${place.counter}' = ${biz}`
+    : `coalesce((SELECT value FROM main.settings WHERE key = 'counter_business'), 'pets_medic') = ${biz}`;
 // Tables with a rule of their own; the rest have neither a business nor anything that tells one.
 const OWN_RULE = {
   // money sent over from the other business is in both books
@@ -49,25 +51,65 @@ const OWN_RULE = {
 // The figures kept with a closed day or month are stored per business.
 const SUMMARIES = ['day_closes', 'month_closes'];
 
-function limitBooks(db, business) {
-  if (!BUSINESSES.includes(business)) throw new Error('Unknown business');
+// place (src/db/screens.js): of The Pets Medic only one clinic's entries, and the settings say what the
+// screen works as. Stock is counted for that place's branch, so Khosa Traders' stock goes along with it.
+const ONE_CLINIC = (place) =>
+  `(business IS NULL OR business <> 'pets_medic' OR branch_id = ${Number(place.clinicId)})`;
+const CLINIC_PARENTS = new Set([
+  'sales',
+  'opd',
+  'purchases',
+  'sale_returns',
+  'purchase_returns',
+  'orders',
+  'stock_transfers',
+  'stock_receipts',
+  'deliveries',
+]);
+const settingsOf = (place) => ({
+  current_branch_id: String(place.drawer),
+  counter_business: place.counter,
+  pm_branch: place.clinic || '*',
+});
+const NOT_ENTRIES = new Set(['staff', 'users', 'branches']);
+function limitBooks(db, business, place = null) {
+  if (business ? !BUSINESSES.includes(business) : !place) throw new Error('Unknown business');
   const biz = `'${business}'`;
+  if (place) {
+    const says = Object.entries(settingsOf(place));
+    db.exec(
+      `CREATE TEMP VIEW settings AS SELECT key, value FROM main.settings
+         WHERE key NOT IN (${says.map(([k]) => `'${k}'`).join(', ')})
+       ${says.map(([k, v]) => `UNION ALL SELECT '${k}', '${v}'`).join(' ')}`,
+    );
+  }
   const other = BUSINESSES.find((b) => b !== business);
   const tables = db.prepare("SELECT name FROM main.sqlite_master WHERE type = 'table'").pluck();
   for (const name of tables.all()) {
     const columns = db.prepare('SELECT name FROM pragma_table_info(?)').pluck().all(name);
     const parent = PARENT[name];
     let where = null;
-    if (OWN_RULE[name]) where = OWN_RULE[name](biz);
-    else if (columns.includes('business')) where = `business = ${biz}`;
-    else if (parent)
-      where = `${parent[0]} IN (SELECT id FROM main.${parent[1]} WHERE business = ${biz})`;
+    const ofClinic = place && !NOT_ENTRIES.has(name) && columns.includes('branch_id');
+    if (business && OWN_RULE[name]) where = OWN_RULE[name](biz, place);
+    else if (business && columns.includes('business')) where = `business = ${biz}`;
+    else if (parent) {
+      const rows = [
+        business && `business = ${biz}`,
+        place && CLINIC_PARENTS.has(parent[1]) && ONE_CLINIC(place),
+      ].filter(Boolean);
+      if (rows.length)
+        where = `${parent[0]} IN (SELECT id FROM main.${parent[1]} WHERE ${rows.join(' AND ')})`;
+    }
+    if (ofClinic && columns.includes('business'))
+      where = [where && `(${where})`, ONE_CLINIC(place)].filter(Boolean).join(' AND ');
     const list = columns.map((c) =>
-      SUMMARIES.includes(name) && c === 'summary'
-        ? `json_remove(summary, '$.${other}') AS summary`
-        : `"${c}"`,
+      place && name === 'stock_moves' && c === 'branch_id'
+        ? `${place.drawer} AS branch_id`
+        : business && SUMMARIES.includes(name) && c === 'summary'
+          ? `json_remove(summary, '$.${other}') AS summary`
+          : `"${c}"`,
     );
-    if (where || SUMMARIES.includes(name))
+    if (where || (business && SUMMARIES.includes(name)) || (place && name === 'stock_moves'))
       db.exec(
         `CREATE TEMP VIEW "${name}" AS SELECT ${list.join(', ')} FROM main."${name}"${where ? ` WHERE ${where}` : ''}`,
       );
@@ -76,11 +118,11 @@ function limitBooks(db, business) {
 }
 
 /** The books in `file`, read-only; with a business, only that business's rows. */
-function openBooks(file, business = null) {
+function openBooks(file, business = null, place = null) {
   const db = new Database(file, { readonly: true, timeout: 5000 });
-  if (!business) return db;
+  if (!business && !place) return db;
   try {
-    return limitBooks(db, business);
+    return limitBooks(db, business, place);
   } catch (e) {
     db.close();
     throw e;
@@ -193,6 +235,7 @@ const ACTIONS = {
   ageing: READ,
   branchAccounts: READ,
   creditCustomers: READ,
+  stockBook: READ,
   accountAlerts: READ,
   periods: READ,
   productChanges: READ,
@@ -214,6 +257,7 @@ const ACTIONS = {
   dataHealth: READ,
   exceptions: READ,
   accounts: READ,
+  scopeState: READ,
   ownerReport: READ,
   warm: READ,
   compare: READ,
@@ -250,6 +294,9 @@ const ACTIONS = {
   deliveryNews: khosa,
   deliveries: khosa,
   myDeliveries: khosa,
+  pushKey: FREE, // the person's own phone
+  pushSave: FREE,
+  pushRemove: FREE,
   deliveryStep: row('deliveries'),
   cancelDelivery: row('deliveries'),
   sendDelivery: row('sales'),
@@ -316,8 +363,13 @@ const ACTIONS = {
   exportBranchFile: whole, // the complete books
   setLogins: whole,
   setCutoff: whole,
-  setThisBranch: whole,
-  setClinic: whole,
+  // a login of one business may move only a PC of that business, between its own branches
+  setThisBranch: (c, [id]) => {
+    c.ownPc();
+    c.row('branches', id);
+  },
+  setScreenPlace: FREE, // the handler lets a login choose only its own business and branches
+  setClinic: (c) => c.refs({ business: 'pets_medic' }),
   historyImport: whole,
   retailPlusRead: whole,
   closeMonth: whole,
@@ -377,7 +429,7 @@ function check(business, { name, args, read, db }) {
       list[1] = { ...opts, defaultBusiness: business, onlyBusiness: business };
     },
     drawer() {
-      const pc = db
+      const pc = read()
         .prepare("SELECT value FROM settings WHERE key = 'counter_business'")
         .pluck()
         .get();
@@ -385,6 +437,16 @@ function check(business, { name, args, read, db }) {
         throw new Error(
           'The cash on this PC is counted and the day closed by the business its counter works for.',
         );
+    },
+    ownPc() {
+      const home = db
+        .prepare(
+          `SELECT business FROM branches WHERE id =
+            (SELECT value FROM settings WHERE key = 'current_branch_id')`,
+        )
+        .pluck()
+        .get();
+      if ((home || 'pets_medic') !== business) throw new Error(OTHER);
     },
     whole() {
       for (const t of ['ledger', 'products', 'parties', 'staff'])
@@ -402,4 +464,4 @@ function check(business, { name, args, read, db }) {
   ACTIONS[name](c, args);
 }
 
-module.exports = { BUSINESSES, ACTIONS, limitBooks, openBooks, check };
+module.exports = { BUSINESSES, PARENT, ACTIONS, limitBooks, openBooks, check };

@@ -13,7 +13,6 @@ const transactions = require('../src/db/transactions');
 const branches = require('../src/db/branches');
 const workbook = require('../src/db/workbook');
 const ownerReport = require('../src/db/ownerreport');
-const PAYPLAN = require('../src/payplan');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-flow-'));
 const D1 = '2026-12-07';
@@ -152,77 +151,4 @@ test('three branches send their day files to the owner PC: the group adds up, no
   // nothing was copied into the owner PC's own books
   assert.equal(owner.db.prepare('SELECT count(*) n FROM sales').get().n, 1);
   assert.equal(owner.db.prepare('SELECT count(*) n FROM branch_imports').get().n, 4);
-});
-
-test('supplier payment plan: the oldest debts are paid first, and nothing more than the money', () => {
-  const rows = [
-    {
-      party_id: 1,
-      name: 'A',
-      balance: 1000,
-      oldest: '2026-08-01',
-      d90_plus: 600,
-      d61_90: 0,
-      d31_60: 400,
-      d0_30: 0,
-    },
-    {
-      party_id: 2,
-      name: 'B',
-      balance: 500,
-      oldest: '2026-07-01',
-      d90_plus: 300,
-      d61_90: 200,
-      d31_60: 0,
-      d0_30: 0,
-    },
-    {
-      party_id: 3,
-      name: 'C',
-      balance: 800,
-      oldest: '2026-11-20',
-      d90_plus: 0,
-      d61_90: 0,
-      d31_60: 0,
-      d0_30: 800,
-    },
-    {
-      party_id: 4,
-      name: 'Advance',
-      balance: -200,
-      oldest: null,
-      d90_plus: 0,
-      d61_90: 0,
-      d31_60: 0,
-      d0_30: 0,
-    },
-  ];
-  const none = PAYPLAN.plan(rows, 0);
-  assert.equal(none.planned, 0);
-  assert.equal(none.owed, 2300);
-  assert.equal(none.rows.length, 3, 'a supplier in advance is left out');
-
-  // 1,000: all over-90 (300 + 600), then B's 61–90 gets the last 100
-  const p = PAYPLAN.plan(rows, 1000);
-  const pay = Object.fromEntries(p.rows.map((r) => [r.name, r.pay]));
-  assert.deepEqual(pay, { B: 400, A: 600, C: 0 });
-  assert.equal(p.rows[0].name, 'B', 'the supplier with the oldest bill comes first');
-  assert.equal(p.covered, 'd90_plus');
-  assert.equal(p.planned, 1000);
-  assert.equal(p.left, 0);
-  assert.equal(p.afterOwed, 1300);
-  assert.equal(p.rows.find((r) => r.name === 'A').after, 400);
-
-  // not enough even for the over-90 debts: the oldest supplier first
-  const small = PAYPLAN.plan(rows, 350);
-  assert.equal(small.rows.find((r) => r.name === 'B').pay, 300);
-  assert.equal(small.rows.find((r) => r.name === 'A').pay, 50);
-  assert.equal(small.covered, null);
-
-  // more than everything owed: everyone cleared, the rest is left over
-  const all = PAYPLAN.plan(rows, 3000);
-  assert.equal(all.planned, 2300);
-  assert.equal(all.left, 700);
-  assert.equal(all.afterOwed, 0);
-  assert.ok(all.rows.every((r) => r.after === 0));
 });

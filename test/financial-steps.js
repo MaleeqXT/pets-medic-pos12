@@ -112,16 +112,16 @@ module.exports = [
     await fin.tab('expmonth');
     fin.input('#exn',37); await fin.click('#rb .btn:not(.exp .btn)','#exo .neg');
     fin.input('#exn',36); await fin.click('#rb .row .btn');
-    fin.input('#exb',appData.meta.branchId,'change'); await fin.wait('#exo .exp');
+    pickScope('ST'); if(document.getElementById('scopeSel').value!=='ST')throw Error('branch'); await fin.wait('#exo .exp');
     if(_reportData['Expenses by month'].head.length!==39 || !fin.el('#exo').innerText.includes('123.45')) throw Error('months');
     await fin.exports();
     await fin.click('#exo [data-xp]','#xpBody .xp-rows tr'); await fin.click('#xp [onclick="xpClose()"]');
-    fin.input('#exb','','change'); await fin.wait('#exo .exp');
+    pickScope('pets_medic'); await fin.wait('#exo .exp');
     await fin.click('#exo [data-xp]','#xpBody .xp-rows tr'); await fin.click('#xp [onclick="xpClose()"]');
     await fin.tab('pl');
-    await fin.click('.bizseg [data-k=khosa_traders]','#plo .exp');
+    pickScope('khosa_traders'); await fin.wait('#plo .exp');
     if(document.getElementById('tpmo') || !fin.el('#plo').innerText.includes('77.25')) throw Error('business');
-    await fin.click('.bizseg [data-k=pets_medic]','#plo .exp');
+    pickScope('pets_medic'); await fin.wait('#plo .exp');
     return fin.el('#plo').innerText.includes('123.45');`,
   ],
   [

@@ -9,7 +9,6 @@ const COUNTER_SCREENS = {
   summary: (v) => summaryScreen(v),
   accounts: (v) => accountsScreen(v),
   orders: (v) => ordersScreen(v),
-  vouchers: (v) => vouchersScreen(v),
   transfers: (v) => transfersScreen(v),
   reminders: (v) => remindersScreen(v),
   stock: (v) => stockScreen(v),
@@ -19,7 +18,7 @@ function counter(v) {
 }
 
 // Today screen: only today (owner, 2026-12-23). Earlier days and period reports are in the dashboard
-// (Owner report → Day-end report). A mistake found later is reversed today and listed under
+// (Day book → Day-end). A mistake found later is reversed today and listed under
 // "Corrections to earlier days", so a closed day keeps the figures it was closed with.
 function summaryScreen(v) {
   const d = today(),
@@ -47,7 +46,7 @@ function summaryScreen(v) {
           <div class="flex"><b>${icon("calendar3")} Today, ${escapeHtml(formatDate(d))}</b>
         ${closed ? `<span class="chip">${icon("lock")} Day closed</span>` : '<span class="chip ok">Open</span>'}
         ${closed ? `<button class="btn sm sec" onclick="reopenDayModal('${d}')">Reopen day</button>` : ""}</div>
-          <div class="flex"><button class="btn sm" id="daypdf" onclick="dayReportPdf(this)" title="Everything of today: sales, money, products sold, credit customers, every entry">${icon("filetype-pdf")} Today's report PDF</button></div>
+          <div class="flex"><button class="btn sm" id="dayperiod" onclick="counterReportModal()" title="Any day, or from any date to any date: PDF, Excel or print">${icon("calendar-range")} Period</button><button class="btn sm" id="daypdf" onclick="dayReportPdf(this)" title="Everything of today: sales, money, products sold, credit customers, every entry">${icon("filetype-pdf")} Today's report PDF</button></div>
         </div>
       </div>`),
   );
@@ -148,7 +147,7 @@ function summaryScreen(v) {
         </div>`
           : ""
       }
-            <div class="muted u-fs11 u-mt4">If it is on the shelf, tell the owner so the delivery gets entered.${isKT() ? ` To order: ${icon("pencil-square")} Orders → ${icon("lightning-charge")} Fill from low stock.` : " If it has run out, tell the owner what to order."}</div>
+            <div class="muted u-fs11 u-mt4">If it is on the shelf, write it down in Stock → Stock in.${isKT() ? ` To order: Stock → Orders to suppliers → ${icon("lightning-charge")} Fill from low stock.` : " If it has run out, tell the owner what to order."}</div>
           </div>`),
       );
   }
@@ -403,7 +402,7 @@ async function closeDayConfirmed(day) {
 async function daySummaryModal(day, justClosed = false) {
   const sum = await call("daySummary", day);
   if (!sum) return;
-  sum.credit = await loadCredit(day);
+  [sum.credit, sum.stock] = await Promise.all([loadCredit(day), loadStock(day, day)]);
   const body = daySummaryDoc(day, sum);
   openModal(`<div class="sb u-mb8">
       <h3 class="u-m0">Day summary — ${escapeHtml(formatDate(day))}</h3>
@@ -529,6 +528,7 @@ function daySummaryDoc(day, sum) {
     </table>
     ${returnsText(returnsOf(returns)) ? `<ul class="notes"><li>${returnsText(returnsOf(returns))}</li></ul>` : ""}
     ${soldHtml(soldFrom([...sales, ...returns], opd))}
+    ${stockHtml(sum.stock)}
     <h4>Money out</h4>
     <table>
       <thead><tr><th>What</th><th class="n">Entries</th><th class="n">Amount</th></tr></thead>
@@ -732,8 +732,10 @@ function saleScreen(v) {
         <button class="savebig${kt ? " slim" : ""}" onclick="saveBill()">Save ${kt ? "invoice" : "sale"} <span class="key">F9</span></button>${ordersOnSale() ? `<button class="saveord" id="saveord" onclick="saveBillAsOrder()" title="Notes the order only: no stock or money moves until it becomes an invoice">${icon("pencil-square")} Save as order <small>(deliver later)</small></button>` : ""}
         </div>
     </aside>
+    <button type="button" class="billbar" id="billbar" hidden onclick="goToBill()"><span id="bbcount"></span><b id="bbtot"></b><span>${kt ? "Invoice" : "Bill"} ${icon("arrow-down")}</span></button>
       </div>`),
   );
+  watchBill();
   const q = document.getElementById("q");
   q.addEventListener("input", () => {
     resHi = 0;
@@ -762,7 +764,7 @@ function saleScreen(v) {
   drawRes("");
   drawBill();
   drawOpenOrders();
-  fitRecent();
+  fitBlank();
   const t = today(),
     todaySales = appData.sales.filter((s) => s.date === t && s.business === shownBusiness());
   if (todaySales.length) {
@@ -792,7 +794,7 @@ function saleScreen(v) {
     );
   }
   // Khosa Traders: the customer is step 1, so the cursor starts there until one is chosen
-  setTimeout(() => (kt && !bill?.customerId ? custBox() || q : q)?.focus(), 60);
+  setTimeout(() => focusBox(kt && !bill?.customerId ? custBox() || q : q), 60);
 }
 const custBox = () => document.querySelector("#custfirst .combo input");
 
@@ -821,7 +823,7 @@ async function clearBill() {
 function billCustPicked(v) {
   bill.customerId = v;
   drawCustInfo();
-  if (v) document.getElementById("q")?.focus();
+  if (v) focusBox(document.getElementById("q"));
 }
 // What the cashier should know about the chosen customer (owner 2026-12-10): over the credit
 // limit, money older than 90 days or dead money, and an open or broken promise.
@@ -902,105 +904,27 @@ function matchP(qq) {
     .slice(0, 30)
     .map((x) => x[1]);
 }
-// Nothing typed: tiles with item names only (owner, 2026-12-23). The high runners stay at the top:
-// the items on the most bills of the last 30 days, today's included (bills, not quantity, so kg and
-// pieces compare). Below them the items sold last, newest first; as the day fills up with different
-// items the older ones drop off the end. 8 + 24 comes from the shops' own sales of Oct to Dec 2026:
-// it holds about 9 in 10 of the items sold next, and the busiest day had 31 different items.
-// While a shop has sold only a few items, its other products (A to Z) fill the space that is left.
-const HIGH_RUNNERS = 8,
-  RECENT_ITEMS = 24,
-  MORE_ITEMS = 60;
-function suggestedItems() {
-  const bills = appData.sales
-    .filter((s) => s.business === shownBusiness() && !s.isReturn && !s.isReversal && !s.reversedBy)
-    .sort(
-      (a, b) => (b.date + (b.time || "")).localeCompare(a.date + (a.time || "")) || b.id - a.id,
-    );
-  const from = addDays(today(), -30);
-  const items = new Map(); // newest first
-  for (const s of bills) {
-    for (const id of new Set((s.lines || []).map((l) => l.productId))) {
-      const p = prod(id);
-      if (!p || p.active === false) continue;
-      if (!items.has(id)) items.set(id, { p, bills: 0 });
-      if (s.date >= from) items.get(id).bills++;
-    }
-  }
-  const all = [...items.values()];
-  const high = all
-    .filter((x) => x.bills > 1)
-    .sort((x, y) => y.bills - x.bills)
-    .slice(0, HIGH_RUNNERS);
-  const recent = all.filter((x) => !high.includes(x)).slice(0, RECENT_ITEMS);
-  const more = appData.products
-    .filter((p) => p.active !== false && p.business === shownBusiness() && !items.has(p.id))
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .slice(0, MORE_ITEMS);
-  return { high: high.map((x) => x.p), recent: recent.map((x) => x.p), more };
-}
-function itemTiles() {
-  const { high, recent, more } = suggestedItems();
-  // two products with one name (NOURVET twice): the code tells them apart
-  const shown = [...high, ...recent, ...more].map((p) => p.name.trim().toLowerCase());
-  const twin = (p) => shown.filter((n) => n === p.name.trim().toLowerCase()).length > 1;
-  const tile = (p, cls) =>
-    `<button type="button" class="itile ${cls}" data-id="${p.id}" onclick="addToBill(${p.id})" title="${escapeHtml(p.name)} · Rs ${formatNumber(p.retail)}${p.isService ? "" : ` · stock ${formatQty(p.qty)}`}"><span>${escapeHtml(p.name)}${twin(p) ? ` <small>${escapeHtml(p.code)}</small>` : ""}</span></button>`;
-  const part = (title, list, cls) =>
-    list.length
-      ? `<div class="rcap ${cls}">${title}</div><div class="itiles">${list.map((p) => tile(p, cls)).join("")}</div>`
-      : "";
-  return (
-    part(`${icon("graph-up-arrow")} High runners`, high, "high") +
-    part(`${icon("clock-history")} Recently sold`, recent, "recent") +
-    part(
-      `${icon("grid")} ${high.length || recent.length ? "More items" : "All items"}`,
-      more,
-      "more",
-    )
-  );
-}
-/** An item that is on the bill is marked, with how many (a tick for loose feed). */
-function markTiles() {
-  for (const t of document.querySelectorAll("#res .itile")) {
-    const l = bill?.lines.find((x) => x.productId === +t.dataset.id);
-    t.classList.toggle("on", !!l);
-    t.dataset.n = !l ? "" : prod(l.productId)?.sellByWeight ? "✓" : l.qty;
-  }
-}
-// The tiles reach down to the bottom of the bill beside them; what does not fit is left out (the
-// oldest first, at least eight stay). On a phone the bill is below the tiles, so they stay few.
-function fitRecent() {
-  const res = document.getElementById("res");
-  if (!res) return;
-  const tiles = [...res.querySelectorAll(".itile.recent, .itile.more")],
-    section = res.closest("section"),
-    box = res.closest(".restable"),
-    bottom = (e) => e.getBoundingClientRect().bottom;
+// Nothing typed: the space under the search is blank, no suggestions (owner, 2026-12-24). The blank
+// box reaches down to the bottom of the bill beside it; on a phone it is hidden (sale.css).
+function fitBlank() {
+  const box = document.querySelector(".restable");
+  if (!box) return;
   box.style.minHeight = "";
-  res.classList.toggle("fit", !!res.querySelector(".itile"));
-  tiles.forEach((r) => (r.hidden = false));
-  const phone = innerWidth <= 900,
-    end = bottom(section.parentElement.querySelector("aside"));
-  for (let i = tiles.length - 1; i >= 8 && (phone || bottom(section) > end); i--)
-    tiles[i].hidden = true;
-  const more = res.querySelector(".rcap.more");
-  if (more) more.hidden = !res.querySelector(".itile.more:not([hidden])");
-  if (!phone && bottom(section) < end)
-    box.style.minHeight = box.offsetHeight + end - bottom(section) + "px";
+  if (innerWidth <= 900 || !box.classList.contains("blank")) return;
+  const section = box.closest("section"),
+    bottom = (e) => e.getBoundingClientRect().bottom,
+    short = bottom(section.parentElement.querySelector("aside")) - bottom(section);
+  if (short > 0) box.style.minHeight = box.offsetHeight + short + "px";
 }
-window.addEventListener("resize", () => setTimeout(fitRecent, 60));
+window.addEventListener("resize", () => setTimeout(fitBlank, 60));
 let resHi = 0; // which search result Enter adds (moved with ↑ ↓)
 function drawRes(qq) {
   const b = document.getElementById("res");
   if (!b) return;
-  b.closest(".restable").classList.toggle("tiles", !qq);
+  b.closest(".restable").classList.toggle("blank", !qq);
   if (!qq) {
-    b.innerHTML =
-      itemTiles() ||
-      `<div class="empty">Type a product name or code, or scan the barcode. F2 brings you back here from any screen.</div>`;
-    markTiles();
-    fitRecent();
+    b.innerHTML = "";
+    fitBlank();
     return;
   }
   const list = matchP(qq);
@@ -1023,7 +947,7 @@ function drawRes(qq) {
         </div>`;
     })
     .join("");
-  fitRecent();
+  fitBlank();
 }
 function addToBill(id) {
   const p = prod(id);
@@ -1048,7 +972,7 @@ function addToBill(id) {
   const q = document.getElementById("q");
   if (q) {
     q.value = "";
-    q.focus();
+    focusBox(q);
   }
   drawRes("");
   drawBill();
@@ -1087,7 +1011,7 @@ function billBoxKey(e) {
   if (e.key !== "Enter") return;
   e.preventDefault();
   e.stopPropagation();
-  document.getElementById("q")?.focus();
+  focusBox(document.getElementById("q"));
 }
 function lineBase(l) {
   const p = prod(l.productId);
@@ -1102,7 +1026,7 @@ function drawBill() {
   const b = document.getElementById("brows");
   if (!b) return;
   if (!bill.lines.length) {
-    b.innerHTML = `<div class="empty">No items yet. Search on the left and press Enter.</div>`;
+    b.innerHTML = `<div class="empty">No items yet. Search for an item.</div>`;
   } else
     b.innerHTML = bill.lines
       .map((l, i) => {
@@ -1138,8 +1062,7 @@ function drawBill() {
   document.getElementById("bcount").textContent = bill.lines.length;
   drawCust();
   updateBillTotal();
-  markTiles();
-  fitRecent(); // the bill grew or shrank
+  fitBlank(); // the bill grew or shrank
 }
 function stepQ(i, d) {
   bill.lines[i].qty = Math.max(0, (bill.lines[i].qty || 0) + d);
@@ -1162,6 +1085,30 @@ function updateBillTotal() {
   const e = document.getElementById("btot");
   if (e) e.textContent = stMoney(t);
   drawChange(t);
+  drawBillBar(t);
+}
+/* On a phone the bill is under the items: a bar at the foot of the screen shows how many items and
+   the total, and goes to the bill. Not shown while the bill itself is on the screen. */
+let billInView = false;
+function drawBillBar(total) {
+  const bar = document.getElementById("billbar");
+  if (!bar) return;
+  if (total != null) {
+    const n = bill.lines.length;
+    document.getElementById("bbcount").textContent = `${n} item${n === 1 ? "" : "s"}`;
+    document.getElementById("bbtot").textContent = stMoney(total);
+  }
+  bar.hidden = billInView || !bill?.lines.length;
+}
+function watchBill() {
+  billInView = false;
+  new IntersectionObserver((seen) => {
+    billInView = seen.at(-1).isIntersecting;
+    drawBillBar();
+  }).observe(document.querySelector(".salegrid .receipt"));
+}
+function goToBill() {
+  document.querySelector(".salegrid .receipt").scrollIntoView({ behavior: "smooth" });
 }
 /* Price and Discount boxes are always on every bill line (owner, 2026-12-07; they used to hide
    until F8). F8 now jumps to the price box of the selected line (the last one if none is picked). */
@@ -1201,7 +1148,7 @@ function pickWeight(i, kg) {
   bill.lines[i].qty = kg * 1000;
   sel = i;
   drawBill();
-  document.getElementById("q")?.focus();
+  focusBox(document.getElementById("q"));
 }
 /* Large "Change due" (or "Still to pay") under Received, before the bill is saved (item 39). */
 function billTotal() {
@@ -2741,7 +2688,7 @@ async function recoveryScreen(v) {
     );
     rcBal();
     rcBank();
-    setTimeout(() => document.getElementById("ra")?.focus(), 50);
+    setTimeout(() => focusBox(document.getElementById("ra")), 50);
     return;
   }
   left.appendChild(makeElement('<div class="scr u-mt10" id="recins"></div>'));
@@ -2757,7 +2704,7 @@ async function recoveryScreen(v) {
   makeSearchable(document.getElementById("rc"));
   rcBal();
   rcBank();
-  if (document.getElementById("rc").value) document.getElementById("ra")?.focus();
+  if (document.getElementById("rc").value) focusBox(document.getElementById("ra"));
 }
 
 function newRecoveryCustomer() {

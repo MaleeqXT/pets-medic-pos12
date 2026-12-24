@@ -14,7 +14,7 @@ const riderNow = () => {
 const riderSeenKey = () => `riderSeen:${location.port}:${authInfo.account?.username || ""}`;
 
 function riderPage() {
-  appData = null;
+  appData = ownData = null;
   riderRows = null;
   riderTab = "";
   mode = "counter";
@@ -31,6 +31,7 @@ function riderPage() {
     `<div class="riderpage"><p class="rideroff" id="rideroff" role="alert" hidden>${icon("wifi-off")} <span>No connection to the shop. New deliveries will show when it is back.</span></p>
       <div id="riderask"></div><div id="riderlist"><p class="muted waiting">Loading…</p></div></div>`;
   drawRiderAsk();
+  phoneNews();
   clearInterval(riderTimer);
   riderTimer = setInterval(loadRider, 5000);
   loadRider();
@@ -217,7 +218,7 @@ async function riderStep(id, status, button) {
   button.disabled = false;
   if (!done) return loadRider();
   toast(
-    status === "packed" ? "✓ Packed. The admin was told." : "✓ Delivered. The admin was told.",
+    status === "packed" ? "✓ Packed. The shop was told." : "✓ Delivered. The shop was told.",
     3000,
   );
   riderRows = riderRows.map((x) => (x.id === id ? done : x));
@@ -239,7 +240,7 @@ async function riderCancel(id, button) {
   const done = await call("deliveryStep", id, "cancelled", reason);
   button.disabled = false;
   if (!done) return loadRider();
-  toast("✓ Cancelled. The admin was told.", 3000);
+  toast("✓ Cancelled. The shop was told.", 3000);
   riderRows = riderRows.map((x) => (x.id === id ? done : x));
   riderTab = "";
   drawRider();

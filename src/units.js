@@ -51,6 +51,13 @@
   }
   /** Only unit KG is sold by weight. */
   const byWeight = (unit) => normUnit(unit) === 'KG';
+  /** Counted one by one, so half of it cannot arrive: pieces, boxes, vials… not kg or litres. */
+  const whole = (unit) => {
+    const u = normUnit(unit);
+    return (
+      looksLikePackSize(u) || (!!UNITS[u] && !['KG', 'GRAM', 'LTR', 'ML', 'DOZEN'].includes(u))
+    );
+  };
   /** "1 KG", "250 gm", "5 LTR": a pack size typed where the unit belongs. */
   const looksLikePackSize = (unit) => /^\d/.test(String(unit == null ? '' : unit).trim());
 
@@ -124,6 +131,10 @@
       'opening_stock and purchase_price are used only for a product that has no stock in the app yet.',
     ],
     [
+      'supplier',
+      'Who you buy the product from, written as on their account. Then Find sales can tell how much of a supplier was sold.',
+    ],
+    [
       'Other columns',
       'expiry_req = Y or N. Products are saved for the business you are in when you upload the file.',
     ],
@@ -132,6 +143,7 @@
   return {
     normUnit,
     byWeight,
+    whole,
     looksLikePackSize,
     rule,
     TEMPLATE_RULES,

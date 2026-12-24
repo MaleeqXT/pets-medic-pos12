@@ -5,15 +5,13 @@
    The report above it keeps its own dates and downloads. Reads only. */
 
 let cpCredit = null; // the list as read: { asOf, rows }
-let cpBranch = ""; // one branch only (its code), as the report above
 let cpFrom = "";
 let cpTo = "";
 let cpName = "";
 
-function creditPanel(host, credit, branch = "") {
+function creditPanel(host, credit) {
   if (!host || !credit) return;
   cpCredit = credit;
-  cpBranch = branch || "";
   cpFrom = cpTo = cpName = "";
   const enter = `onkeydown="if(event.key==='Enter')cpSearch()"`;
   const save = `<div class="ldset"><b>Save this list</b>${[
@@ -33,7 +31,7 @@ function creditPanel(host, credit, branch = "") {
       ${searchBtn("cpSearch()", "cpgo")}
       <div class="fld sm"><label for="cpq">Find a name</label><input id="cpq" type="search" placeholder="Name" oninput="cpName=this.value;cpDraw()"></div>
     </div>
-    <div class="ldbar">${save}<span id="cpall">${creditAllButtons(credit.asOf, cpBranch)}</span></div>
+    <div class="ldbar">${save}<span id="cpall">${creditAllButtons(credit.asOf)}</span></div>
     <div id="cplist"></div>`;
   cpDraw();
 }
@@ -81,9 +79,8 @@ async function cpSearch() {
     const credit = await loadCredit(day.value, true);
     if (!box.isConnected || box.request !== request) return;
     if (!credit) return; // call() has said why; the old list stays
-    if (cpBranch) credit.rows = credit.rows.filter((x) => x.src === cpBranch);
     cpCredit = credit;
-    document.getElementById("cpall").innerHTML = creditAllButtons(credit.asOf, cpBranch);
+    document.getElementById("cpall").innerHTML = creditAllButtons(credit.asOf);
   }
   cpDraw();
 }
@@ -98,41 +95,54 @@ function cpBand(from, to) {
 /* Save all credit customers (owner, 2026-12-23): everyone who owes in one file, whatever is picked
    on the screen: the list and, for who may see the sales pages, every ledger with its items, each
    branch the person may see. Dashboard only: the counter's Accounts list has its own Excel / PDF. */
-function creditAllButtons(day = "", branch = "") {
+function creditAllButtons(day = "") {
   const b = (how, i, l) =>
-    `<button type="button" class="btn sm crall" onclick="saveAllCredit('${how}',this,'${escapeHtml(day)}','${escapeHtml(branch)}')">${icon(i)} ${l}</button>`;
+    `<button type="button" class="btn sm crall" onclick="saveAllCredit('${how}',this,'${escapeHtml(day)}')">${icon(i)} ${l}</button>`;
   return `<div class="ldset"><b>Save all credit customers</b>${b("pdf", "filetype-pdf", "PDF")}${b("excel", "file-earmark-spreadsheet", "Excel")}</div>`;
 }
-async function saveAllCredit(how, button, day, branch) {
-  const biz = shownBusiness(),
-    full = mode === "office" && can("admin.sales");
+async function saveAllCredit(how, button, day) {
+  const full = mode === "office" && can("admin.sales");
   day = day || today();
   button.disabled = true;
   try {
-    const credit = await loadCredit(day, mode === "office");
-    if (!credit) return;
-    const rows = branch ? credit.rows.filter((x) => x.src === branch) : credit.rows;
-    credit.rows = rows;
-    if (!rows.length) return toast("⚠ No customer owes anything on this date.");
-    const name = `${safeName(bizName(biz))} All credit customers ${day}`;
-    const only = rows.map((x) => ({ src: x.src, id: x.id }));
-    const ask = { side: "ar", business: biz, from: "", to: day, only };
-    if (how === "excel") {
-      const sheets = [creditSheet(credit)];
-      if (full) {
-        const books = await call("accountLedgers", { ...ask, rows: true });
-        if (!books) return;
-        sheets.push(ldLedgerSheet(rows, ask, books));
-      }
-      return saveFile(name + ".xlsx", reportExcel({ sheets }));
+    const all = await loadCredit(day, mode === "office");
+    if (!all) return;
+    if (!all.rows.length) return toast("⚠ No customer owes anything on this date.");
+    // all businesses: one file for each
+    for (const biz of mode === "office" && !bizF ? BOTH : [shownBusiness()]) {
+      const rows = all.rows.filter((x) => !x.business || x.business === biz);
+      if (rows.length) await saveCreditOf(biz, { ...all, rows }, how, day, full);
     }
-    if (!full) return await saveDocPdf(cpDocument(credit), name, biz);
-    toast(`Making one PDF of ${rows.length} customers…`, 5000);
-    const file = await call("accountLedgersDoc", { ...ask, credit: true, name });
-    if (file && file !== true) toast("✓ PDF saved: " + file, 4000);
   } finally {
     button.disabled = false;
   }
+}
+async function saveCreditOf(biz, credit, how, day, full) {
+  const { rows } = credit;
+  const name = `${safeName(bizName(biz))} All credit customers ${day}`;
+  const only = rows.map((x) => ({ src: x.src, id: x.id }));
+  const ask = { side: "ar", business: biz, from: "", to: day, only };
+  if (how === "excel") {
+    const sheets = [withBusiness(biz, () => creditSheet(credit))];
+    if (full) {
+      const books = await call("accountLedgers", { ...ask, rows: true });
+      if (!books) return;
+      sheets.push(withBusiness(biz, () => ldLedgerSheet(rows, ask, books)));
+    }
+    return saveFile(
+      name + ".xlsx",
+      withBusiness(biz, () => reportExcel({ sheets })),
+    );
+  }
+  if (!full)
+    return await saveDocPdf(
+      withBusiness(biz, () => cpDocument(credit)),
+      name,
+      biz,
+    );
+  toast(`Making one PDF of ${rows.length} customers…`, 5000);
+  const file = await call("accountLedgersDoc", { ...ask, credit: true, name });
+  if (file && file !== true) toast("✓ PDF saved: " + file, 4000);
 }
 function cpDocument(credit) {
   const places = [...new Set(credit.rows.map((x) => x.branch).filter(Boolean))].join(", ");
@@ -141,21 +151,28 @@ function cpDocument(credit) {
 
 /** The list as shown: how = print | pdf | excel */
 async function cpSave(how, button) {
-  const rows = cpShown(),
-    biz = shownBusiness(),
-    day = cpCredit.asOf;
-  const name = [safeName(bizName(biz)), "Credit customers", cpDays(), day]
-    .filter(Boolean)
-    .join(" ");
+  const day = cpCredit.asOf;
   button.disabled = true;
   try {
-    const credit = { ...cpCredit, rows, note: cpNote() };
-    if (how === "excel")
-      return saveFile(name + ".xlsx", reportExcel({ sheets: [creditSheet(credit)] }));
-    const body = cpDocument(credit);
-    if (how === "pdf") return await saveDocPdf(body, name, biz);
-    if (await call("printDoc", docPrintPage(body, name, biz))) toast("🖨 Sent to printer");
+    for (const biz of bizF ? [bizF] : BOTH) {
+      const rows = cpShown().filter((x) => !x.business || x.business === biz);
+      if (rows.length) await cpSaveOf(biz, rows, how, day);
+    }
   } finally {
     button.disabled = false;
   }
+}
+async function cpSaveOf(biz, rows, how, day) {
+  const name = [safeName(bizName(biz)), "Credit customers", cpDays(), day]
+    .filter(Boolean)
+    .join(" ");
+  const credit = { ...cpCredit, rows, note: cpNote() };
+  if (how === "excel")
+    return saveFile(
+      name + ".xlsx",
+      withBusiness(biz, () => reportExcel({ sheets: [creditSheet(credit)] })),
+    );
+  const body = withBusiness(biz, () => cpDocument(credit));
+  if (how === "pdf") return await saveDocPdf(body, name, biz);
+  if (await call("printDoc", docPrintPage(body, name, biz))) toast("🖨 Sent to printer");
 }

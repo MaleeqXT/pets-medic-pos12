@@ -247,7 +247,14 @@ function showDoc(host, bodyHtml) {
 const SCREEN_CSS =
   "*{scrollbar-width:none}*::-webkit-scrollbar{display:none}.doc{padding:22px 26px 18px;aspect-ratio:auto;display:block}.doc .lh-img,.doc .lh-bar{display:none}" +
   ".doc>*{margin-left:0!important;margin-right:0!important}.doc>table{width:100%}.doc-foot{margin-top:14px!important}" +
-  ".on-page{display:none}.on-screen{display:inline}";
+  ".on-page{display:none}.on-screen{display:inline}" +
+  // a phone: less empty edge, one line per fact, two tiles in a row, and readable small text
+  "@media (max-width:599px){.doc{padding:12px 0 10px}.doc-meta{grid-template-columns:minmax(0,1fr)}" +
+  ".cr-k-row{grid-template-columns:repeat(2,minmax(0,1fr))!important}.cr-two{grid-template-columns:minmax(0,1fr)!important}" +
+  ".cr-k span{font-size:11.5px!important}.cr-k b{white-space:normal!important}" +
+  "th,table.cr-t th{font-size:11.5px!important;letter-spacing:0;padding:5px 4px!important}" +
+  "td,table.cr-t td{font-size:12px!important;padding:5px 4px!important;overflow-wrap:anywhere}" +
+  ".n{overflow-wrap:normal!important}h4,.bc,.tm{font-size:12px}}";
 
 // Saves the same document as an A4 PDF in the ledger template (vector text, sharp at any zoom).
 async function saveDocPdf(bodyHtml, name, biz = shownBusiness()) {

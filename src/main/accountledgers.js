@@ -43,6 +43,8 @@ function figures(L) {
   };
 }
 
+const hasEntries = (db, id) =>
+  !!db.prepare('SELECT 1 FROM ledger WHERE party_id = ? LIMIT 1').get(id);
 /** Runs fn(source, party, ledger) for every account asked for, branch by branch. */
 function eachLedger(db, dir, opts, fn) {
   const { side = 'ar', business, historyPath, only, slabs = false } = opts;
@@ -52,7 +54,9 @@ function eachLedger(db, dir, opts, fn) {
   return branches.withSources(db, dir, (sources) =>
     sources.flatMap((s) =>
       partiesOf(s.db, side, business)
-        .filter((p) => !wanted || wanted.has(`${s.info.code}:${p.id}`))
+        .filter((p) =>
+          wanted ? wanted.has(`${s.info.code}:${p.id}`) : !s.kept || hasEntries(s.db, p.id),
+        )
         .map((p) =>
           fn(
             s,

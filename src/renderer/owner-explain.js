@@ -45,6 +45,7 @@ function xpAcc(a) {
     inventory: "Stock",
     ar: "Customers owe us",
     ap: "We owe suppliers",
+    stock_received: "Goods received, bill not entered",
     drawings: "Owner's drawings",
     interco: "Between the two businesses",
     capital: "Capital",
@@ -202,25 +203,26 @@ const xpPeriod = (s) =>
       : "all dates";
 const xpBranch = (code) =>
   code && code === xpSelf()
-    ? placeName()
+    ? placeName(bizF || undefined)
     : (appData.meta.branches || []).find((b) => b.code === code)?.name || code;
 const xpSelf = () =>
   (appData.meta.branches || []).find((b) => b.id === appData.meta.branchId)?.code;
 // Links for the other owner screens: one record of this PC, or one day.
-const xpRec = (table, id, text) => explainLink(xpEntryView({ src: xpSelf(), table, id }), text);
+const xpRec = (table, id, text) =>
+  explainLink(xpEntryView({ src: scopeSrcOf(id), table, id: scopeOwnId(id) }), text);
 const xpDay = (day, text) => explainLink(xpDayView(day, bizF), text);
 const xpEntryView = (r) => ({
   kind: "entry",
   financial: oTab === "DayBook",
   title:
-    `${r.table ? { sales: "Sale", opd: "OPD visit", expenses: "Expense", payments: "Payment", purchases: "Purchase order", vouchers: "Voucher", opening_entries: "Opening", sale_returns: "Sale return", purchase_returns: "Purchase return", adjustments: "Stock adjustment", stock_transfers: "Stock transfer", cash_counts: "Cash count", staff_advances: "Salary advance", salary_payments: "Salary paid", orders: "Order", stock_receipts: "Stock received" }[r.table] || r.table : "Record"} ${r.no || (r.src === xpSelf() ? recNo(r.table, r.id) : "")}`.trim(),
+    `${r.table ? { sales: "Sale", opd: "OPD visit", expenses: "Expense", payments: "Payment", purchases: "Purchase order", vouchers: "Voucher", opening_entries: "Opening", sale_returns: "Sale return", purchase_returns: "Purchase return", adjustments: "Stock adjustment", stock_transfers: "Stock transfer", cash_counts: "Cash count", staff_advances: "Salary advance", salary_payments: "Salary paid", orders: "Order", stock_receipts: "Stock received" }[r.table] || r.table : "Record"} ${r.no || (r.src === xpSelf() ? withOwn(() => recNo(r.table, r.id)) : "")}`.trim(),
   spec: { source: r.src, table: r.table, id: r.id },
 });
 const xpDayView = (day, business) => ({
   kind: "day",
   financial: true,
   title: `Day book ${formatDate(day)}`,
-  spec: { day, business },
+  spec: { day, business, ...scopeArg() },
 });
 
 const XP_VIEWS = {
@@ -477,7 +479,8 @@ const XP_VIEWS = {
   },
 
   async day(v) {
-    const r = await call("dayBook", { business: bizF, ...v.spec });
+    const ask = (business) => call("dayBook", { ...v.spec, business });
+    const r = await (v.spec.business ? ask(v.spec.business) : eachBusiness(ask));
     if (!r) throw new Error("Could not read the books.");
     const d = v.spec.day;
     const nav = (n) => {
@@ -629,7 +632,10 @@ ownerPages.DayBook = async (v) => {
   window.__dbData = null;
   // the online head office has no books of its own: only the every-branch view
   const tabs = headOffice()
-    ? [["day", "Every entry"]]
+    ? [
+        ["day", "Every entry"],
+        ["dayend", "Day-end"], // reads the branch copies
+      ]
     : [
         ["day", "Every entry"],
         ["cash", "Cash book"],
@@ -658,7 +664,7 @@ ownerPages.DayBook = async (v) => {
   }
   if (!dbDay) {
     // no entries yet: call() gives true, not a day
-    const d = await call("ownerLatestDay", bizF);
+    const d = await call("ownerLatestDay", bizF, scopeArg());
     if (seq !== renderSeq) return;
     dbDay = typeof d === "string" && d <= today() ? d : today();
   }
@@ -669,7 +675,6 @@ ownerPages.DayBook = async (v) => {
       ${dateStepper(`id="dbDate" required value="${dbDay}"`, (n) => (n === null ? "dbPick(today())" : n ? `dbPick(addDays(dbDay,${n}))` : "dbPick(document.getElementById('dbDate').value)"))}
       <div class="dfilt" id="dbFilters" hidden>
         <input id="dbFind" type="search" placeholder="Search" aria-label="Search entries" oninput="dbFilter()">
-        <select id="dbBranch" aria-label="Branch" onchange="dbFilter()"${hasBranches() ? "" : " hidden"}></select>
         <select id="dbType" aria-label="Type of entry" onchange="dbFilter()"></select>
         <button class="btn sec sm" id="dbClear" onclick="dbFilter(true)" hidden>Clear</button>
       </div>
@@ -691,23 +696,23 @@ async function dbLoadDay(seq) {
   exports.forEach((b) => (b.disabled = true));
   window.__dbData = null;
   waitText(el("dbBody"), '<div class="card muted waiting">Loading…</div>');
-  const r = await call("dayBook", { day: dbDay, business: bizF });
+  const [r, stock] = await Promise.all([
+    eachBusiness((business) => call("dayBook", { day: dbDay, business, ...scopeArg() })),
+    loadStock(dbDay, dbDay, true),
+  ]);
   if (seq !== renderSeq || el("dbBody")?.request !== request) return;
   if (!r) {
     el("dbBody").textContent = "Could not read this day. Use Refresh to retry.";
     return;
   }
   window.__dbData = r;
+  dbStock = stock;
   el("dbFilters").hidden = false;
-  const branch = el("dbBranch").value,
-    type = el("dbType").value;
-  el("dbBranch").replaceChildren(new Option("All branches", ""));
-  r.forEach((s) => el("dbBranch").add(new Option(s.srcName, s.src)));
+  const type = el("dbType").value;
   el("dbType").replaceChildren(new Option("All entries", ""));
   el("dbType").add(new Option("Reversals", "reversal"));
   for (const type of new Set(r.flatMap((s) => s.records.map((x) => x.table))))
     el("dbType").add(new Option(prettyKey(type), type));
-  if (r.some((s) => s.src === branch)) el("dbBranch").value = branch;
   if ([...el("dbType").options].some((o) => o.value === type)) el("dbType").value = type;
   exports.forEach((b) => (b.disabled = false));
   dbFilter();
@@ -715,30 +720,29 @@ async function dbLoadDay(seq) {
 function dbFilter(clear = false) {
   const el = (id) => document.getElementById(id);
   if (!window.__dbData || !el("dbBody")) return;
-  if (clear) for (const key of ["dbFind", "dbBranch", "dbType"]) el(key).value = "";
+  if (clear) for (const key of ["dbFind", "dbType"]) el(key).value = "";
   const q = el("dbFind").value.trim().toLowerCase(),
-    type = el("dbType").value,
-    branch = el("dbBranch").value;
-  const data = window.__dbData
-    .filter((s) => !branch || s.src === branch)
-    .map((s) => ({
-      ...s,
-      recordCount: s.records.length,
-      records: s.records.filter(
-        (x) =>
-          (!type || (type === "reversal" ? x.reversal : type === x.table)) &&
-          [x.what, x.party, x.who, x.amount, x.datetime].join(" ").toLowerCase().includes(q),
-      ),
-    }));
+    type = el("dbType").value;
+  const data = window.__dbData.map((s) => ({
+    ...s,
+    recordCount: s.records.length,
+    records: s.records.filter(
+      (x) =>
+        (!type || (type === "reversal" ? x.reversal : type === x.table)) &&
+        [x.what, x.party, x.who, x.amount, x.datetime].join(" ").toLowerCase().includes(q),
+    ),
+  }));
   const n = data.reduce((a, s) => a + s.records.length, 0);
   // the line about the filter shows only while something is filtered; the figures stay the full day's
   const filtered = !!(type || q);
-  el("dbClear").hidden = !(filtered || branch);
+  el("dbClear").hidden = !filtered;
   el("dbBody").innerHTML =
-    `${filtered ? `<p class="muted u-m-0-0-6">${n ? `${n} found` : "Nothing found"} · totals are for the full day</p>` : ""}<div class="xp-page">${dayBookHtml(data)}</div>
+    `${data.length ? "" : '<div class="card empty">No entries from this branch on this PC yet.</div>'}${filtered ? `<p class="muted u-m-0-0-6">${n ? `${n} found` : "Nothing found"} · totals are for the full day</p>` : ""}<div class="xp-page">${dayBookHtml(data)}</div>
+    <div class="card" id="dbstock">${stockHtml(dbStock)}</div>
     <div class="card" id="dbsold">${soldHtml(dbSold(data), stNumber)}</div>`;
   el("dbBody").filtered = data;
 }
+let dbStock = null; // the stock part of that day (stocklist.js)
 // The products sold that day, at the end of the day book (the branches shown, the whole day).
 const dbSold = (data) =>
   soldRows(
@@ -784,7 +788,7 @@ function dbExport(k) {
   }
   const title = "Day book " + dbDay;
   const extra = [
-    bizName(bizF),
+    scopeName(),
     document.getElementById("dbType").selectedOptions[0].text,
     document.getElementById("dbFind").value,
   ]
@@ -795,6 +799,7 @@ function dbExport(k) {
       financial: true,
       subtitle: extra,
       first: [soldSheet(dbSold(data), formatDate(dbDay))],
+      more: dbStock ? [stockSheet(dbStock, formatDate(dbDay))] : [],
     });
   else
     pdfDownload(
@@ -804,6 +809,8 @@ function dbExport(k) {
       extra,
       null,
       dbSold(data),
+      reportHead(),
+      dbStock,
     );
 }
 

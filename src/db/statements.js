@@ -126,7 +126,8 @@ function cashFlow(db, { business, from, to }) {
   const fromBusiness = sum('business');
   const ar = -ch('ar'),
     inv = -ch('inventory'),
-    ap = -ch('ap');
+    ap = -ch('ap'),
+    received = -ch('stock_received');
   const bridge = [
     ['Net profit (Profit & loss)', round2(pnl)],
     [
@@ -142,6 +143,12 @@ function cashFlow(db, { business, from, to }) {
       inv,
     ],
     [ap < 0 ? 'Less: paid off what we owed suppliers' : 'Add: bought on credit, not yet paid', ap],
+    [
+      received < 0
+        ? 'Less: bills entered for goods received earlier'
+        : "Add: goods received, supplier's bill not entered yet",
+      received,
+    ],
   ].filter((b, i) => i === 0 || Math.abs(b[1]) >= 0.01);
   const explained = round2(bridge.reduce((a, b) => a + b[1], 0));
   if (round2(fromBusiness - explained) !== 0)
@@ -183,7 +190,7 @@ const TB_ORDER = (a) =>
           ? 3
           : a === 'interco'
             ? 4
-            : a === 'ap'
+            : a === 'ap' || a === 'stock_received'
               ? 5
               : a === 'capital'
                 ? 6

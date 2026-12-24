@@ -552,6 +552,7 @@ const REF_TEXT = {
   adjustments: 'Stock adjustment',
   opening_entries: 'Opening balance',
   stock_transfers: 'Stock transfer',
+  stock_receipts: 'Stock received',
   staff_advances: 'Staff advance',
   salary_payments: 'Salary paid',
 };

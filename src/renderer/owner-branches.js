@@ -65,7 +65,6 @@ async function branchesPage(v, biz, group) {
   if (seq !== renderSeq || v.branchRequest !== request || !files || !r) return;
   let box = v.querySelector("#brbox");
   if (!box) v.appendChild((box = makeElement('<div id="brbox"></div>')));
-  const oldProducts = box.querySelector("#gpgroup"); // stays on screen until its new figures are in
   box.replaceChildren();
   v = box;
   brData = r;
@@ -105,17 +104,6 @@ async function branchesPage(v, biz, group) {
   v.appendChild(row);
   v.appendChild(branchDaily(shown, r));
   v.appendChild(branchTopSellers(shown));
-  if (group) {
-    // month-end view of every product across the branches (follows the period switch above)
-    const gp = oldProducts || makeElement('<div id="gpgroup"></div>');
-    v.appendChild(gp);
-    productsAcrossCard(gp, {
-      from,
-      to,
-      business: branchPageBusiness,
-      title: "Products across branches: high and low runners, not sold",
-    });
-  }
   v.appendChild(branchFullTable(shown, r));
   if (hidden.length)
     v.appendChild(
@@ -686,7 +674,7 @@ function branchWorkbook(as = "xlsx") {
     ["Branch", "Source", "Entries up to"],
     ...r.branches.map((b) => [
       b.name,
-      b.self ? "this PC" : `file made ${b.exportedAt}`,
+      b.self || !b.exportedAt ? "this PC" : `file made ${b.exportedAt}`,
       b.lastEntry || "",
     ]),
     [],

@@ -109,6 +109,19 @@ function adminSearch(q) {
       open: { product: p.id, service: !!p.isService },
     });
   if (prods.length > GS_MAX) out.push({ group: "Products", more: prods.length - GS_MAX });
+  // how much of it was sold (Find sales)
+  if (!asked && can("admin.sales"))
+    for (const [kind, list] of [
+      ["item", prods],
+      ["supplier", people.filter((p) => p.type !== "customer")],
+    ])
+      for (const x of list.slice(0, 3))
+        out.push({
+          group: "How much was sold",
+          title: `Sales of ${x.name}`,
+          sub: [FIND_KINDS[kind][0], gsBiz(x.business)].join(" · "),
+          open: { sales: { kind, business: x.business, name: x.name } },
+        });
   // words in a voucher or expense note
   if (!asked) {
     const notes = [];
@@ -163,7 +176,7 @@ function gsDraw() {
   let box = document.getElementById("gsres");
   if (!inp) return box?.remove();
   adminSearchText = inp.value;
-  gsList = adminSearch(adminSearchText);
+  gsList = withOwn(() => adminSearch(adminSearchText)); // also while a report shows other books
   gsAskDocs(adminSearchText);
   if (!adminSearchText.trim()) return box?.remove();
   if (!box) {
@@ -202,12 +215,22 @@ function gsOpen(i) {
   const o = gsList[i]?.open;
   if (!o) return;
   gsClose(true);
+  if (o.sales) return openFindSales(o.sales);
   if (o.party) return partyLedgerModal(o.party);
   if (o.away) {
     if (bizF !== o.business) setMode(o.business);
     return customerDetail(...o.away);
   }
-  if (o.product) return o.service ? editProduct(o.product) : productLedgerModal(o.product);
+  if (o.product) {
+    if (appData !== ownData && ownData) {
+      // its numbers are of this PC's product list: opened from the page that shows that list
+      setMode(withOwn(() => prod(o.product)).business);
+      skTab = "products";
+      oTab = "Stock";
+      render();
+    }
+    return o.service ? editProduct(o.product) : productLedgerModal(o.product);
+  }
   if (o.doc) return explain(xpEntryView(o.doc));
   if (o.rec) return explain(xpEntryView({ src: xpSelf(), table: o.rec[0], id: o.rec[1] }));
 }

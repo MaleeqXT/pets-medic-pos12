@@ -114,7 +114,7 @@ function groupProducts(db, dir, { from, to, business = 'pets_medic', prev } = {}
     const rows = new Map();
     for (const s of sources) {
       // Khosa Traders' own file never counts for The Pets Medic, and the other way round.
-      if (!s.self && (s.info.code === 'KT') !== (business === 'khosa_traders')) continue;
+      if (!s.self && !s.kept && (s.info.code === 'KT') !== (business === 'khosa_traders')) continue;
       const code = s.info.code;
       branches.push({
         code,

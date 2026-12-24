@@ -9,24 +9,43 @@ ownerPages.Stock = (v) => {
     (r) => r.status === "pending" && inBiz(r),
   ).length;
   const nb = waitingN ? ` <span class="nb">${waitingN}</span>` : "";
-  // One row, one job per tab (owner, 2026-12-15: "easy to use"); only Reports has a second row.
-  // "From the counter" and "Reorder" are no longer tabs (owner, 2026-12-15). Old links to them:
-  // a delivery waiting from the counter opens under Stock in; reorder opens the low-stock list.
+  // Stock in and Stock out (owner, 2026-12-24) each open on the list of what moved; what can be done
+  // there is in the second row. Old links: "transfers" = send, "reorder" = the low-stock list.
   if (skTab === "transfers") skTab = "send";
-  if (skTab === "send" && !hasBranches()) skTab = "products";
+  if (skTab === "send" && !hasBranches()) skTab = "outlist";
   if (skTab === "reorder") {
     skTab = "report";
     srStatus = "low";
   }
-  if (skTab === "counter" && !waitingN) skTab = "in";
-  const groups = [
+  const every = [
     ["products", `${icon("box-seam")} Products`, [["products", "Products"]]],
-    ["in", `${icon("box-arrow-in-down")} Stock in${nb}`, [["in", "Stock in"]]],
-    ["out", `${icon("box-arrow-up")} Stock out`, [["out", "Stock out"]]],
-    ...(hasBranches()
-      ? [["send", `${icon("truck")} Send to branch`, [["send", "Send to branch"]]]]
-      : []),
-    ["count", `${icon("clipboard-check")} Count`, [["count", "Count"]]],
+    [
+      "in",
+      `${icon("box-arrow-in-down")} Stock in${nb}`,
+      [
+        ["inlist", "What came in"],
+        ["in", "Add a purchase"],
+        ["counter", `Added by the cashier${nb}`],
+      ],
+    ],
+    [
+      "out",
+      `${icon("box-arrow-up")} Stock out`,
+      [
+        ["outlist", "What went out"],
+        ...(hasBranches() ? [["send", "Send to a branch"]] : []),
+        ["supplier", "Return to a supplier"],
+        ["out", "Damaged, expired or lost"],
+      ],
+    ],
+    [
+      "count",
+      `${icon("clipboard-check")} Count`,
+      [
+        ["count", "Count the shelf"],
+        ["diff", "Differences found"],
+      ],
+    ],
     [
       "reports",
       `${icon("bar-chart")} Reports`,
@@ -37,9 +56,14 @@ ownerPages.Stock = (v) => {
       ],
     ],
   ];
-  const tabKey = skTab === "counter" ? "in" : skTab;
-  const grp = groups.find((g) => g[2].some((t) => t[0] === tabKey)) || groups[0];
-  if (skTab !== "counter" && !grp[2].some((t) => t[0] === skTab)) skTab = grp[2][0][0];
+  // looking only: the lists and reports, none of the forms
+  const groups = viewOnly()
+    ? every
+        .map(([k, l, tabs]) => [k, l, tabs.filter((t) => SCOPE_STOCK.includes(t[0]))])
+        .filter((g) => g[2].length)
+    : every;
+  const grp = groups.find((g) => g[2].some((t) => t[0] === skTab)) || groups[0];
+  if (!grp[2].some((t) => t[0] === skTab)) skTab = grp[2][0][0];
   v.appendChild(
     makeElement(
       `<div>
@@ -53,18 +77,17 @@ ownerPages.Stock = (v) => {
   document.querySelectorAll("#skt button").forEach(
     (b) =>
       (b.onclick = () => {
-        document.querySelectorAll("#skt button").forEach((x) => x.classList.remove("on"));
-        b.classList.add("on");
         skTab = b.dataset.s;
-        stockPages[skTab](box);
+        render();
       }),
   );
   stockPages[skTab](box);
 };
 const stockPages = {};
 
-/* ---- Stock received at the counter: waits here until the owner adds the costs and approves ---- */
-// Last cost paid for a product (for the approval form); falls back to the average cost.
+/* ---- Stock the cashier added: it is in stock already. Here the owner sees it, enters the purchase
+   prices from the supplier's bill, or takes it out again. ---- */
+// Last cost paid for a product (for the price form); falls back to the average cost.
 function lastCostOf(pid) {
   for (let i = appData.purchases.length - 1; i >= 0; i--) {
     const pu = appData.purchases[i];
@@ -74,20 +97,65 @@ function lastCostOf(pid) {
   }
   return prod(pid)?.avgCost || 0;
 }
+/** What the owner should look at: entered twice, no proof, more or less than ordered. */
+function rcvWarnings(r) {
+  const out = [];
+  const twin = rcvTwin(r.lines, r.business, r.id);
+  if (twin) out.push(`Same goods as ${twin.no} of ${formatDate(twin.date)}: written down twice?`);
+  const from = addDays(r.date, -7);
+  const key = (lines) =>
+    lines
+      .map((l) => `${l.productId}:${l.qty}`)
+      .sort()
+      .join();
+  const bought = appData.purchases.find(
+    (p) =>
+      !p.isReturn &&
+      !p.isReversal &&
+      !p.reversedBy &&
+      p.business === r.business &&
+      p.date >= from &&
+      key(p.lines) === key(r.lines),
+  );
+  if (bought)
+    out.push(`Same goods as purchase ${bought.no} of ${formatDate(bought.date)}: already added?`);
+  if (!r.billNo && !r.hasBill) out.push("No bill number and no photo");
+  const ordered = (appData.orders || []).filter(
+    (o) =>
+      o.kind === "purchase" &&
+      o.status === "open" &&
+      o.business === r.business &&
+      (!r.supplierId || !o.partyId || o.partyId === r.supplierId),
+  );
+  for (const l of r.lines)
+    for (const o of ordered)
+      for (const x of o.lines)
+        if (x.productId === l.productId && x.qty !== l.qty) {
+          const unit = prod(l.productId)?.unit;
+          out.push(
+            `${prod(l.productId)?.name}: ${UNITS.say(x.qty, unit)} ordered (${o.no}), ${UNITS.say(l.qty, unit)} came`,
+          );
+        }
+  return out;
+}
+const rcvWarnHtml = (r) =>
+  rcvWarnings(r)
+    .map((w) => `<div class="neg u-fs11">${icon("exclamation-triangle")} ${escapeHtml(w)}</div>`)
+    .join("");
 stockPages.counter = (box) => {
   const all = (appData.stockReceipts || []).filter(inBiz);
   const pending = all.filter((r) => r.status === "pending");
   const done = all
     .filter((r) => r.status !== "pending")
-    .slice(-20)
+    .slice(-100)
     .reverse();
   const row = (r, act) => {
     const [label, cls] = RCV_STATUS[r.status];
-    return `<tr><td class="u-nowrap">${escapeHtml(r.no)}<br><span class="muted">${escapeHtml(formatDate(r.date))} ${escapeHtml(r.time)}</span></td>
-      <td>${escapeHtml(bizName(r.business))}</td><td>${escapeHtml(party(r.supplierId)?.name || "—")}</td>
+    return `<tr><td class="u-nowrap"><button class="link" onclick="stockEntryBill('stock_receipts',${r.id})" title="Bill of entry">${escapeHtml(r.no)}</button><br><span class="muted">${escapeHtml(formatDate(r.date))} ${escapeHtml(r.time)}</span><br>${escapeHtml(r.by || "Counter")}</td>
+      <td>${escapeHtml(bizName(r.business))}</td><td>${escapeHtml(rcvSupplier(r) || "—")}</td>
       <td>${escapeHtml(r.billNo)}${r.hasBill ? ` <button class="link" onclick="call('openStockBill',${r.id})" title="Photo of the bill">${icon("paperclip")}</button>` : ""}</td>
-      <td class="u-fs12">${rcvItems(r)}${r.note ? `<br><span class="muted">${escapeHtml(r.note)}</span>` : ""}</td>
-      <td>${act ? `<button class="btn sm" onclick="approveRcvModal(${r.id})">Add costs &amp; approve</button> <button class="link" onclick="rejectRcv(${r.id})">reject</button>` : `<span class="chip ${cls}">${label}</span>${r.purchaseId ? ` <span class="muted">→ ${escapeHtml(recNo("purchases", r.purchaseId))}</span>` : ""}${r.decidedNote ? `<br><span class="muted u-fs11">${escapeHtml(r.decidedNote)}</span>` : ""}`}</td></tr>`;
+      <td class="u-fs12">${rcvItems(r)}${r.note ? `<br><span class="muted">${escapeHtml(r.note)}</span>` : ""}${act ? rcvWarnHtml(r) : ""}</td>
+      <td>${act ? `<button class="btn sm" onclick="approveRcvModal(${r.id})">Enter price</button> <button class="link" onclick="rejectRcv(${r.id})">take out</button>` : `<span class="chip ${cls}">${label}</span>${r.purchaseId ? ` <span class="muted">→ ${escapeHtml(recNo("purchases", r.purchaseId))}</span>` : ""}${r.decidedNote ? `<br><span class="muted u-fs11">${escapeHtml(r.decidedNote)}</span>` : ""}`}</td></tr>`;
   };
   const table = (
     list,
@@ -95,11 +163,11 @@ stockPages.counter = (box) => {
   ) => `<table><thead><tr><th>No.</th><th>Business</th><th>Supplier</th><th>Bill no.</th><th>Items (counted at the counter)</th><th></th></tr></thead>
       <tbody>${list.map((r) => row(r, act)).join("")}</tbody></table>`;
   box.innerHTML = `<div class="card">
-      <h3>Stock received at the counter — waiting for you (${pending.length})</h3>
-      <div class="hint">The counter counts what arrived; nothing has changed in stock or the books yet. Add the cost prices from the supplier's bill and approve: it is saved as a purchase and the stock goes up. Reject it (with a reason) if it was wrong or sent back.</div>
-      ${pending.length ? table(pending, true) : '<div class="empty">Nothing waiting.</div>'}
+      <h3>${icon("bell")} New stock added by the cashier (${pending.length})</h3>
+      <div class="hint help">These goods are in stock already, at the last known cost. Enter the prices from the supplier's bill, so that the cost and what you owe are right. If a delivery is wrong, take it out with a reason.</div>
+      ${pending.length ? table(pending, true) : '<div class="empty">Nothing new.</div>'}
     </div>
-    ${done.length ? `<div class="card"><h3>Recently decided</h3>${table(done, false)}</div>` : ""}`;
+    ${done.length ? `<div class="card"><h3>Earlier</h3>${table(done, false)}</div>` : ""}`;
 };
 let rcvA = null;
 function approveRcvModal(id) {
@@ -111,7 +179,7 @@ function approveRcvModal(id) {
     supplierId: r.supplierId || "",
     lines: r.lines.map((l) => ({
       productId: l.productId,
-      counted: l.qty,
+      counted: rcvQty(l, prod(l.productId)?.unit),
       qty: l.qty,
       cost: lastCostOf(l.productId),
     })),
@@ -119,8 +187,9 @@ function approveRcvModal(id) {
   const sup = appData.parties.filter(
     (p) => (p.type === "supplier" || p.type === "both") && p.active && p.business === r.business,
   );
-  openModal(`<h3>Approve stock received ${escapeHtml(r.no)} — ${escapeHtml(bizName(r.business))}</h3>
-    <div class="muted u-fs12">Entered at the counter ${escapeHtml(formatDate(r.date))} ${escapeHtml(r.time)}${r.billNo ? " · bill " + escapeHtml(r.billNo) : ""}${r.hasBill ? ` · <button class="link" onclick="call('openStockBill',${r.id})">${icon("paperclip")} photo of the bill</button>` : ""}${r.note ? " · " + escapeHtml(r.note) : ""}</div>
+  openModal(`<h3>Purchase price of ${escapeHtml(r.no)} — ${escapeHtml(bizName(r.business))}</h3>
+    <div class="muted u-fs12">Added by ${escapeHtml(r.by || "the counter")}${r.supplierName ? ` · supplier: <b>${escapeHtml(r.supplierName)}</b> (not on the list)` : ""}, ${escapeHtml(formatDate(r.date))} ${escapeHtml(r.time)}${r.billNo ? " · bill " + escapeHtml(r.billNo) : ""}${r.hasBill ? ` · <button class="link" onclick="call('openStockBill',${r.id})">${icon("paperclip")} photo of the bill</button>` : ""}${r.note ? " · " + escapeHtml(r.note) : ""}</div>
+    ${rcvWarnHtml(r)}
     <div class="row u-mt6">
       <div class="fld"><label>Supplier</label><select id="rasup" onchange="rcvA.supplierId=this.value"><option value="">— none (paid in full) —</option>${sup.map((s) => `<option value="${s.id}" ${s.id == rcvA.supplierId ? "selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></div>
       <div class="fld sm"><label>Purchase date</label><input id="radate" type="date" value="${today()}"></div>
@@ -133,20 +202,20 @@ function approveRcvModal(id) {
       <div class="fld"><label>Note</label><input id="ranote" placeholder="optional"></div>
     </div>
     <div class="sb u-mt12"><span></span>
-      <div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="approveRcv()">${icon("check-lg")} Approve — add to stock</button></div>
+      <div class="flex"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="approveRcv()">${icon("check-lg")} Save price</button></div>
     </div>`);
   drawRcvA();
 }
 function drawRcvA() {
   const b = document.getElementById("ral");
   if (!b) return;
-  b.innerHTML = `<table><thead><tr><th>Product</th><th class="n">Counter counted</th><th class="n">Qty to add</th><th class="n">Unit cost</th><th class="n">Line</th></tr></thead>
+  b.innerHTML = `<table><thead><tr><th>Product</th><th class="n">Cashier counted</th><th class="n">On the bill</th><th class="n">Unit cost</th><th class="n">Line</th></tr></thead>
     <tbody>${rcvA.lines
       .map(
         (
           l,
           i,
-        ) => `<tr><td>${escapeHtml(prod(l.productId)?.name || "")}</td><td class="n muted">${formatQty(l.counted)}</td>
+        ) => `<tr><td>${escapeHtml(prod(l.productId)?.name || "")}</td><td class="n muted">${escapeHtml(l.counted)}</td>
         <td class="n"><input type="number" min="0" step="any" value="${l.qty}" style="width:76px;text-align:right" onchange="rcvA.lines[${i}].qty=+this.value||0;drawRcvA()"></td>
         <td class="n"><input type="number" min="0" step="any" value="${l.cost}" style="width:90px;text-align:right" onchange="rcvA.lines[${i}].cost=+this.value||0;drawRcvA()"></td>
         <td class="n">${formatNumber(l.qty * l.cost)}</td></tr>`,
@@ -158,10 +227,10 @@ function drawRcvA() {
 async function approveRcv() {
   if (oSaving) return;
   const lines = rcvA.lines.filter((l) => l.qty > 0);
-  if (!lines.length) return toast("Nothing to add — reject it instead");
+  if (!lines.length) return toast("Nothing left on the bill: take the delivery out instead");
   if (
     lines.some((l) => !(l.cost > 0)) &&
-    !(await askConfirm("Some items have cost 0. Approve anyway?"))
+    !(await askConfirm("Some items have cost 0. Save anyway?"))
   )
     return;
   oSaving = true;
@@ -177,15 +246,15 @@ async function approveRcv() {
   if (!id) return;
   closeModal();
   rcvA = null;
-  toast(`✓ Approved — ${newNo("purchases", id)}, stock added`);
+  toast(`✓ Price saved (${newNo("purchases", id)})`);
   await refresh();
   render();
 }
 async function rejectRcv(id) {
-  const why = await askReason("Why is this delivery rejected? (e.g. sent back, entered twice)");
+  const why = await askReason("Why is it taken out of stock? (e.g. sent back, entered twice)");
   if (!why) return;
   if (await call("rejectStockReceipt", id, why)) {
-    toast("Rejected");
+    toast("Taken out of stock");
     await refresh();
     render();
   }
@@ -202,8 +271,23 @@ stockPages.send = (box) => {
 };
 stockPages.transfers = stockPages.send;
 
-/* ---- Stock out: everything that leaves the shelf without a sale, one question at a time ---- */
-let outKind = "loss";
+/* ---- What came in, what went out (the list is in stock-moves.js) ---- */
+const ownBooks = () => !ownData || appData === ownData;
+stockPages.inlist = (box) => {
+  box.innerHTML = `${ownBooks() ? waitBar() : ""}<div id="smvb"></div>`;
+  stockMoveList(document.getElementById("smvb"), "in", bizF, { office: true });
+};
+stockPages.outlist = (box) => stockMoveList(box, "out", bizF, { office: true });
+/** Tells the owner that the cashier added stock. */
+function waitBar() {
+  const n = (appData.stockReceipts || []).filter((r) => r.status === "pending" && inBiz(r)).length;
+  return n
+    ? `<div class="card waitbar sb"><span>${icon("truck")} <b>${n} deliver${n === 1 ? "y" : "ies"}</b> added to stock by the cashier. Purchase price not entered yet.</span><button class="btn sm" onclick="skTab='counter';render()">Review</button></div>`
+    : "";
+}
+stockPages.supplier = (box) => outToSupplier(box);
+
+/* ---- Taken off the shelf without a sale ---- */
 const OUT_REASONS = [
   "Damaged",
   "Expired",
@@ -212,36 +296,7 @@ const OUT_REASONS = [
   "Free sample / gift",
   "Other",
 ];
-stockPages.out = (box) => {
-  const kinds = [
-    ["loss", icon("trash3"), "Damaged, expired or lost", "Takes it off the stock with a reason"],
-    [
-      "supplier",
-      icon("arrow-return-left"),
-      "Return to a supplier",
-      "Sends goods back on a purchase order",
-    ],
-    ...(hasBranches()
-      ? [
-          [
-            "branch",
-            icon("truck"),
-            "Send to another branch",
-            "Moves stock to Queens Road, Bhalwal…",
-          ],
-        ]
-      : []),
-  ];
-  box.innerHTML = `<div class="outpick">${kinds
-    .map(
-      ([k, ic, t, d]) =>
-        `<button class="${outKind === k ? "on" : ""}" onclick="${k === "branch" ? "skTab='send';render()" : `outKind='${k}';stockPages.out(document.getElementById('skb'))`}">${ic}<b>${t}</b><small>${d}</small></button>`,
-    )
-    .join("")}</div><div id="outb"></div>`;
-  const b = document.getElementById("outb");
-  if (outKind === "supplier") return outToSupplier(b);
-  outLoss(b);
-};
+stockPages.out = (box) => outLoss(box);
 function outLoss(b) {
   b.innerHTML = `<div class="card">
       <h3>Take stock off — ${escapeHtml(bizName(bizF || "pets_medic"))}</h3>
@@ -270,7 +325,7 @@ function outLoss(b) {
   sel.addEventListener("change", show);
   document.getElementById("oqty").oninput = show;
   const recent = bizRows(appData.adjustments)
-    .filter((a) => a.delta < 0 && !/^Physical count/.test(a.note))
+    .filter((a) => a.delta < 0 && !isCountNote(a.note))
     .slice(-15)
     .reverse();
   b.appendChild(
@@ -399,16 +454,7 @@ stockPages.in = (box) => {
       </div>
       <div class="hint u-mt6" id="powed"></div>
     </div>`;
-  // Deliveries the counter wrote down still need the owner's costs before they are stock.
-  const waiting = (appData.stockReceipts || []).filter(
-    (r) => r.status === "pending" && inBiz(r),
-  ).length;
-  if (waiting)
-    box.prepend(
-      makeElement(
-        `<div class="card waitbar"><div class="sb"><span>${icon("shop")} <b>${waiting} deliver${waiting === 1 ? "y" : "ies"}</b> written down at the counter ${waiting === 1 ? "is" : "are"} waiting for your costs and approval.</span><button class="btn sm" onclick="skTab='counter';render()">Review</button></div></div>`,
-      ),
-    );
+  box.insertAdjacentHTML("afterbegin", waitBar());
   document.getElementById("psup").onchange = (e) => {
     purchaseDraft.supplierId = e.target.value;
     ptot();
@@ -673,26 +719,10 @@ const SR_STATUS = [
 ];
 stockPages.report = (box) => {
   const movements = new Map();
-  function move(id, incoming, outgoing) {
-    if (!movements.has(id)) movements.set(id, { pin: 0, sout: 0 });
-    const totals = movements.get(id);
-    totals.pin += incoming;
-    totals.sout += outgoing;
+  for (const m of stockMoves(bizF)) {
+    if (!movements.has(m.productId)) movements.set(m.productId, { pin: 0, sout: 0 });
+    movements.get(m.productId)[m.dir === "in" ? "pin" : "sout"] += m.qty;
   }
-  for (const o of appData.openings) if (o.kind === "stock") move(o.productId, o.qty, 0);
-  for (const purchase of appData.purchases)
-    for (const l of purchase.lines) move(l.productId, l.qty, 0);
-  for (const sale of appData.sales) for (const l of sale.lines) move(l.productId, 0, l.qtyBase);
-  for (const visit of appData.opd)
-    for (const l of visit.products || []) move(l.productId, 0, l.qtyBase);
-  // no column of its own (owner, 2026-12-23): found more = In, damaged or missing = Out
-  for (const a of appData.adjustments)
-    move(a.productId, Math.max(a.delta, 0), Math.max(-a.delta, 0));
-  // Reversal lines already carry negative quantities.
-  for (const t of appData.transfers || [])
-    for (const l of t.lines)
-      if (t.direction === "out") move(l.productId, 0, l.qty);
-      else move(l.productId, l.qty, 0);
   const allRows = bizRows(appData.products)
     .filter((p) => !p.isService)
     .map((p) => {
@@ -720,19 +750,23 @@ stockPages.report = (box) => {
       (!srStatus || r.status === srStatus || (srStatus === "low" && r.status === "out")) &&
       (!q || `${r.p.code} ${r.p.name}`.toLowerCase().includes(q)),
   );
-  const shownValue = rows.reduce((a, r) => a + r.p.qty * (r.p.avgCost || 0), 0);
+  const shownValue = rows.reduce((a, r) => a + (r.p.stockValue || 0), 0);
   const mism = allRows.filter((r) => r.status === "off");
   setReport(
     "Stock report",
-    ["Code", "Product", "Came in", "Went out", "Should be left", "In stock now", "Worth (Rs)"],
+    [
+      ...(bizF ? [] : ["Business"]),
+      ...["Code", "Product", "Came in", "Went out", "Should be left", "In stock now", "Worth (Rs)"],
+    ],
     rows.map((r) => [
+      ...(bizF ? [] : [bizName(r.p.business)]),
       r.p.code,
       r.p.name,
       formatQty(r.pin),
       formatQty(r.sout),
       formatQty(r.expc),
       formatQty(r.p.qty),
-      formatNumber(r.p.qty * r.p.avgCost),
+      formatNumber(r.p.stockValue),
     ]),
     `${rows.length} product(s) · value ${formatNumber(shownValue)}`,
   );
@@ -741,30 +775,30 @@ stockPages.report = (box) => {
     `<div class="card">
         <div class="sb">
           <h3>Stock reconciliation</h3>
-          <button class="btn sm sec" id="reorderPlan" onclick="stockPages.reorder(document.getElementById('skb'))">Plan reorder</button><span class="b">Value: ${money(inStock())}</span>
+          ${ownData && appData !== ownData ? "" : `<button class="btn sm sec" id="reorderPlan" onclick="stockPages.reorder(document.getElementById('skb'))">Plan reorder</button>`}<span class="b">Value: ${money(inStock())}</span>
         </div>
         <div class="row">
           <div class="fld"><label>Search</label><input id="srq" placeholder="Code or name" value="${escapeHtml(srQ)}"></div>
           <div class="fld sm"><label>Category</label><select id="srcat"><option value="">All</option>${cats.map((c) => `<option ${c === srCat ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select></div>
           <div class="fld sm"><label>Status</label><select id="srst">${SR_STATUS.map(([k, l]) => `<option value="${k}" ${k === srStatus ? "selected" : ""}>${l} (${k ? allRows.filter((r) => r.status === k || (k === "low" && r.status === "out")).length : allRows.length})</option>`).join("")}</select></div>
         </div>
-        <p class="muted u-mt6">Showing ${rows.length} of ${allRows.length} product(s), worth ${money(shownValue)} at cost.</p>
-        <div class="u-m-0-0-6 u-fs12"><span class="help">Should be left = came in − went out. Came in = opening, purchases, received, found in a count. Went out = sold, sent, damaged or missing. Returns reduce the original quantities. </span>${mism.length ? "<b>" + mism.length + " mismatch(es) in red.</b>" : `<b>All reconciled ${icon("check-lg")}</b>`}</div>
+        <p class="muted u-mt6">Showing ${rows.length} of ${allRows.length} product(s), worth ${money(shownValue)} at cost.${rows.some((r) => r.status === "neg") ? ` ${rows.filter((r) => r.status === "neg").length} below zero count as minus.` : ""}</p>
+        <div class="u-m-0-0-6 u-fs12"><span class="help">Should be left = came in − went out, the same entries as in Stock in and Stock out. </span>${mism.length ? "<b>" + mism.length + " mismatch(es) in red.</b>" : `<b>All reconciled ${icon("check-lg")}</b>`}</div>
         <div class="tablewrap">
           <table>
             <thead>
-              <tr><th>Product</th><th class="n">Came in</th><th class="n">Went out</th><th class="n">Should be left</th><th class="n">In stock now</th><th class="n">Worth (Rs)</th><th>Status</th>
+              <tr>${bizF ? "" : "<th>Business</th>"}<th>Product</th><th class="n">Came in</th><th class="n">Went out</th><th class="n">Should be left</th><th class="n">In stock now</th><th class="n">Worth (Rs)</th><th>Status</th>
               </tr>
             </thead>
             <tbody>${
               rows.length
                 ? ""
-                : '<tr><td colspan="7" class="empty">No products match these filters.</td></tr>'
+                : '<tr><td colspan="8" class="empty">No products match these filters.</td></tr>'
             }${rows
-              .sort((a, b) => b.p.qty * b.p.avgCost - a.p.qty * a.p.avgCost)
+              .sort((a, b) => b.p.stockValue - a.p.stockValue)
               .map(
                 (r) =>
-                  `<tr><td>${escapeHtml(r.p.name)}</td><td class="n">${formatQty(r.pin)}</td><td class="n">${formatQty(r.sout)}</td><td class="n">${formatQty(r.expc)}</td><td class="n">${formatQty(r.p.qty)}</td><td class="n">${formatNumber(r.p.qty * r.p.avgCost)}</td><td>${Math.abs(r.diff) > 0.001 ? `<span class="chip danger">off ${formatNumber(r.diff)}</span>` : r.p.qty < 0 ? '<span class="chip danger">negative</span>' : r.p.qty === 0 ? '<span class="chip danger">out</span>' : r.p.qty <= lowOf(r.p) ? '<span class="chip warn">low</span>' : '<span class="chip ok">ok</span>'}</td>
+                  `<tr>${bizF ? "" : `<td class="muted">${escapeHtml(bizName(r.p.business))}</td>`}<td>${escapeHtml(r.p.name)}</td><td class="n">${formatQty(r.pin)}</td><td class="n">${formatQty(r.sout)}</td><td class="n">${formatQty(r.expc)}</td><td class="n">${formatQty(r.p.qty)}</td><td class="n">${formatNumber(r.p.stockValue)}</td><td>${Math.abs(r.diff) > 0.001 ? `<span class="chip danger">off ${formatNumber(r.diff)}</span>` : r.p.qty < 0 ? '<span class="chip danger">negative</span>' : r.p.qty === 0 ? '<span class="chip danger">out</span>' : r.p.qty <= lowOf(r.p) ? '<span class="chip warn">low</span>' : '<span class="chip ok">ok</span>'}</td>
           </tr>`,
               )
               .join("")}</tbody>
@@ -772,6 +806,62 @@ stockPages.report = (box) => {
         </div>
       </div>`;
   srWire(box);
+};
+/* ---- Differences found when the shelf was counted: also in the Owner report ---- */
+stockPages.diff = (box) => {
+  const list = bizRows(appData.adjustments)
+    .filter((a) => isCountNote(a.note) && !a.isReversal)
+    .reverse();
+  const live = list.filter((a) => !a.reversedBy);
+  const worth = (a) => Math.round(a.delta * (a.costAt || 0) * 100) / 100;
+  const sum = (sign) =>
+    live.filter((a) => a.delta * sign > 0).reduce((t, a) => t + Math.abs(worth(a)), 0);
+  const cells = (a) => {
+    const { books, counted } = countOf(a);
+    return [books == null ? "" : formatQty(books), counted == null ? "" : formatQty(counted)];
+  };
+  const say = (a) => `${a.delta > 0 ? "+" : ""}${formatQty(a.delta)}`;
+  setReport(
+    "Count differences",
+    [
+      "Date",
+      "Time",
+      "Product",
+      "Unit",
+      "In the books",
+      "Counted",
+      "Difference",
+      "Worth (Rs)",
+      "Reason",
+    ],
+    list.map((a) => [
+      formatDate(a.date),
+      a.time,
+      prod(a.productId)?.name || "?",
+      prod(a.productId)?.unit || "",
+      ...cells(a),
+      a.delta,
+      worth(a),
+      countReason(a.note) + (a.reversedBy ? " (reversed)" : ""),
+    ]),
+    `Missing Rs ${formatNumber(sum(-1))} · found Rs ${formatNumber(sum(1))}`,
+  );
+  box.innerHTML = `<div class="card">
+      <div class="sb"><h3>Differences found when counting</h3>${expBar("Count differences")}</div>
+      <div class="sb u-mt6"><span>Missing <b class="neg">${money(sum(-1))}</b></span><span>Found more <b class="pos">${money(sum(1))}</b></span></div>
+      ${
+        list.length
+          ? `<div class="tablewrap u-mt6"><table>
+              <thead><tr><th>Date</th><th>Product</th><th class="n">In the books</th><th class="n">Counted</th><th class="n">Difference</th><th class="n">Worth (Rs)</th><th>Reason</th><th></th></tr></thead>
+              <tbody>${list
+                .map((a) => {
+                  const [books, counted] = cells(a);
+                  return `<tr${revStyle(a)}><td class="u-nowrap">${formatDate(a.date)} <span class="muted">${escapeHtml(a.time)}</span></td><td>${escapeHtml(prod(a.productId)?.name || "?")}</td><td class="n">${books}</td><td class="n">${counted}</td><td class="n b ${a.delta < 0 ? "neg" : "pos"}">${say(a)}</td><td class="n">${formatNumber(worth(a))}</td><td class="muted">${escapeHtml(countReason(a.note))}</td><td>${revCell("adjustments", a, "count")}</td></tr>`;
+                })
+                .join("")}</tbody></table></div>`
+          : '<div class="empty">No differences yet. Count the shelf first.</div>'
+      }
+    </div>`;
 };
 let cntMode = "sheet",
   cntDraft = {},
@@ -1007,11 +1097,9 @@ async function saveAdj() {
     toast("No change");
     return;
   }
-  const note = (
-    document.getElementById("ars").value +
-    ": " +
-    document.getElementById("an").value
-  ).replace(/:\s*$/, "");
+  const note = (document.getElementById("ars").value + ": " + document.getElementById("an").value)
+    .replace(/:\s*$/, "")
+    .concat(exact ? ` (counted ${q})` : ""); // as on the count sheet
   adjSaving = true;
   try {
     if (
@@ -1045,74 +1133,26 @@ const MV_KINDS = [
   ["opening", "Opening stock"],
 ];
 stockPages.moves = (box) => {
-  const mv = [],
-    nm = (id) => prod(id)?.name || id;
-  appData.openings.forEach((o) => {
-    if (o.kind === "stock")
-      mv.push([
-        o.date,
-        nm(o.productId),
-        o.isReversal ? "Opening (reversed)" : "Opening",
-        o.qty,
-        prod(o.productId)?.business,
-        "opening",
-      ]);
-  });
-  appData.purchases.forEach((p) =>
-    p.lines.forEach((l) =>
-      mv.push([
-        p.date,
-        nm(l.productId),
-        p.isReturn ? entryTag(p) : p.isReversal ? "Purchase reversal" : "Stock in " + p.no,
-        l.qty,
-        p.business,
-        p.isReturn ? "return" : "purchase",
-      ]),
-    ),
-  );
-  appData.sales.forEach((s) =>
-    s.lines.forEach((l) => {
-      if (!prod(l.productId)?.isService)
-        mv.push([
-          s.date,
-          nm(l.productId),
-          entryTag(s),
-          -l.qtyBase,
-          s.business,
-          s.isReturn ? "return" : "sale",
-        ]);
-    }),
-  );
-  appData.opd.forEach((o) =>
-    (o.products || []).forEach((l) =>
-      mv.push([
-        o.date,
-        nm(l.productId),
-        o.isReversal ? "OPD reversal" : "OPD visit " + o.no,
-        -l.qtyBase,
-        o.business,
-        "sale",
-      ]),
-    ),
-  );
-  appData.adjustments.forEach((a) =>
-    mv.push([a.date, nm(a.productId), "Adj: " + a.note, a.delta, a.business, "adjust"]),
-  );
-  // stock sent to or received from another branch
-  const brName = (id) =>
-    (appData.meta.branches || []).find((b) => b.id === id)?.name || "branch " + id;
-  (appData.transfers || []).forEach((t) =>
-    t.lines.forEach((l) =>
-      mv.push([
-        t.date,
-        nm(l.productId),
-        `${t.direction === "out" ? "Sent to" : "Received from"} ${brName(t.otherBranchId)} ${t.transferNo || "#" + t.id}${t.isReversal ? " (reversal)" : ""}`,
-        (t.direction === "out" ? -1 : 1) * l.qty,
-        t.business,
-        "transfer",
-      ]),
-    ),
-  );
+  const groupOf = (m) =>
+    m.table.endsWith("_returns")
+      ? "return"
+      : { purchase: "purchase", sale: "sale", branch: "transfer", opening: "opening" }[m.kind] ||
+        "adjust";
+  const mv = stockMoves(bizF).map((m) => [
+    m.date,
+    prod(m.productId)?.name || m.productId,
+    [
+      MOVE_KINDS[m.dir][m.kind] + (m.isReversal ? " (reversed)" : ""),
+      m.no,
+      m.who,
+      m.kind === "count" || m.kind === "lost" ? m.note : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    m.dir === "in" ? m.qty : -m.qty,
+    m.business,
+    groupOf(m),
+  ]);
   const q = mvQ.trim().toLowerCase();
   const list = mv
     .filter((m) => !bizF || m[4] === bizF)
@@ -1126,8 +1166,14 @@ stockPages.moves = (box) => {
     outQ = list.reduce((a, m) => a + (m[3] < 0 ? -m[3] : 0), 0);
   setReport(
     "Stock movement",
-    ["Date", "Product", "Type", "In/Out"],
-    list.map((m) => [formatDate(m[0]), m[1], m[2], formatQty(m[3])]),
+    ["Date", ...(bizF ? [] : ["Business"]), "Product", "Type", "In/Out"],
+    list.map((m) => [
+      formatDate(m[0]),
+      ...(bizF ? [] : [bizName(m[4])]),
+      m[1],
+      m[2],
+      formatQty(m[3]),
+    ]),
     `${list.length} movement(s) · in ${formatQty(inQ)} · out ${formatQty(outQ)}`,
   );
   box.innerHTML =
@@ -1144,7 +1190,7 @@ stockPages.moves = (box) => {
         <div class="tablewrap">
           <table>
             <thead>
-              <tr><th>Date</th><th>Product</th><th>Type</th><th class="n">In/Out</th>
+              <tr><th>Date</th>${bizF ? "" : "<th>Business</th>"}<th>Product</th><th>Type</th><th class="n">In/Out</th>
               </tr>
             </thead>
             <tbody>${
@@ -1152,7 +1198,7 @@ stockPages.moves = (box) => {
                 .slice(0, mvShown)
                 .map(
                   (m) =>
-                    `<tr><td>${formatDate(m[0])}</td><td>${escapeHtml(m[1])}</td><td>${escapeHtml(m[2])}</td><td class="n ${m[3] < 0 ? "neg" : "pos"}">${m[3] > 0 ? "+" : ""}${formatQty(m[3])}</td>
+                    `<tr><td>${formatDate(m[0])}</td>${bizF ? "" : `<td class="muted">${escapeHtml(bizName(m[4]))}</td>`}<td>${escapeHtml(m[1])}</td><td>${escapeHtml(m[2])}</td><td class="n ${m[3] < 0 ? "neg" : "pos"}">${m[3] > 0 ? "+" : ""}${formatQty(m[3])}</td>
               </tr>`,
                 )
                 .join("") || '<tr><td colspan=4 class="empty">No stock movements match.</td></tr>'
@@ -1187,7 +1233,7 @@ stockPages.moves = (box) => {
 /* ---- Stock: what to order, grouped by the supplier we last bought each item from ---- */
 let roOpt = { business: "pets_medic", days: 30, cover: 30 };
 stockPages.reorder = (box) => {
-  if (bizF) roOpt.business = bizF;
+  roOpt.business = bizF || viewBiz; // an order is made for one business
   const plan = stockPlan(roOpt.business, roOpt)
     .filter((x) => x.suggest > 0)
     .sort((a, b) => (a.daysLeft ?? 1e9) - (b.daysLeft ?? 1e9));
@@ -1329,7 +1375,7 @@ stockPages.slow = (box) => {
   const list = biz
     .flatMap((b) => stockPlan(b, { days: slowDays }))
     .filter((x) => x.p.qty > 0 && (!x.lastSale || x.lastSale < since))
-    .map((x) => ({ ...x, value: x.p.qty * (x.p.avgCost || 0) }))
+    .map((x) => ({ ...x, value: x.p.stockValue || 0 }))
     .sort((a, b) => b.value - a.value);
   const total = list.reduce((a, x) => a + x.value, 0);
   setReport(

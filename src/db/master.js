@@ -35,12 +35,14 @@ const LOGGED_FIELDS = [
   'urdu_name',
   'company',
   'category',
+  'supplier',
   'unit',
   'sell_by_weight',
   'sale_price',
   'trade_price',
   'low_alert',
   'expiry_req',
+  'is_shower',
   'active',
 ];
 const localNow = () => {
@@ -144,7 +146,31 @@ function saveProductFromForm(db, ctx, p) {
   return { id: saved, code: use, codeChanged: use !== code };
 }
 
-/** p: { id?, code, name, urdu_name, company, category, unit, sell_by_weight, sale_price, trade_price,
+const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** A supplier's account by its name, in one business. */
+const supplierAccount = (db, business, name) =>
+  db
+    .prepare("SELECT id, name FROM parties WHERE business = ? AND type <> 'customer' ORDER BY id")
+    .all(business)
+    .find((x) => sameName(x.name, name));
+/** The product's supplier is kept by name, spelled as on the supplier's account when there is one. */
+function supplierName(db, business, value) {
+  const name = String(value ?? '').trim();
+  return name ? supplierAccount(db, business, name)?.name || name : null;
+}
+/** A supplier got a new name: their products follow. */
+function renameSupplier(db, ctx, old, row) {
+  if (old.type === 'customer' || old.name === row.name) return;
+  const list = db
+    .prepare('SELECT * FROM products WHERE business = ? AND supplier = ?')
+    .all(old.business, old.name);
+  for (const p of list) {
+    db.prepare('UPDATE products SET supplier = ? WHERE id = ?').run(row.name, p.id);
+    logProductChanges(db, ctx, p.id, p, { ...p, supplier: row.name }, 'form');
+  }
+}
+
+/** p: { id?, code, name, urdu_name, company, supplier, category, unit, sell_by_weight, sale_price, trade_price,
  *       low_alert, expiry_req, is_service, business, active, opening_qty?, opening_cost? } */
 function saveProduct(db, ctx, p) {
   return db.transaction(() => {
@@ -171,7 +197,21 @@ function saveProduct(db, ctx, p) {
     const dup = db.prepare('SELECT id FROM products WHERE code = ?').get(code);
     let id = p.id ? Number(p.id) : null;
     if (dup && dup.id !== id) throw new PostingError(`Product code "${code}" already exists`);
-    const before = id ? db.prepare('SELECT extra FROM products WHERE id = ?').get(id) : null;
+    const before = id
+      ? db.prepare('SELECT extra, supplier, is_shower FROM products WHERE id = ?').get(id)
+      : null;
+    // a shower is a Pets Medic service; a save that does not send it keeps it
+    if (row.business === 'pets_medic' && bool(p.is_shower)) row.is_service = 1;
+    row.is_shower =
+      row.business === 'pets_medic' && row.is_service
+        ? bool(p.is_shower === undefined ? before?.is_shower : p.is_shower)
+        : 0;
+    // a save that does not send the supplier keeps it
+    row.supplier = supplierName(
+      db,
+      row.business,
+      p.supplier === undefined ? before?.supplier : p.supplier,
+    );
     row.extra = productFields.mergeValues(productFields.listFields(db), before?.extra, p.extra);
 
     if (id) {
@@ -186,18 +226,18 @@ function saveProduct(db, ctx, p) {
         );
       }
       db.prepare(
-        `UPDATE products SET code=@code, name=@name, urdu_name=@urdu_name, company=@company, category=@category,
+        `UPDATE products SET code=@code, name=@name, urdu_name=@urdu_name, company=@company, category=@category, supplier=@supplier,
         unit=@unit, sell_by_weight=@sell_by_weight, sale_price=@sale_price, trade_price=@trade_price, low_alert=@low_alert,
-        expiry_req=@expiry_req, is_service=@is_service, business=@business, active=@active, extra=@extra WHERE id=@id`,
+        expiry_req=@expiry_req, is_service=@is_service, is_shower=@is_shower, business=@business, active=@active, extra=@extra WHERE id=@id`,
       ).run({ ...row, id });
       logProductChanges(db, ctx, id, old, row, p._source);
     } else {
       id = Number(
         db
           .prepare(
-            `INSERT INTO products (code, name, urdu_name, company, category, unit, sell_by_weight, sale_price,
-        trade_price, low_alert, expiry_req, is_service, business, active, extra) VALUES (@code, @name, @urdu_name, @company, @category,
-        @unit, @sell_by_weight, @sale_price, @trade_price, @low_alert, @expiry_req, @is_service, @business, @active, @extra)`,
+            `INSERT INTO products (code, name, urdu_name, company, category, supplier, unit, sell_by_weight, sale_price,
+        trade_price, low_alert, expiry_req, is_service, is_shower, business, active, extra) VALUES (@code, @name, @urdu_name, @company, @category, @supplier,
+        @unit, @sell_by_weight, @sale_price, @trade_price, @low_alert, @expiry_req, @is_service, @is_shower, @business, @active, @extra)`,
           )
           .run(row).lastInsertRowid,
       );
@@ -387,6 +427,7 @@ function importProducts(
     }
 
     const seen = new Set();
+    const newSuppliers = new Set();
     const ownFields = productFields.listFields(db);
     rows.forEach((raw, i) => {
       const m = normKeys(raw),
@@ -481,6 +522,16 @@ function importProducts(
           `already belongs to ${existing.business} with stock history: business cannot change`,
         );
 
+      const supplier = String(m.supplier ?? '').trim();
+      if (
+        supplier &&
+        !newSuppliers.has(supplier.toLowerCase()) &&
+        !supplierAccount(db, business, supplier)
+      ) {
+        newSuppliers.add(supplier.toLowerCase());
+        warn(`supplier "${supplier}" has no account yet: the name is saved. Check the spelling`);
+      }
+
       // the owner's own fields, when the file has their columns
       const extra = {};
       for (const f of ownFields) {
@@ -504,6 +555,7 @@ function importProducts(
           // the template has no company column (owner, 2026-12-12): a file without it keeps the company
           company: Object.hasOwn(m, 'company') ? m.company : existing?.company,
           category: m.category,
+          supplier: keep('supplier'),
           unit,
           sale_price: toNum(m.sale_price) || 0,
           trade_price: toNum(keep('trade_price')) || 0,
@@ -783,6 +835,7 @@ function saveParty(db, ctx, p) {
         `UPDATE parties SET name=@name, type=@type, phone=@phone, business=@business, notes=@notes, active=@active,
         address=@address, farm_name=@farm_name, whatsapp=@whatsapp, contacts=@contacts, credit_limit=@credit_limit WHERE id=@id`,
       ).run({ ...row, id: p.id });
+      renameSupplier(db, ctx, old, row);
       return Number(p.id);
     }
     const id = Number(
@@ -817,6 +870,7 @@ function saveUi(db, patch) {
     'lowStock',
     'retailMarkup',
     'opdMarkup',
+    'showerMarkup',
     'receiptHeader',
     'receiptFooter',
     'autoPrint',

@@ -164,7 +164,7 @@ app.whenReady().then(async () => {
     return appData.products.find(p=>p.code==="F1").qty + "@" + appData.products.find(p=>p.code==="F1").avgCost;`,
   );
 
-  for (const t of ['Dashboard', 'Stock', 'Products', 'Parties', 'Settings']) {
+  for (const t of ['DayBook', 'Stock', 'Products', 'Parties', 'Settings']) {
     await step(
       `office tab ${t}`,
       `oTab="${t}"; render(); await new Promise(r=>setTimeout(r,150)); return document.getElementById("view").innerText.length > 50;`,
@@ -285,17 +285,13 @@ app.whenReady().then(async () => {
 
   // ---- counter: vouchers, accounts, orders, business switch ----
   await js('printReceipt = async () => {}; window.printReceipt = printReceipt;');
-  await step(
-    'cash-out to safe needs a reason',
-    `cSub="vouchers"; vKind="cashout"; render(); document.getElementById("vamt").value="500"; document.getElementById("vby").value="Adil"; document.getElementById("vnote").value=""; await saveVoucher("cashout"); return appData.vouchers.length;`,
-  ).then((n) => expect(n === 0, 'cash-out without a reason must not save'));
+  // no screen makes vouchers any more (owner, 2026-12-24): posted straight, for the cash book
   await step(
     'cash-out to safe',
-    `document.getElementById("vdest").value="Safe"; document.getElementById("vnote").value="end of day"; await saveVoucher("cashout"); return appData.vouchers.map(v => v.kind + ":" + v.destination + ":" + v.amount);`,
+    `await window.db.post('voucher', { kind: 'cashout', business: 'pets_medic', amount: 500, note: 'end of day', from_method: 'Cash', destination: 'Safe', taken_by: 'Adil' }); await refresh(); return appData.vouchers.map(v => v.kind + ":" + v.destination + ":" + v.amount);`,
   ).then((r) =>
     expect(r && r.length === 1 && r[0] === 'cashout:Safe:500', 'cash-out to safe saved'),
   );
-  await shot('10-counter-vouchers');
   await step(
     'accounts screen',
     `cSub="accounts"; render(); return document.getElementById("view").innerText.includes("Farhan Qureshi");`,
@@ -319,19 +315,7 @@ app.whenReady().then(async () => {
     'owner login again',
     `await toggleMode(); document.getElementById("pin").value = "1234"; await tryPin(); return mode;`,
   );
-  for (const r of [
-    'dayend',
-    'pl',
-    'bs',
-    'compare',
-    'sales',
-    'company',
-    'opd',
-    'vouchers',
-    'bal',
-    'history',
-    'exc',
-  ]) {
+  for (const r of ['dayend', 'pl', 'bs', 'compare', 'sales', 'opd', 'bal', 'history', 'exc']) {
     await step(
       `report ${r}`,
       `oTab="Reports"; rTab="${r}"; render(); await new Promise(r=>setTimeout(r,400)); return document.getElementById("rb").innerText.length > 30;`,
@@ -379,10 +363,6 @@ app.whenReady().then(async () => {
     'cash book shows the cash-out',
     `oTab="DayBook"; dbView="cash"; render(); await new Promise(r=>setTimeout(r,300)); const ok = document.getElementById("cbx").innerText.includes("Cash-out"); dbView="day"; return ok;`,
   );
-  await step(
-    'journal voucher',
-    `journalModal(); jv.lines = [{account:"expense:Bad debts",party:"",debit:"100",credit:""},{account:"ar",party:String(appData.parties.find(p=>p.name==="Farhan Qureshi").id),debit:"",credit:"100"}]; jv.note="write off"; await saveJournal(); return appData.vouchers.filter(v=>v.kind==="journal").length;`,
-  ).then((n) => expect(n === 1, 'journal saved'));
   await step(
     'receipt settings',
     `oTab="Settings"; render(); document.getElementById("rch").value = "Satellite Town, Sargodha"; await saveReceipt(); return appData.settings.receipt.header;`,

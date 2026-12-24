@@ -65,7 +65,7 @@ function loadState(db, { office, role = null, person = null }) {
   const stock = new Map(
     db
       .prepare(
-        'SELECT product_id, sum(qty_delta) AS q, count(*) AS n FROM stock_moves WHERE branch_id = ? GROUP BY product_id',
+        'SELECT product_id, sum(qty_delta) AS q, sum(qty_delta * cost) AS v, count(*) AS n FROM stock_moves WHERE branch_id = ? GROUP BY product_id',
       )
       .all(branchId)
       .map((r) => [r.product_id, r]),
@@ -80,16 +80,21 @@ function loadState(db, { office, role = null, person = null }) {
       nameUr: p.urdu_name || '',
       company: p.company || '',
       category: p.category || '',
+      supplier: hide(p.supplier || ''),
       unit: p.unit,
       sellByWeight: !!p.sell_by_weight,
       qty: stock.get(p.id)?.q || 0,
       counted: !!stock.get(p.id),
       avgCost: hide(p.cost),
+      // what the stock is worth in the books (each movement at the cost it was posted with), the same
+      // figure as Stock value and the balance sheet; never quantity x today's average cost
+      stockValue: hide(p.is_service ? 0 : Math.round((stock.get(p.id)?.v || 0) * 100) / 100),
       tp: hide(p.trade_price),
       retail: p.sale_price,
       lowAlert: p.low_alert,
       expiryReq: !!p.expiry_req,
       isService: !!p.is_service,
+      isShower: !!p.is_shower,
       business: p.business,
       active: !!p.active,
       extra: office ? JSON.parse(p.extra) : undefined, // the owner's own fields
@@ -237,6 +242,7 @@ function loadState(db, { office, role = null, person = null }) {
     .map((p) => ({
       id: p.id,
       date: date(p.datetime),
+      time: time(p.datetime),
       supplierId: p.supplier_id,
       business: p.business,
       lines: (purLines.get(p.id) || []).map((l) => ({
@@ -261,6 +267,7 @@ function loadState(db, { office, role = null, person = null }) {
       returnOf: r.purchase_id,
       returnNo: prRev.noOf('purchases', r.purchase_id),
       date: date(r.datetime),
+      time: time(r.datetime),
       supplierId: r.supplier_id,
       business: r.business,
       lines: (prLines.get(r.id) || []).map((l) => ({
@@ -285,6 +292,7 @@ function loadState(db, { office, role = null, person = null }) {
     .map((a) => ({
       id: a.id,
       date: date(a.datetime),
+      time: time(a.datetime),
       productId: a.product_id,
       delta: a.qty_delta,
       costAt: hide(a.cost),
@@ -512,6 +520,7 @@ function loadState(db, { office, role = null, person = null }) {
           fixedCats: ui.fixedCats || [],
           retailMarkup: ui.retailMarkup ?? 0,
           opdMarkup: ui.opdMarkup ?? 0,
+          showerMarkup: require('./shower').showerMarkup(db),
         }
       : {}),
   };
@@ -610,6 +619,7 @@ function accounts(db, { from, to, business } = {}) {
     ar: bs.receivables,
     ap: bs.payables,
     supAdv: bs.supplierAdvances,
+    received: bs.goodsReceived,
     staffAdv: bs.staffAdvances,
     owedStaff: bs.owedToStaff,
     custAdv: bs.customerAdvances,

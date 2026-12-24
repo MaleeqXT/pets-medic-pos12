@@ -14,6 +14,7 @@ module.exports = [
       set(s,v) { const e = this.el(s); e.value = v; e.dispatchEvent(new Event(e.tagName === 'SELECT' ? 'change' : 'input')); },
       click(s) { this.el(s).click(); },
       tab(k) { this.el('#skg [data-g='+k+']').onclick(); },
+      page(g,k) { this.tab(g); this.el('#skt [data-s='+k+']').onclick(); },
       async qty(n) {
         for (let i=0; i<60; i++) {
           await sleep(50);
@@ -23,7 +24,7 @@ module.exports = [
       }
     };
     const t = stockTest;
-    t.tab('in');
+    t.page('in','in');
     t.click('[onclick="addPL()"]');
     t.set('#pl select',t.id);
     t.set('#pl input',10);
@@ -34,10 +35,10 @@ module.exports = [
     t.click('[onclick="payInFull()"]');
     if (+t.el('#ppaid').value !== 200) throw Error('paid');
     t.click('#psave'); await t.qty(10);
-    t.tab('out'); t.click('.outpick button');
+    t.page('out','out');
     t.set('#oprod',t.id); t.set('#oqty',11); t.click('#osave'); await t.qty(10);
     t.set('#oqty',2); t.click('#osave'); await t.qty(8);
-    t.click('.outpick button:nth-child(2)');
+    t.page('out','supplier');
     t.set('#returnSearch','INV-AUDIT'); t.click('#skb tr:not([hidden]) [onclick^=purReturnModal]');
     t.set('#modal .rq',1); t.set('#prw','Test return');
     t.click('[onclick="savePurReturn()"]'); await t.qty(7);
@@ -65,7 +66,7 @@ module.exports = [
     'stock: transfer search, excess quantity, remove and report controls',
     `
     const t = stockTest;
-    t.tab('out'); t.click('.outpick button:last-child');
+    t.page('out','send');
     t.set('#trq','AUDIT1'); t.click('#trr .resrow'); t.set('#trl input',10);
     if (!t.el('#trsend').disabled) throw Error('oversend');
     t.click('#trl .del'); t.click('[onclick="receiveTransfer()"]'); await sleep(200);
@@ -75,13 +76,24 @@ module.exports = [
     t.click('#modal [onclick="closeModal()"]');
     t.tab('reports'); t.set('#srq','AUDIT1'); await sleep(400);
     if (!t.el('#skb tbody').textContent.includes('Stock audit item') || document.querySelector('#skb tbody .danger')) throw Error('reconciliation');
-    t.tab('send'); t.click('#skb [onclick^=reverseModal]'); t.set('#rvr','Test cancellation');
+    t.page('out','send'); t.click('#skb [onclick^=reverseModal]'); t.set('#rvr','Test cancellation');
     t.click('#modal [onclick^=doReverse]'); await t.qty(6);
     t.tab('reports'); t.click('#skt [data-s=moves]'); t.set('#mvk','transfer');
     const deltas = [...document.querySelectorAll('#skb tbody tr')].filter(r => r.textContent.includes('Stock audit item')).map(r => +r.lastElementChild.textContent);
     if (deltas.length !== 2 || deltas.reduce((a,b)=>a+b,0)) throw Error('transfer reversal '+deltas);
     t.set('#mvk','adjust');
     if (!t.el('#skb').textContent.includes('Shelf audit')) throw Error('missing count in log');
+    t.tab('out');
+    const tile = k => t.el('.smvk [data-k='+k+'] b').textContent;
+    if (tile('lost') !== '2 pieces' || tile('supplier') !== '1 piece') throw Error('stock out '+t.el('.smvk').textContent);
+    const line = () => [...document.querySelectorAll('.smv tbody tr')].find(r => r.textContent.includes('Stock audit item'));
+    if (!line()) throw Error('no line in stock out');
+    t.click('.smvby [data-by=entry]'); t.click('.smvk [data-k=lost]');
+    if (!line().textContent.includes('ADJ-')) throw Error('no number in stock out');
+    t.click('.smvk [data-k=""]'); t.click('.smvby [data-by=product]');
+    t.page('count','diff');
+    if (![...document.querySelectorAll('#skb tbody tr')].some(r => r.textContent.includes('Stock audit item') && r.textContent.includes('Shelf audit'))) throw Error('count differences');
+    t.tab('reports');
     t.click('#skt [data-s=slow]'); t.set('#sld',21); t.click('#skb [onclick^=slowDays]');
     return +t.el('#sld').value === 21;`,
   ],
@@ -109,17 +121,32 @@ module.exports = [
     return true;`,
   ],
   [
-    'stock: review, reject and approve counter deliveries',
+    'stock: counter deliveries are in stock at once; take one out, enter the price of the other',
     `
     const t = stockTest;
     for (let i=0;i<2;i++) {
       const r = await window.db.saveStockReceipt({ business:bizF, bill_no:'Audit '+i, lines:[{product_id:t.id,qty:2}] });
       if (!r.ok) throw Error(r.error);
     }
-    await refresh(); t.tab('in'); t.click('.waitbar button');
-    t.click('[onclick^=rejectRcv]'); await sleep(400); await t.qty(6);
+    await refresh(); await t.qty(10);
+    if(!document.querySelector('.nb.new') && (render(),!document.querySelector('.nb.new'))) throw Error('no notification');
+    t.tab('in'); t.click('.waitbar button');
+    t.click('[onclick^=rejectRcv]'); await sleep(400); await t.qty(8);
     t.click('[onclick^=approveRcvModal]');
     t.set('#rapaid',40); t.click('[onclick="approveRcv()"]'); await t.qty(8);
+    // every report says what was written down, by whom, and what became of it
+    const seen = async (open, box) => {
+      open();
+      for(let n=0;n<80 && !document.querySelector(box)?.textContent.includes('Audit 1');n++) await sleep(80);
+      const text=t.el(box).textContent;
+      if(!/Audit 1/.test(text)||!/Added/.test(text)||!/Taken out/.test(text)) throw Error(box+' '+text.slice(0,200));
+    };
+    await seen(()=>{openOwnerPage('DayBook');dbView='day';dbDay=today();render();},'#dbstock');
+    await seen(()=>{openOwnerPage('Reports');rTab='dayend';render();},'#destock');
+    await seen(()=>openOwnerPage('OwnerReport'),'#orStockBook');
+    const checks=orData.checks[bizF].checks;
+    if(checks.find(c=>c.key==='delivered')?.status!=='look') throw Error('owner check');
+    openOwnerPage('Stock'); await sleep(150);
     const states = appData.stockReceipts.filter(r=>r.billNo.startsWith('Audit ')).map(r=>r.status);
     return states.includes('approved') && states.includes('rejected');`,
   ],
@@ -154,11 +181,11 @@ module.exports = [
     const t=stockTest;
     const result=await window.db.saveParty({type:'supplier',business:bizF,name:'Audit vendor',phone:'03001112222'});
     if(!result.ok) throw Error(result.error);
-    await refresh(); t.tab('in');
+    await refresh(); t.page('in','in');
     const vendor=appData.parties.find(p=>p.name==='Audit vendor');
     t.set('#psup',vendor.id); t.click('[onclick="addPL()"]'); t.set('#pl select',t.id);
     t.set('#pl td:nth-child(4) input',20); t.set('#ppaid',5); t.set('#pnote','Part paid');
-    t.tab('count'); t.tab('in');
+    t.tab('count'); t.page('in','in');
     if(+t.el('#ppaid').value!==5 || t.el('#pnote').value!=='Part paid') throw Error('lost invoice');
     t.click('#psave'); await t.qty(9);
     if(!appData.purchases.some(p=>p.supplierId===vendor.id && p.paid===5 && p.total===20)) throw Error('credit purchase');
@@ -172,7 +199,7 @@ module.exports = [
     'stock: receive a partial delivery and reject duplicates',
     `
     const t=stockTest;
-    t.tab('send');
+    t.page('out','send');
     const open='[onclick="receiveTransfer()"]', save='[onclick="confirmReceive()"]';
     t.click(open);
     for(let i=0;i<50 && !document.querySelector('#modalbg.show .trrc');i++) await sleep(100);

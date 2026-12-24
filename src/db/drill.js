@@ -50,7 +50,7 @@ const NAMES = {
   salary_payments: 'Salary paid',
 };
 
-// Paperwork: no money and no stock in the books, so no postings and no reversal.
+// Paperwork: no reversal. Only stock received has postings (the goods go into stock at once).
 const PAPERS = {
   orders: `SELECT p.name AS product, p.unit, l.qty, l.price, 0 AS discount, round(l.qty * l.price, 2) AS amount
     FROM order_lines l JOIN products p ON p.id = l.product_id WHERE l.order_id = ?`,
@@ -71,12 +71,13 @@ const ownDrawer = (s, business) => {
   return !business || !home || home === business;
 };
 
-function sourceList(db, dir, only) {
+// loose: a Khosa Traders PC set to a clinic counts as that clinic (branches.isBranch)
+function sourceList(db, dir, only, loose = false) {
   return (fn) =>
     branches.withSources(db, dir, (sources) =>
       fn(
         sources
-          .filter((s) => !only || s.info.code === only)
+          .filter((s) => !only || (loose ? branches.isBranch(db, s, only) : s.info.code === only))
           .map((s) => ({ db: s.db, code: s.info.code, name: s.info.name, self: !!s.self })),
       ),
     );
@@ -93,7 +94,12 @@ function describe(src, table, id) {
   const noOf = docNumbers(src);
   const no = noOf(table, id);
   if (PAPERS[table]) {
-    const state = { done: 'done', approved: 'approved', pending: 'waiting' }[x.status] || x.status;
+    const state =
+      {
+        approved: 'purchase price entered',
+        pending: 'in stock, purchase price not entered',
+        rejected: 'taken out of stock',
+      }[x.status] || x.status;
     return {
       no,
       what: [`${paperName(table, x)} ${no}`, state, x.bill_no && `bill ${x.bill_no}`, x.note]
@@ -197,6 +203,7 @@ function trace(db, dir, spec) {
     db,
     dir,
     spec.source,
+    true,
   )((srcs) => {
     let rows = [];
     for (const s of srcs) {
@@ -252,6 +259,7 @@ function lines(db, dir, spec) {
     db,
     dir,
     spec.source,
+    true,
   )((srcs) => {
     const rows = [];
     for (const s of srcs) {
@@ -328,6 +336,7 @@ function parties(db, dir, { business, side = 'ar', to, source } = {}) {
     db,
     dir,
     source,
+    true,
   )((srcs) => {
     const rows = [];
     for (const s of srcs) {
@@ -449,15 +458,16 @@ function entry(db, dir, { source, table, id }, { withCost = true } = {}) {
       } catch {
         /* old visit without the services list */
       }
-    const ledger = plain
-      ? []
-      : s.db
-          .prepare(
-            `SELECT l.datetime, l.account, l.debit, l.credit, l.business, c.name AS party, l.note
+    const ledger =
+      plain && table !== 'stock_receipts'
+        ? []
+        : s.db
+            .prepare(
+              `SELECT l.datetime, l.account, l.debit, l.credit, l.business, c.name AS party, l.note
               FROM ledger l LEFT JOIN parties c ON c.id = l.party_id WHERE l.ref_table = ? AND l.ref_id = ? ORDER BY l.id`,
-          )
-          .all(table, id)
-          .filter((l) => withCost || !/^(cogs|inventory)$/.test(l.account));
+            )
+            .all(table, id)
+            .filter((l) => withCost || !/^(cogs|inventory|stock_received)$/.test(l.account));
     const rev = plain
       ? null
       : s.db.prepare(`SELECT id, datetime, note FROM ${table} WHERE reversed_of = ?`).get(id);
@@ -763,6 +773,7 @@ function dayEndOf(db, dir, { day, business, branch }) {
     db,
     dir,
     branch || null,
+    true,
   )((srcs) =>
     srcs
       // A branch of the other business is shown only when this business has entries in its books:
@@ -918,6 +929,7 @@ function returnsList(db, dir, { from, to, business, branch }) {
     db,
     dir,
     branch || null,
+    true,
   )((srcs) =>
     srcs
       .flatMap((s) => {

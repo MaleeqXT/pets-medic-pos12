@@ -41,6 +41,7 @@ class PosAccessController extends Controller
                 ->filter(fn (Role $role): bool => $actor->isPosAdmin() || $role->business === $actor->posBusiness())->values()
                 ->map(fn (Role $role): array => $this->roleData($actor, $role)),
             'groups' => PosAccess::catalog()['groups'],
+            'viewOnly' => PosAccess::viewOnlyNames(),
         ])->header('Cache-Control', 'no-store');
     }
 
@@ -129,6 +130,7 @@ class PosAccessController extends Controller
         $actor = $this->allow($request, 'roles.manage');
         $data = $this->roleInput($request, $actor);
         $business = $this->allowedBusiness($actor, $data['business'] ?? null);
+        $this->assertLookOnly($business, $data['permissions']);
         $branches = $this->roleBranches($actor, $business, $data['branches'] ?? []);
         $role = DB::transaction(function () use ($data, $business, $branches): Role {
             $role = Role::create(['name' => $data['name'], 'guard_name' => 'web', 'business' => $business, 'branches' => $branches]);
@@ -145,6 +147,7 @@ class PosAccessController extends Controller
         $this->assertManagesRole($actor, $role);
         $data = $this->roleInput($request, $actor, $role);
         $business = $this->allowedBusiness($actor, $data['business'] ?? $role->business);
+        $this->assertLookOnly($business, $data['permissions']);
         if ($business !== $role->business && $role->users()->exists()) {
             $this->refuse('People have this role, so its business cannot change. Make a new role for the other business.');
         }
@@ -235,7 +238,7 @@ class PosAccessController extends Controller
             'name' => ['required', 'string', 'max:48', Rule::unique('roles', 'name')->where('guard_name', 'web')->ignore($role)],
             'permissions' => ['required', 'array', 'min:1'],
             'permissions.*' => ['string', 'distinct', Rule::in(PosAccess::names())],
-            'business' => ['sometimes', 'string', Rule::in(PosAccess::BUSINESSES)],
+            'business' => ['sometimes', 'string', Rule::in([...PosAccess::BUSINESSES, PosAccess::BOTH])],
             ...self::BRANCH_RULES,
         ], [
             'name.unique' => 'There is already a role with that name.',
@@ -274,10 +277,18 @@ class PosAccessController extends Controller
         return $role->name === PosAccess::ADMIN ? null : $this->roleBranches($actor, $role->business, $branches);
     }
 
-    /** Khosa Traders is one company without branches, so there is nothing to tick for it. */
+    /** Khosa Traders has no branches and a look-only role sees them all, so there is nothing to tick. */
     private function roleBranches(User $actor, ?string $business, array $branches): ?array
     {
-        return $business === 'khosa_traders' ? null : $this->allowedBranches($actor, $branches);
+        return in_array($business, ['khosa_traders', PosAccess::BOTH], true) ? null : $this->allowedBranches($actor, $branches);
+    }
+
+    /** A role for both businesses only looks, so only the pages with figures can be ticked for it. */
+    private function assertLookOnly(string $business, array $permissions): void
+    {
+        if ($business === PosAccess::BOTH && array_diff($permissions, PosAccess::viewOnlyNames()) !== []) {
+            $this->refuse('A role for all businesses can only look: tick admin pages with figures only.');
+        }
     }
 
     /** The business of a role. Only an Admin chooses; everyone else makes roles for their own. */
@@ -357,7 +368,7 @@ class PosAccessController extends Controller
             'posUserId' => $user->pos_user_id,
             'roleId' => $role?->id,
             'role' => $role?->name,
-            'business' => $user->posBusiness(),
+            'business' => $user->isPosViewOnly() ? PosAccess::BOTH : $user->posBusiness(),
             'active' => $user->active,
             'permissions' => $user->posPermissions(),
             'branches' => $user->posBranches(),
@@ -378,7 +389,7 @@ class PosAccessController extends Controller
             'business' => $admin ? null : $role->business,
             'users' => $role->users_count ?? $role->users()->count(),
             'permissions' => $admin ? PosAccess::names() : $role->permissions->pluck('name')->all(),
-            'branches' => $admin ? ['*'] : ($role->branches ?? []),
+            'branches' => $admin || $role->isViewOnly() ? ['*'] : ($role->branches ?? []),
             'grantable' => $this->covers($actor, $role),
         ];
     }

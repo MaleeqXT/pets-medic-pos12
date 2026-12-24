@@ -168,7 +168,7 @@ async function ldSave(what, how, button) {
 async function ldBooks(rows, d, how, name) {
   const opts = {
     side: d.side,
-    business: bizF || undefined,
+    business: d.business || bizF || undefined,
     from: d.from,
     to: d.to,
     only: rows.map((r) => ({ src: r.src, id: r.id })),
@@ -176,7 +176,11 @@ async function ldBooks(rows, d, how, name) {
   if (how === "excel") {
     const full = await call("accountLedgers", { ...opts, rows: true });
     // rows with only an account's number take their figures from the ledgers
-    if (full) saveFile(name + ".xlsx", ldWorkbook(rows[0]?.name ? rows : full, d, full));
+    if (full)
+      saveFile(
+        name + ".xlsx",
+        withBusiness(d.business || bizF, () => ldWorkbook(rows[0]?.name ? rows : full, d, full)),
+      );
     return;
   }
   if (rows.length > 20) toast(`Making ${rows.length} ledgers…`, 4000);
@@ -359,16 +363,25 @@ function ldEntryRows(e, name, supplier) {
 const supplierSide = (side) => (side === "ap" ? "supplier" : "customer");
 async function accountLedger(src, id, from = "", to = "") {
   if (from && to && from > to) [from, to] = [to, from];
-  const find = async (side) =>
-    (await call("accountLedgers", {
+  // all businesses: an account belongs to one of them, found by its number
+  let business = bizF;
+  const ask = (side, biz) =>
+    call("accountLedgers", {
       side,
-      business: bizF || undefined,
+      business: biz,
       from,
       to,
       rows: true,
       paid: true,
       only: [{ src, id }],
-    })) || [];
+    });
+  const find = async (side) => {
+    for (const biz of bizF ? [bizF] : BOTH) {
+      const rows = (await ask(side, biz)) || [];
+      if (rows.length) return ((business = biz), rows);
+    }
+    return [];
+  };
   let side = "ar";
   let [r] = await find("ar");
   if (!r) [r, side] = [(await find("ap"))[0], "ap"];
@@ -376,10 +389,10 @@ async function accountLedger(src, id, from = "", to = "") {
   // not used on this PC yet: the statement is in the books of the branch the customer belongs to
   let elsewhere = [];
   if (r.self) {
-    await loadAway();
+    await loadAway(null, business);
     elsewhere = awayOf({
       name: r.name,
-      business: bizF,
+      business,
       type: supplierSide(side),
     });
     if (elsewhere.length && !r.entries.length && !from && !to)
@@ -395,7 +408,7 @@ async function accountLedger(src, id, from = "", to = "") {
   const W = ldWords(side),
     supplier = side === "ap",
     items = ldProducts(r.entries);
-  ldOne = { r, d: { side, from, to } };
+  ldOne = { r, d: { side, from, to, business } };
   const tile = (l, v, cls = "") =>
     `<div class="kpi ${cls}"><div class="l">${l}</div><div class="v s">${stMoney(v)}</div></div>`;
   const go = `accountLedger('${escapeHtml(src)}',${+id},document.getElementById('alf').value,document.getElementById('alt').value)`;

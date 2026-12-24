@@ -46,6 +46,7 @@ class PosWebLoginController extends Controller
             'permissions' => $user->posPermissions(),
             'branches' => $user->posBranches(),
             'business' => $user->posBusiness(),
+            'viewOnly' => $user->isPosViewOnly(),
             'csrfToken' => $request->session()->token(),
         ])->header('Cache-Control', 'no-store');
     }

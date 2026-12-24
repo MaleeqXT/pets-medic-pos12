@@ -31,9 +31,11 @@ class ProductSyncTest extends TestCase
 
         $this->assertSame(['size' => 'Small'], json_decode(DB::table('products')->where('code', 'A1')->value('extra'), true));
 
+        // the supplier (books v23): copied once the books have the column
+        $pos->exec("ALTER TABLE products ADD COLUMN supplier TEXT; UPDATE products SET supplier = 'Good Traders' WHERE id = 1");
         $pos->exec("UPDATE products SET sale_price = 120, active = 0 WHERE id = 1; DELETE FROM products WHERE id = 2");
         $this->withToken('test-token')->postJson('/api/products/sync')->assertOk();
-        $this->assertDatabaseHas('products', ['branch_id' => 2, 'id' => 1, 'sale_price' => 120, 'active' => 0]);
+        $this->assertDatabaseHas('products', ['branch_id' => 2, 'id' => 1, 'sale_price' => 120, 'active' => 0, 'supplier' => 'Good Traders']);
         $this->assertDatabaseMissing('products', ['branch_id' => 2, 'id' => 2]);
         $this->assertDatabaseHas('products', $other); // another branch's list is left alone
 

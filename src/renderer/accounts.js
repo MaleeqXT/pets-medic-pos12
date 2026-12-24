@@ -78,7 +78,7 @@ function accountsScreen(v) {
   drawAccounts();
   // what these accounts owe in another branch's books
   loadAway(() => document.getElementById("acl") && drawAccounts());
-  setTimeout(() => q.focus(), 50);
+  setTimeout(() => focusBox(q), 50);
   // how long each balance has been unpaid (the old "Who owes" list), filled in when it arrives
   if (tabs && acKind === "customer") {
     const seq = renderSeq;
@@ -397,7 +397,7 @@ function newOrder(kind, partyId) {
     }
   };
   drawOrderLines();
-  setTimeout(() => q.focus(), 50);
+  setTimeout(() => focusBox(q), 50);
 }
 function drawOrderSearch(qq) {
   const box = document.getElementById("odr");
@@ -420,7 +420,7 @@ function addOrderLine(id) {
     ordDraft.lines.push({ productId: id, qty: 1, price: ordDraft.kind === "sale" ? p.retail : 0 });
   const q = document.getElementById("odq");
   q.value = "";
-  q.focus();
+  focusBox(q);
   drawOrderSearch("");
   drawOrderLines();
 }
@@ -551,7 +551,8 @@ async function doCancelOrder(id) {
   }
 }
 
-/* ---- VOUCHERS: cash-out (money taken from the till), transfer, other income ---- */
+/* ---- VOUCHERS: the words for old entries (cash-out, transfer, other income, journal).
+   No screen makes new ones (owner, 2026-12-23 and 2026-12-24). ---- */
 const VOUCHER_LABEL = {
   cashout: "Cash-out",
   transfer: "Transfer",
@@ -569,160 +570,6 @@ function voucherText(x) {
     return `${x.from} → ${x.destination === "other_business" ? bizName(x.toBusiness) : DEST_LABEL[x.destination]} · ${x.takenBy}${x.note ? " · " + x.note : ""}`;
   if (x.kind === "transfer") return `${x.from} → ${x.to}${x.note ? " · " + x.note : ""}`;
   return (x.to ? `into ${x.to} · ` : "") + x.note;
-}
-let vKind = "cashout";
-function vouchersScreen(v) {
-  const other = Object.keys(appData.meta.businessNames).find((b) => b !== shownBusiness());
-  const tabs = [
-    ["cashout", "Cash-out"],
-    ["transfer", "Transfer"],
-    ["income", "Other income"],
-  ];
-  const modes = appData.settings.paymentModes
-    .filter((m) => m !== "Credit")
-    .concat(["Bank", "Safe"])
-    .filter((m, i, a) => a.indexOf(m) === i);
-  const opt = (list, sel) =>
-    list.map((m) => `<option ${m === sel ? "selected" : ""}>${escapeHtml(m)}</option>`).join("");
-  const forms = {
-    cashout: `<div class="hint">Money taken <b>out of the till</b>. It is not an expense: it moves to the safe or bank, to the owner${other ? `, or to ${escapeHtml(bizName(other))}` : ""}. The slip prints for signatures.</div>
-      <div class="row">
-        <div class="fld sm"><label>From</label><select id="vfrom">${opt(moneyModes(), "Cash")}</select>
-        </div>
-        <div class="fld"><label>Going to</label><select id="vdest" onchange="document.getElementById('vtob').style.display=this.value==='other_business'?'':'none'">
-        <option value="Safe">Safe (kept at the shop)</option><option value="Bank">Bank deposit</option><option value="drawings">Owner took it (home / personal)</option>${other ? `<option value="other_business">${escapeHtml(bizName(other))}</option>` : ""}</select>
-        </div>
-        <div class="fld sm" id="vtob" style="display:none"><label>Into their</label><select id="vto2">${opt(moneyModes(), "Cash")}</select>
-        </div>
-        <div class="fld sm"><label>Amount</label><input id="vamt" type="number"></div>
-      </div>
-      <div class="row u-mt6">
-        <div class="fld"><label>Taken by (name)</label><input id="vby"></div>
-        <div class="fld"><label>Reason (required)</label><input id="vnote" placeholder="e.g. too much cash in drawer, Vaksindo payment"></div>
-        <div class="fld xs u-self-end"><button class="btn" onclick="saveVoucher('cashout')">${icon("floppy")} Save &amp; print</button>
-        </div>
-      </div>`,
-    transfer: `<div class="hint">Money moved between two of <b>${escapeHtml(bizName(shownBusiness()))}</b>'s own accounts, e.g. a JazzCash balance taken out as cash.</div>
-      <div class="row">
-        <div class="fld sm"><label>From</label><select id="vfrom">${opt(modes, "JazzCash")}</select>
-        </div>
-        <div class="fld sm"><label>To</label><select id="vto">${opt(modes, "Cash")}</select>
-        </div>
-        <div class="fld sm"><label>Amount</label><input id="vamt" type="number"></div>
-        <div class="fld"><label>Note</label><input id="vnote"></div>
-        <div class="fld xs u-self-end"><button class="btn" onclick="saveVoucher('transfer')">${icon("floppy")} Save</button>
-        </div>
-      </div>`,
-    income: `<div class="hint">Money received that is <b>not a sale</b>: scrap sold, a commission, a refund from a company…</div>
-      <div class="row">
-        <div class="fld sm"><label>Received in</label><select id="vto">${opt(moneyModes(), "Cash")}</select>
-        </div>
-        <div class="fld sm"><label>Amount</label><input id="vamt" type="number"></div>
-        <div class="fld"><label>What for (required)</label><input id="vnote"></div>
-        <div class="fld xs u-self-end"><button class="btn" onclick="saveVoucher('income')">${icon("floppy")} Save</button>
-        </div>
-      </div>`,
-  };
-  v.appendChild(
-    makeElement(`<div class="scr">
-        <div class="scrh">
-          <h2>${icon("receipt")} Vouchers — ${escapeHtml(bizName(shownBusiness()))}</h2>
-        </div>
-        <div class="pills" id="vtabs">${tabs.map((t) => `<button data-k="${t[0]}" class="${vKind === t[0] ? "on" : ""}">${t[1]}</button>`).join("")}</div>
-    ${forms[vKind]}
-      </div>`),
-  );
-  document.querySelectorAll("#vtabs button").forEach(
-    (b) =>
-      (b.onclick = () => {
-        vKind = b.dataset.k;
-        render();
-      }),
-  );
-  const t = today(),
-    list = appData.vouchers
-      .filter(
-        (x) => x.date === t && (x.business === shownBusiness() || x.toBusiness === shownBusiness()),
-      )
-      .slice()
-      .reverse();
-  if (list.length)
-    v.appendChild(
-      makeElement(`<div class="scr u-mt10">
-          <h3 class="u-m-0-0-6">Today's vouchers</h3>
-          <table>
-            <tbody>
-    ${list
-      .map(
-        (
-          x,
-        ) => `<tr${revStyle(x)}><td>${escapeHtml(x.time)}</td><td><span class="chip">${VOUCHER_LABEL[x.kind]}</span> ${escapeHtml(x.isReversal ? x.refNo : x.no)}${x.business !== shownBusiness() ? ' <span class="chip warn">from ' + escapeHtml(bizName(x.business)) + "</span>" : ""}</td>
-      <td>${escapeHtml(voucherText(x))}${x.isReversal ? " — reversed: " + escapeHtml(x.note) : ""}</td><td class="n">${formatNumber(x.amount)}</td>
-      <td class="u-nowrap">${x.business === shownBusiness() ? revCell("vouchers", x, VOUCHER_LABEL[x.kind]) : ""} ${printLink("vouchers", x)}</td>
-          </tr>`,
-      )
-      .join("")}</tbody>
-          </table>
-        </div>`),
-    );
-  setTimeout(() => document.getElementById("vamt")?.focus(), 50);
-}
-async function saveVoucher(kind) {
-  if (saving) return;
-  const g = (id) => document.getElementById(id);
-  const amount = +g("vamt").value || 0;
-  if (amount <= 0) {
-    toast("Enter amount");
-    g("vamt").focus();
-    return;
-  }
-  const note = g("vnote").value.trim();
-  const p = { kind, business: shownBusiness(), amount, note };
-  if (kind === "cashout") {
-    Object.assign(p, {
-      from_method: g("vfrom").value,
-      destination: g("vdest").value,
-      to_method: g("vto2").value,
-      taken_by: g("vby").value.trim(),
-    });
-    if (!p.taken_by) {
-      toast("Who took the money?");
-      g("vby").focus();
-      return;
-    }
-    if (!note) {
-      toast("Reason required");
-      g("vnote").focus();
-      return;
-    }
-    const where =
-      p.destination === "other_business"
-        ? bizName(Object.keys(appData.meta.businessNames).find((b) => b !== shownBusiness()))
-        : DEST_LABEL[p.destination];
-    if (
-      !(await askConfirm(
-        `Take ${money(amount)} out of ${p.from_method} → ${where}, by ${p.taken_by}?`,
-      ))
-    )
-      return;
-  } else if (kind === "transfer") {
-    Object.assign(p, { from_method: g("vfrom").value, to_method: g("vto").value });
-  } else {
-    p.to_method = g("vto").value;
-    if (!note) {
-      toast("Say what the income is for");
-      g("vnote").focus();
-      return;
-    }
-  }
-  saving = true;
-  const id = await call("post", "voucher", p);
-  saving = false;
-  if (!id) return;
-  toast(`✓ ${VOUCHER_LABEL[kind]} ${newNo("vouchers", id, { kind })} saved`, 2500);
-  await refresh();
-  render();
-  if (kind === "cashout" || appData.settings.receipt.autoPrint) printReceipt("vouchers", id);
 }
 
 /* ---- TRANSFERS: stock sent to, or received from, another branch ----

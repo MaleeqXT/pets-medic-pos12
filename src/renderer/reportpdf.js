@@ -162,7 +162,7 @@ const pdfNumberColumns = (head, body) =>
         ),
     );
 
-function pdfDownload(title, head, body, extra, credit, sold, letter = reportHead()) {
+function pdfDownload(title, head, body, extra, credit, sold, letter = reportHead(), stock) {
   // Wide tables print across the page.
   const doc = pdfNew(head.length > 6);
   if (!doc) return;
@@ -176,7 +176,8 @@ function pdfDownload(title, head, body, extra, credit, sold, letter = reportHead
     total: body.length > 1 && PDF_TOTAL.test(String(body[body.length - 1][0] ?? "")),
     ...(head.length > 12 ? { horizontalPageBreak: true, horizontalPageBreakRepeat: 0 } : {}),
   });
-  if (credit) creditPdf(doc, credit, end + 10);
+  const below = stockPdf(doc, stock, end + 10);
+  if (credit) creditPdf(doc, credit, below);
   saveFile(
     pdfText(title).replace(/[^\w-]+/g, "_") + "_" + today() + ".pdf",
     pdfFinish(doc, letter),

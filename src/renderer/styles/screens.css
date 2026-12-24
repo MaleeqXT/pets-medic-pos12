@@ -1060,3 +1060,88 @@ table.slabs .cr {
   font-weight: 600;
   padding: 4px 0;
 }
+
+/* Stock in at the counter: search the item, write how much came */
+#secard .rvsearch,
+.findbox .rvsearch,
+#rvform .rvsearch {
+  width: 100%;
+  font-size: 16px;
+  padding: 11px 12px;
+}
+#rvform .res {
+  max-height: 34vh;
+}
+.rvline {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) auto auto 28px;
+  gap: 6px 16px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line2);
+}
+.rvname b,
+.rvname span,
+.rvexp span {
+  display: block;
+}
+.rvname span,
+.rvexp {
+  font-size: 12px;
+}
+.rvhow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.rvnum {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+#rvform .rvnum input {
+  width: 84px;
+  font-size: 17px;
+  font-weight: 600;
+  text-align: right;
+}
+#rvform .rvexp input {
+  width: 140px;
+}
+@media (max-width: 899px) {
+  .rvline {
+    grid-template-columns: 1fr 28px;
+  }
+  .rvhow,
+  .rvexp {
+    grid-column: 1 / -1;
+  }
+  .rvline .del {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .rvexp {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .rvfoot {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+.setotal {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--acc);
+  background: var(--panel, #f6f8f9);
+}
+.findbox {
+  margin-bottom: 8px;
+}
+#fsans {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}

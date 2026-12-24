@@ -306,6 +306,12 @@ test('a Khosa Traders PC that also sells for The Pets Medic: its clinic, names a
   setClinic(kt.db, 'ST', { pinOk: true, reason: 'moved' });
   assert.deepEqual(names(PM).sort(), ['Satellite Town', 'Satellite Town (this PC)']);
   setClinic(kt.db, '*', { pinOk: true, reason: 'all' });
+  // the PC itself becomes a clinic and goes back (owner, 2026-12-24)
+  const moved = { pinOk: true, reason: 'PC moved' };
+  branches.setThisBranch(kt.db, 2, moved);
+  assert.equal(clinicSetting(kt.db), 'QR');
+  branches.setThisBranch(kt.db, 4, moved);
+  setClinic(kt.db, '*', moved);
   assert.equal(placeName(kt.db, PM), 'All branches');
   // a clinic's own PC: choosing the clinic is choosing the PC's branch
   setClinic(st.db, 'BH', { pinOk: true, reason: 'moved' });

@@ -65,6 +65,32 @@ test('a cashier: the counter work of the role and nothing else', () => {
   );
 });
 
+test('the look-only owner: every report, and nothing that changes something', () => {
+  const role = defaultRoles['Owner (view only)'];
+  assert.equal(role.business, 'both');
+  assert.deepEqual([...role.permissions].sort(), [...access.VIEW_PAGES].sort());
+  for (const name of access.LOOK)
+    assert.ok(Object.hasOwn(access.RULES, name), `${name} is not an action`);
+  const may = (channel, ...args) => access.looksOnly(`db:${channel}`, args);
+  for (const name of [
+    'ownerReport',
+    'dayEnd',
+    'latestDay',
+    'scopeState',
+    'salarySheet',
+    'cashFlow',
+  ])
+    assert.ok(may(name), name);
+  assert.ok(may('userAccess', 'changePassword'));
+  // by their names: whatever saves, posts, pays, sends, brings in or removes
+  const changes =
+    /^(post|reverse|save(?!Pdf|Picture)|delete|add|set(?!Workspace)|import|approve|reject|receive|create|update(?!$)|close|reopen|restore|apply|backup$|pay|record|cancel|send|sync(?!Status)|order|open(WhatsApp)|log|whatsapp|cashCount|deliveryStep|exportBranchFile|historyImport|retailPlus|unlock|counterLogin)/;
+  const open = Object.keys(access.RULES).filter((n) => changes.test(n) && access.LOOK.has(n));
+  assert.deepEqual(open, []);
+  assert.equal(may('userAccess', 'createUser'), false);
+  assert.equal(may('something-new'), false);
+});
+
 test('rights on one side do not count on the other', () => {
   // Stock in admin and sales at the counter: in admin this person must not reverse an old sale,
   // which the counter limits to today's.
@@ -97,4 +123,13 @@ test('each account has one row in the books: no PIN, name kept up to date', () =
   db.prepare('UPDATE users SET active = 0 WHERE id = 2').run();
   assert.equal(staff.webUser(db, { posUserId: 2, posKey, name: 'x' }), null);
   assert.equal(staff.webUser(db, { posKey: 'nonsense', name: 'x' }), null);
+});
+
+test('changing what this PC is needs its own permission, not just Settings', () => {
+  const may = (permissions, action) =>
+    access.allowed(`db:${action}`, [], { permissions, office: true });
+  for (const action of ['setScreenPlace', 'setThisBranch', 'setClinic', 'setCounterBusiness']) {
+    assert.equal(may(defaultRoles.Manager.permissions, action), false, action);
+    assert.equal(may(['admin.settings', 'admin.pcbranch'], action), true, action);
+  }
 });

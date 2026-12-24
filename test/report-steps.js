@@ -17,8 +17,10 @@ module.exports = [
     }
     await select('select[aria-label="Period"]','0');
     for(const k of ['year','custom','before'])await select('select[aria-label="Compare with"]',k);
-    for(const option of [...el('#orBr').options].filter(o=>!o.disabled))await select('#orBr',option.value);
-    await select('#orBr','');
+    // the drop-down at the top of the page: every branch, each business, both together
+    for(const option of [...el('#scopeSel').options]){el('#scopeSel').value=option.value;el('#scopeSel').dispatchEvent(new Event('change'));await sleep(150);await wait('#orKpis .or-kpi');
+      if(el('#scopeSel').value!==option.value)throw Error('choice '+option.value);}
+    pickScope('pets_medic');await sleep(150);await wait('#orKpis .or-kpi');
     const before=orData.pets_medic.cur.summary.revenue;
     const posted=await window.db.post('opd',{business:'pets_medic',patient:'Report test pet',payment_method:'Cash',services:[{name:'Report test consultation',fee:105.25}]});
     if(!posted.ok)throw Error(posted.error);
@@ -38,7 +40,7 @@ module.exports = [
     if(seen.length||el('#orpg')!==kept||el('#orPage')!==page)throw Error('the page was drawn again');
     orSetPeriod(shown,today());for(let i=0;i<60&&orData.cur.from!==shown;i++)await sleep(100);
     if(Math.abs(orData.pets_medic.cur.summary.revenue-before-105.25)>0.001)throw Error('live revenue');
-    for(const table of document.querySelectorAll('#orPage table.or-t')) {
+    for(const table of document.querySelectorAll('#orPage table.or-t:not(.plain)')) {
       for(let i=0;i<table.querySelectorAll('thead th').length;i++){
         const cell=()=>table.querySelectorAll('thead th')[i];
         cell().click();const label=cell().textContent;cell().click();
@@ -55,11 +57,11 @@ module.exports = [
       const sheet=orSheets().find(s=>s.name==='Retail Plus history');
       if(sheet.aoa[1][2]!==105.25)throw Error('history export');
     }finally{orData.old=prior;}
-    el('#orpg [data-p=dayend]').click();await wait('#deo .exp');
-    el('#orde [title="Day before"]').click();await wait('#deo .exp');
-    const date=el('#de').value;el('[onclick="orRefreshDay(this)"]').click();
-    await wait('[onclick="orRefreshDay(this)"]:not(:disabled)');
-    if(el('#de').value!==date || !el('#deo .exp'))throw Error('day-end refresh');
+    if(el('#orpg [data-p=dayend]'))throw Error('day-end is in the Day book only');
+    dbView='dayend';dbDay='';openOwnerPage('DayBook');await wait('#deo .exp');
+    el('#dbr [title="Day before"]').click();await wait('#deo .exp');
+    const date=el('#de').value;await deRun();
+    if(el('#de').value!==date || !el('#deo .exp'))throw Error('day-end reload');
     // credit customers at the foot: oldest first, coloured, and in the PDF and Excel too
     const who=await window.db.saveParty({name:'Report Credit Audit',type:'customer',business:'pets_medic'});
     if(!who.ok)throw Error(who.error);
@@ -99,7 +101,7 @@ module.exports = [
     {let wb,pdf='';const keep=saveFile;try{saveFile=(n,b)=>{if(/xlsx$/.test(n))wb=XLSX.read(b,{type:'array'});else pdf=n;};window.__x('Day-end');window.__p('Day-end');}finally{saveFile=keep;}
     if(!pdf||wb.SheetNames[0]!=='Sales summary'||!XLSX.utils.sheet_to_json(wb.Sheets['Sales summary'],{header:1}).some(r=>r[0]==='SOLD FEED'&&r[2]===2.125&&r[3]==='kg'&&r[4]===765))throw Error('products sold in the files');}
     if(!_reportData['Day-end'].credit)throw Error('credit customers in the download');
-    el('#orpg [data-p=period]').click();await wait('#orCredit');
+    dbView='day';openOwnerPage('OwnerReport');await wait('#orCredit');
     if(!el('#orCredit .cl-t'))throw Error('credit customers in the business report');
     // the Sales summary has its own dates; the report around it keeps its period
     const toyRow=()=>[...document.querySelectorAll('#oslist .sold-t tbody tr')].find(t=>t.cells[0].textContent==='SOLD TOY')?.cells[2].textContent||'';
@@ -115,9 +117,60 @@ module.exports = [
     if(toyRow()||!/Nothing sold/.test(el('#oslist').textContent)||orData.cur.from!==period)throw Error('sales summary of an empty month');
     await osGo(today(),'2020-01-01');
     if(!/2020/.test(el('#osTitle').textContent))throw Error('dates the wrong way round');
+    // the owner's questions, and the stock behind them (2026-12-24)
+    const chk=orData.checks.pets_medic;
+    if(document.querySelectorAll('#orChecks .chk').length!==chk.checks.length||chk.checks.length<20)throw Error('owner checks');
+    const below=el('#orChecks [data-k=below]');
+    if(!below)throw Error('sold without stock is not asked about');
+    below.querySelector('summary').click();await new Promise(r=>setTimeout(r,200));
+    if(!/SOLD TOY/.test(below.textContent))throw Error('rows of a question');
+    el('#orChecks .or-chip[data-k=ok]').click();
+    if(document.querySelectorAll('#orChecks .chk').length!==chk.checks.filter(x=>x.status==='ok').length)throw Error('status filter');
+    el('#orChecks .or-chip[data-k=""]').click();
+    const find=el('#orStock input');find.value='sold toy';find.oninput();
+    if(document.querySelectorAll('#orStk-pets_medic tbody tr').length!==1||!/3[.]5/.test(el('#orStk-pets_medic tbody').textContent))throw Error('stock table');
+    for(const n of ['Owner checks','Stock in and out'])if(!orSheets().some(s=>s.name===n&&s.aoa.length>1))throw Error('sheet '+n);
     const saved=[],save=saveFile;
     try{saveFile=(n)=>saved.push(n);orPdf();orExcel();}finally{saveFile=save;}
     if(saved.length!==2)throw Error('downloads: '+saved);
+    return true;`,
+  ],
+  [
+    'Find sales: an item and a supplier, asked in words, agree with the bills',
+    `
+    mode='office';bizF='pets_medic';await refresh();
+    // one purchase and one sale of a new item: 10 came from the supplier, 3 were sold for 900
+    const ok=async r=>{r=await r;if(!r.ok)throw Error(r.error);return r.data;};
+    const item=await ok(window.db.saveProduct({code:'FIND-1',name:'Findable Food',unit:'PCS',sale_price:300,business:'pets_medic'}));
+    const seller=await ok(window.db.saveParty({name:'Findable Traders',type:'supplier',business:'pets_medic'}));
+    await ok(window.db.post('purchase',{business:'pets_medic',supplier_id:seller,lines:[{product_id:item,qty:10,unit_cost:200}],paid:0}));
+    await ok(window.db.post('sale',{business:'pets_medic',lines:[{product_id:item,qty:3,unit_price:300}],paid:900,payment_method:'Cash'}));
+    await refresh();
+    rTab='find';oTab='Reports';render();
+    const el=async s=>{for(let i=0;i<100;i++){const x=document.querySelector(s);if(x&&!callsWaiting)return x;await sleep(50);}throw Error(s);};
+    const ask=async text=>{const q=await el('#fsq');q.value=text;q.oninput();q.onkeydown({key:'Enter'});return (await el('#fsans')).textContent;};
+    let a=await ask('how many findable food were sold?');
+    if(!/3 pieces/.test(a)||!/900/.test(a)||!/7 pieces/.test(a))throw Error('item: '+a);
+    a=await ask('sale of Findable Traders');
+    if(!/3 pieces/.test(a)||!/10 pieces/.test(a)||!/Supplier/.test(document.querySelector('#fso').textContent))throw Error('supplier: '+a);
+    for(const v of ['customer','month','bill','item']){(await el('#fsv [data-v='+v+']')).click();if(document.querySelectorAll('#fstable tbody tr').length!==1)throw Error(v);}
+    (await el('#fsback')).click();
+    // every kind adds up to the same sales; suppliers may count an item twice, never less
+    const sum=()=>_reportData['Find sales'].rows.reduce((t,r)=>t+Number(r[r.length-2]),0);
+    const sums={};for(const b of [...document.querySelectorAll('#fsv button')].map(b=>b.dataset.v)){(await el('#fsv [data-v='+b+']')).click();sums[b]=sum();}
+    if(Math.abs(sums.item-sums.customer)>0.05||Math.abs(sums.item-sums.category)>0.05||sums.supplier<sums.item-0.05)throw Error(JSON.stringify(sums));
+    if(!adminSearch('findable').some(x=>x.open?.sales?.kind==='supplier'))throw Error('top search');
+    // the supplier written on the product: in the form, the template and the answer
+    prView='list';openOwnerPage('Products');editProduct(item);
+    const box=await el('#fsu_s');box.value='+new';box.onchange();document.querySelector('#fsu').value='Written Seller';
+    await saveProduct(item);
+    if(prod(item).supplier!=='Written Seller')throw Error('form: '+prod(item).supplier);
+    const keep=saveFile;let wb;
+    try{saveFile=(_,b)=>wb=XLSX.read(b,{type:'array'});dlTemplate();}finally{saveFile=keep;}
+    if(XLSX.utils.sheet_to_json(wb.Sheets.Products).find(x=>x.code==='FIND-1').supplier!=='Written Seller')throw Error('template');
+    rTab='find';oTab='Reports';render();
+    a=await ask('sale of written seller');
+    if(!/3 pieces/.test(a)||!/More than one supplier/.test(document.querySelector('#fso').textContent))throw Error('written supplier: '+a);
     return true;`,
   ],
 ];

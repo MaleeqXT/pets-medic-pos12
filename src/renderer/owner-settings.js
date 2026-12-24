@@ -13,9 +13,7 @@ const SETTINGS_TABS = [
 ];
 ownerPages.Settings = (v) => {
   // the online head office keeps no books: only its online sync and backups are set here
-  const tabs = headOffice()
-    ? [["pc", "Online server"]]
-    : [...SETTINGS_TABS, ...(deliveriesOn() ? [["delivery", "Delivery status"]] : [])];
+  const tabs = headOffice() ? [["pc", "Online server"]] : SETTINGS_TABS;
   if (!tabs.some((t) => t[0] === sTab)) sTab = tabs[0][0];
   v.appendChild(
     makeElement(
@@ -35,6 +33,7 @@ ownerPages.Settings = (v) => {
           <div class="row">
             <div class="fld xs"><label>Sales markup %</label><input id="smk" type="number" value="${st.retailMarkup || 0}"></div>
             <div class="fld xs"${isKT() ? " hidden" : ""}><label>OPD markup %</label><input id="smk2" type="number" value="${st.opdMarkup || 0}"></div>
+            <div class="fld xs"${isKT() ? " hidden" : ""}><label for="smk3">Shower markup %</label><input id="smk3" type="number" min="0" max="100" value="${st.showerMarkup}"></div>
             <div class="fld xs"><label>Low-stock level</label><input id="slo" type="number" value="${st.lowStock || 0}"></div>
             <div class="fld xs u-self-end"><button class="btn" onclick="saveBiz()">Save</button>
             </div>
@@ -43,7 +42,7 @@ ownerPages.Settings = (v) => {
             <div class="fld xs u-self-end"><button class="btn sec" onclick="changePin()">Change PIN</button>
             </div>
           </div>
-          <p class="muted u-fs12 u-m-6-0-0 help">Sales markup sets the suggested sale price when you add stock.${isKT() ? "" : " OPD markup is the target margin on OPD medicines."}</p>
+          <p class="muted u-fs12 u-m-6-0-0 help">Sales markup sets the suggested sale price when you add stock.${isKT() ? "" : " OPD markup is the target margin on OPD medicines. Shower markup is the share of a shower's price that counts as its profit (products of type Shower)."}</p>
         </div>`),
     );
     v.appendChild(controlsCard());
@@ -75,8 +74,6 @@ ownerPages.Settings = (v) => {
   } else if (sTab === "pc") {
     if (headOffice()) later(syncCard(), backupCard());
     else later(branchesCard(), syncCard(), backupCard(), updateCard());
-  } else if (sTab === "delivery") {
-    v.appendChild(deliveryCard());
   } else if (sTab === "books") {
     v.appendChild(openingsCard());
     later(closingCard());
@@ -121,10 +118,13 @@ async function saveControls() {
   }
 }
 async function saveBiz() {
+  const showerPct = +document.getElementById("smk3").value || 0;
+  if (showerPct < 0 || showerPct > 100) return toast("⚠ Shower markup must be from 0 to 100", 3000);
   if (
     await call("saveUi", {
       retailMarkup: +document.getElementById("smk").value || 0,
       opdMarkup: +document.getElementById("smk2").value || 0,
+      showerMarkup: showerPct,
       lowStock: +document.getElementById("slo").value || 0,
     })
   ) {
@@ -601,113 +601,83 @@ async function setBackupFolder(clear) {
   render();
 }
 
-/* ---- Settings: the branch, one business at a time (owner, 2026-12-23): The Pets Medic chooses one of
-   its clinics or all of them, Khosa Traders is one company. Saved once, then locked: a change needs the
-   Admin PIN and a reason. ---- */
+/* ---- Settings: what this screen works as (owner, 2026-12-24): Khosa Traders or one clinic of The Pets
+   Medic. Changed with the owner code; it is this screen's choice (src/db/screens.js), so nothing in the
+   books changes and nobody else's screen does. Needs the permission admin.pcbranch. On a new PC with no
+   entries the first choice also says which branch the PC is. ---- */
+const placeText = (b) => (b.business === "pets_medic" ? `${b.name} (The Pets Medic)` : b.name);
 async function branchesCard() {
   const r = await call("branchFiles");
   if (!r) return makeElement("<div></div>");
-  const me = appData.meta.branches.find((b) => b.id === r.thisBranch.id) || r.thisBranch;
-  const kt = bizF === "khosa_traders",
-    home = me.business === bizF;
-  const chosen = kt ? (home ? me.code : "") : r.clinic || (home && r.locked ? me.code : "");
-  const locked = !!chosen && (r.locked || !!r.clinic);
-  const choices = [
-    ...appData.meta.branches.filter((b) => b.business === bizF),
-    ...(kt ? [] : [{ code: "*", name: "All branches" }]),
-  ];
-  const name = choices.find((b) => b.code === chosen)?.name || "";
-  const fixed = kt && (locked || r.locked); // one company: nothing to choose
-  const state = locked
-    ? kt
-      ? "This PC is <b>Khosa Traders</b>."
-      : chosen === "*"
-        ? "Locked to <b>All branches</b>: the pages show every clinic."
-        : `Locked to <b>${escapeHtml(name)}</b>: the pages show only ${escapeHtml(name)}. The Owner report still shows every branch.`
-    : fixed
-      ? "Khosa Traders is one company. Its entries are kept apart from The Pets Medic."
-      : "<b>Not locked yet.</b> Choose the branch and press <b>Save &amp; lock</b>.";
-  const sells = counterBusiness() === bizF;
+  const all = appData.meta.branches;
+  const at = r.screen;
+  const now =
+    all.find((b) => b.code === at.code) ||
+    all.find((b) =>
+      at.counter === "pets_medic" ? b.code === at.clinic : b.business === at.counter,
+    );
+  const choices = all
+    .filter((b) => (!onlyBusiness() || b.business === onlyBusiness()) && seesBranch(b.code))
+    .sort((a, b) => (a.business === b.business ? a.id - b.id : a.business < b.business ? -1 : 1));
+  const may = can("admin.pcbranch") && choices.length > 1;
+  const named = (code) => all.find((b) => b.code === code)?.name || "not chosen";
   return makeElement(`<div class="card">
-      <h3>${kt ? "Company" : "Branch"}</h3>
-      <div class="brlock${locked || fixed ? " on" : ""}">${icon(locked || fixed ? "lock-fill" : "unlock")} ${state}</div>
+      <h3>This screen works as</h3>
+      <div class="brlock${r.locked ? " on" : ""}">${icon(r.locked ? "lock-fill" : "unlock")} ${now ? `<b>${escapeHtml(placeText(now))}</b>` : "<b>Not chosen yet</b>"}</div>
       <div class="row">
-        <div class="fld" style="max-width:220px"><label>${kt ? "Khosa Traders" : "Branch of The Pets Medic"}</label><select id="thisbr" ${fixed ? "disabled" : ""}>${choices.map((b) => `<option value="${escapeHtml(b.code)}" ${b.code === chosen ? "selected" : ""}>${escapeHtml(b.name)}</option>`).join("")}</select>
+        <div class="fld" style="max-width:260px"><label for="thisbr">Company or branch</label><select id="thisbr" ${may ? "" : "disabled"}>${now ? "" : '<option value="">Choose…</option>'}${choices.map((b) => `<option value="${escapeHtml(b.code)}" ${b === now ? "selected" : ""}>${escapeHtml(placeText(b))}</option>`).join("")}</select>
         </div>
-        ${fixed ? "" : `<div class="fld xs u-self-end"><button class="btn sm" id="thisbr-save" data-locked="${locked ? escapeHtml(name) : ""}" onclick="lockBranch()">${locked ? "Change branch…" : `${icon("lock-fill")} Save &amp; lock`}</button></div>`}
+        ${may ? `<div class="fld xs u-self-end"><button class="btn sm" id="thisbr-save" data-now="${escapeHtml(now?.code || "")}" data-new="${r.locked ? "" : 1}" onclick="changePlace()">${r.locked ? "Change" : `${icon("lock-fill")} Save &amp; lock`}</button></div>` : ""}
       </div>
-      <div class="flex wrap u-mt8" id="pcbiz">${
-        sells
-          ? `<span class="chip ok">This PC's counter sells for ${escapeHtml(bizName(bizF))}</span>`
-          : `<button class="btn sm sec" onclick="saveCounterBusiness('${bizF}')">Use this PC's counter for ${escapeHtml(bizName(bizF))}</button>`
-      }</div>
+      ${may ? "" : `<div class="muted u-fs12 u-mt6" id="brno">Your role cannot change this. The admin can allow it in Users & roles.</div>`}
+      <div class="help muted u-fs12 u-mt6">Only this screen changes. Saved entries stay with the branch they were made for; new ones go to the branch chosen here.</div>
       ${
-        home && (r.branchChanges || []).length
-          ? `<div class="muted u-fs11 u-mt6" id="brlog">Branch changes on this PC: ${r.branchChanges
-              .slice(0, 5)
+        r.screenLog.length
+          ? `<div class="muted u-fs11 u-mt6" id="brlog">Last changes: ${r.screenLog
               .map(
                 (c) =>
-                  `${escapeHtml(formatDate(c.created_at.slice(0, 10)))} ${escapeHtml(c.from_name)} → ${escapeHtml(c.to_name)}${c.reason ? ` ("${escapeHtml(c.reason)}")` : ""}`,
+                  `${escapeHtml(formatDate(c.at.slice(0, 10)))} ${escapeHtml(named(c.from))} → ${escapeHtml(named(c.to))} (${escapeHtml(c.by)})`,
               )
               .join("; ")}</div>`
           : ""
       }
     </div>`);
 }
-async function saveCounterBusiness(b) {
-  if (
-    !(await askConfirm(
-      `The counter on this PC will sell for ${bizName(b)} from now on (its products, customers and menus). Continue?`,
-      { title: "Change this PC's counter", ok: "Change it" },
-    ))
-  )
-    return;
-  if (!(await call("setCounterBusiness", b))) return;
-  bill = null; // an unsaved bill or visit belongs to the business it was started in
-  visit = null;
-  await refresh();
-  render();
-  toast(`✓ This PC's counter now works for ${bizName(b)}`);
-}
-async function lockBranch() {
-  const code = document.getElementById("thisbr").value,
-    was = document.getElementById("thisbr-save").dataset.locked;
-  const b = appData.meta.branches.find((x) => x.code === code) || { name: "All branches" };
-  if (was === b.name) return toast(`Already locked to ${b.name}`);
-  let opts = {};
-  if (was) {
+async function changePlace() {
+  const { now, new: isNew } = document.getElementById("thisbr-save").dataset;
+  const to = appData.meta.branches.find((b) => b.code === document.getElementById("thisbr").value);
+  if (!to) return toast("Choose the company or branch first");
+  if (isNew) {
+    const ok = await askConfirm(
+      `This PC is ${placeText(to)}?\n\nChanging it later needs the owner code.`,
+      {
+        title: "Save & lock",
+        ok: "Save & lock",
+      },
+    );
+    if (!ok || !(await call("setThisBranch", to.id, {}))) return render();
+  } else {
+    if (to.code === now) return toast(`This screen already works as ${to.name}`);
     const v = await askDialog(
-      `<h3>${icon("lock-fill")} Change the branch</h3>
-      <p class="u-m-6-0">From <b>${escapeHtml(was)}</b> to <b>${escapeHtml(b.name)}</b>.</p>
-      <label style="margin-top:8px;display:block">Admin PIN</label><input id="brPin" type="password" inputmode="numeric" autocomplete="off" maxlength="8">
-      <label style="margin-top:6px;display:block">Reason</label><input id="brWhy" maxlength="200" placeholder="e.g. this PC moved to ${escapeHtml(b.name)}">
-      ${askButtons("Change branch", "Cancel")}`,
-      () => ({
-        pin: document.getElementById("brPin")?.value || "",
-        reason: (document.getElementById("brWhy")?.value || "").trim(),
-      }),
+      `<h3>${icon("lock-fill")} Change to ${escapeHtml(placeText(to))}</h3>
+      <label class="u-mt8" for="brPin">Owner code</label><input id="brPin" type="password" inputmode="numeric" autocomplete="off" maxlength="8">
+      ${askButtons("Change", "Cancel")}`,
+      () => ({ pin: document.getElementById("brPin")?.value || "" }),
       "brPin",
     );
     if (!v) return render();
-    if (!v.pin) return toast("Type the Admin PIN");
-    if (!v.reason) return toast("Write the reason first");
-    opts = v;
-  } else if (
-    !(await askConfirm(
-      `Lock to ${b.name}?\n\nAfter this, changing the branch needs the Admin PIN and a reason.`,
-      { title: "Save & lock the branch", ok: "Save & lock" },
-    ))
-  )
-    return;
-  const saved =
-    bizF === "khosa_traders"
-      ? await call("setThisBranch", b.id, opts)
-      : await call("setClinic", code, opts);
-  if (saved) {
-    toast(`✓ Locked to ${b.name}`);
-    await refresh();
+    if (!v.pin) return toast("Type the owner code");
+    if (!(await call("setScreenPlace", to.code, v.pin))) return render(); // wrong code: nothing changed
   }
-  render(); // refused (wrong PIN): show the branch it still is
+  // a half-typed bill or visit belongs to the place it was started in
+  for (const k of Object.keys(posDrafts)) delete posDrafts[k];
+  bill = visit = saleReturnDraft = acOpen = trDraft = rcvDraft = null;
+  scopeReset();
+  if (authInfo?.required) sessionStorage.setItem("posBiz", to.business);
+  bizF = to.business;
+  await refresh();
+  render();
+  toast(`✓ This screen now works as ${to.name}`);
 }
 
 /* ---- Settings: update the app from a USB file ---- */

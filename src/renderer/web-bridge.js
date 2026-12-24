@@ -13,6 +13,24 @@
   window.PM_WEB = true;
   document.documentElement.classList.add("web");
 
+  // The shortcut (owner, 2026-12-24): the app opens from its own icon on a phone or a desktop, in
+  // its own window. The browser says when it can add the icon (installApp in auth.js uses it).
+  for (const [tag, about] of [
+    [
+      "link",
+      { rel: "manifest", href: "/pos-auth/app.webmanifest", crossOrigin: "use-credentials" },
+    ],
+    ["link", { rel: "apple-touch-icon", href: "/pos-auth/app-full-180.png" }],
+    ["meta", { name: "theme-color", content: "#0f6e56" }],
+    ["meta", { name: "apple-mobile-web-app-title", content: "Pets Medic" }],
+  ])
+    document.head.append(Object.assign(document.createElement(tag), about));
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    window.installPrompt = event;
+  });
+  window.addEventListener("appinstalled", () => (window.installPrompt = null));
+
   // Actions that start by picking something on the desktop.
   const PICKS = {
     pickReceipt: { accept: "image/*,.pdf" },

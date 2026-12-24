@@ -17,10 +17,12 @@
      evaluation.js           account evaluation, alerts and collections (counter and admin)
      people.js               customer profiles, pets, reminder messages
      staff.js                staff, named logins and salaries
+     owner-scope.js          the drop-down of businesses and branches on top of the admin pages
      owner-home.js           admin page list, attention list
      owner-reports.js        admin reports
      owner-statements.js     cash flow, trial balance, stock value, expenses by month
      owner-insights.js       insights and forecast
+     owner-findsales.js      how much of an item / supplier / customer was sold
      owner-custhistory.js    one customer's purchase history
      owner-branches.js       every branch side by side
      owner-groupproducts.js  products across branches: high and low runners, not sold
@@ -42,7 +44,7 @@
      mode                    "counter" or "office" (office = the Admin side)
      counterBusiness()       the business this PC's counter works for
      shownBusiness()         the business on screen (the counter's, or the one Admin is viewing)
-     bizF                    the business Admin is viewing (the switch in the admin sidebar)
+     bizF                    the business Admin is viewing; "" = all businesses (owner-scope.js)
      cSub / oTab             the counter screen / admin page now open
      rTab / sTab             the report / settings tab now open
      ownerPages, reportPages, stockPages
@@ -66,8 +68,10 @@ async function refresh() {
   }
   if (r.data.same) {
     // nothing was saved since: the figures on this screen are the newest
-    if (mode !== "office" || !bizF || onlyBusiness()) bizF = posBiz() || counterBusiness();
-    return;
+    if (ownData) appData = ownData;
+    if (mode !== "office" || (!bizF && !scopeAll) || onlyBusiness())
+      bizF = posBiz() || counterBusiness();
+    return scopeKeep();
   }
   // the admin changed this account's role meanwhile: draw the menus again for what it may do now
   const meta = r.data.meta;
@@ -76,7 +80,7 @@ async function refresh() {
     (meta.workspace !== mode || String(meta.permissions) !== String(authInfo.permissions))
   )
     return startApp();
-  appData = r.data;
+  appData = ownData = r.data;
   appData.productFields ||= []; // a server not yet restarted after an update does not send them
   if (typeof awayFor !== "undefined") awayFor = ""; // read again when a customer is next shown
   if (typeof ktAlerts !== "undefined") {
@@ -84,7 +88,9 @@ async function refresh() {
     if (ktAlertsBusy) ktAlertsAgain = true; // a load already running would bring the old figures
   }
   // The owner's view keeps its business across refreshes; otherwise it is this PC's counter business.
-  if (mode !== "office" || !bizF || onlyBusiness()) bizF = posBiz() || counterBusiness();
+  if (mode !== "office" || (!bizF && !scopeAll) || onlyBusiness())
+    bizF = posBiz() || counterBusiness();
+  await scopeKeep();
 }
 
 // Calls window.db.<fn>; shows the error and returns null on failure, else the data (or true).
@@ -135,10 +141,18 @@ function formatQty(n) {
   return n.toLocaleString("en-PK", { maximumFractionDigits: 2 });
 }
 function prod(id) {
-  return appData.products.find((p) => p.id == id);
+  // while another branch's books are on screen, this PC's own products are still known
+  return (
+    appData.products.find((p) => p.id == id) ||
+    (ownData && ownData !== appData ? ownData.products.find((p) => p.id == id) : undefined)
+  );
 }
 function party(id) {
-  return id == null || id === "" ? null : appData.parties.find((p) => p.id == id);
+  if (id == null || id === "") return null;
+  return (
+    appData.parties.find((p) => p.id == id) ||
+    (ownData && ownData !== appData ? ownData.parties.find((p) => p.id == id) : undefined)
+  );
 }
 function escapeHtml(s) {
   return (s == null ? "" : "" + s).replace(
@@ -193,7 +207,7 @@ document.addEventListener("keydown", (e) => {
       cSub = "sale";
       render();
     }
-    setTimeout(() => document.getElementById("q")?.focus(), 30);
+    setTimeout(() => focusBox(document.getElementById("q")), 30);
   }
   const fk = Object.keys(FKEYS).find((k) => FKEYS[k] === e.key);
   if (fk) {
@@ -512,14 +526,17 @@ setInterval(() => {
 // The business mode. The Pets Medic and Khosa Traders are separate businesses, so the app works
 // for one at a time: the owner switches it in the owner header and the counter follows.
 let bizF = "";
-// The owner's header switch changes only what the owner screens show (owner's decision
+// Which business a link or alert opens. People choose it in the "Show" list (owner-scope.js; the switch
+// in the left menu went away on 2026-12-24). It changes only what the owner screens show (owner's decision
 // 2026-12-05). It never changes the business this PC's counter works for.
 function setMode(b) {
   if (onlyBusiness()) return;
   const comparing = oTab === "Group" && grpTab === "all";
-  if (b === bizF && !comparing) return;
+  if (b === bizF && !comparing && !scopeBranch) return;
   if (comparing) oTab = "DayBook";
-  bizF = b;
+  scopeAll = false;
+  scopeBranch = orBr = null;
+  bizF = drawnBiz = viewBiz = b;
   render();
   waDueBar();
   toast(
@@ -563,7 +580,7 @@ function saveFile(filename, data) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 // The heading of a report: the business on screen, or both on the side-by-side page.
-const reportHead = (both) =>
+const reportHead = (both = mode === "office" && !bizF) =>
   both
     ? {
         ...REPORT_HEAD.pets_medic,
@@ -578,7 +595,7 @@ const reportExcel = (book) => XLSX_STYLED.build({ letter: reportHead(), ...book 
 // stay in row 1 so the file can be uploaded back unchanged.
 const dayMonthYear = (text) => String(text || "").replace(/\b(\d{4})-(\d\d)-(\d\d)\b/g, "$3/$2/$1"); // dates inside a sentence
 function xlsxSubtitle() {
-  return `${bizName(shownBusiness())} · ${placeName()} · made ${formatDate(today())} ${new Date().toTimeString().slice(0, 5)}`;
+  return `${shownName()} · ${scopePlace()} · made ${formatDate(today())} ${new Date().toTimeString().slice(0, 5)}`;
 }
 function xlsxDownload(name, aoa, opts = {}) {
   const title = String(name).replace(/_/g, " ");
@@ -623,9 +640,12 @@ window.__x = (name) => {
   if (r.financial) {
     xlsxDownload(name, [r.head, ...r.rows], {
       financial: true,
-      subtitle: r.extra + " · " + placeName(),
+      subtitle: r.extra + " · " + scopePlace(),
       first: r.sold ? [soldSheet(r.sold, r.period)] : [],
-      more: [...(r.credit ? [creditSheet(r.credit)] : [])],
+      more: [
+        ...(r.stock ? [stockSheet(r.stock, r.period)] : []),
+        ...(r.credit ? [creditSheet(r.credit)] : []),
+      ],
     });
     return;
   }
@@ -645,14 +665,14 @@ window.__p = (name) => {
           : formatNumber(v),
     ),
   );
-  pdfDownload(name, r.head, shown, r.extra, r.credit, r.sold, reportHead(r.both));
+  pdfDownload(name, r.head, shown, r.extra, r.credit, r.sold, reportHead(r.both), r.stock);
 };
 
 /* ===== record helpers (the accounting itself is in the main process ledger) ===== */
 function inStock() {
   return appData.products
     .filter(inBiz)
-    .reduce((a, p) => a + (p.isService ? 0 : p.qty * (p.avgCost || 0)), 0);
+    .reduce((a, p) => a + (p.isService ? 0 : p.stockValue || 0), 0);
 }
 function saleRev(s) {
   return s.total;
@@ -665,10 +685,6 @@ function opdProdRev(o) {
 }
 function opdTotal(o) {
   return o.total;
-}
-// Ledger-based figures (office only): P&L for from..to, balance sheet as at `to`.
-async function loadAccounts(from, to) {
-  return (await call("accounts", { from, to, business: bizF || undefined })) || {};
 }
 
 // Saved-entry list helpers: reversals in red, a "reverse" link on live entries.
@@ -685,6 +701,8 @@ function revCell(table, x, label) {
 // The counter may reverse anything from the current month; the owner anything in an open
 // month. A closed month is never reversed into (the main process enforces the same rule).
 function canReverse(x) {
+  if (viewOnly()) return false;
+  if (+x.id >= 1e9) return false; // another branch's entry (owner-scope.js)
   const m = (x.date || "").slice(0, 7);
   if ((appData.meta.closed?.months || []).includes(m)) return false;
   return mode === "office" || m === today().slice(0, 7);
@@ -766,9 +784,6 @@ async function doReverse(table, id) {
   }
 }
 
-/* ===== customer / supplier statement (no cost data: counter and office) ===== */
-// Old Retail Plus entries carry a date only; entries of these books a date and time.
-const stmtWhen = (r) => (r.old ? r.datetime.slice(0, 10) : r.datetime.slice(0, 16));
 // The clock time, where there is a real one (an opening balance is only stamped at day's end).
 const stmtTime = (r) => (r.old || r.refTable === "opening_entries" ? "" : r.datetime.slice(11, 16));
 // Total taken on credit and total paid in the rows shown; a reversal takes its entry back out.
@@ -968,7 +983,10 @@ let mode = "counter",
 // shownBusiness() = the business on screen: the counter's at the counter (for a web admin, the one
 //   picked in the dashboard: posBiz), Admin's chosen view in Admin.
 const counterBusiness = () => appData.meta.counterBusiness || "pets_medic";
-const shownBusiness = () => (mode === "office" && bizF ? bizF : posBiz() || counterBusiness());
+const shownBusiness = () =>
+  mode === "office" ? bizF || viewBiz || counterBusiness() : posBiz() || counterBusiness();
+// The same in words; a report about all businesses says so.
+const shownName = () => (mode === "office" && !bizF ? ALL_NAME : bizName(shownBusiness()));
 const isKT = () => shownBusiness() === "khosa_traders";
 // Khosa Traders is one company with no branches (owner, 2026-12-19): its admin pages offer no
 // branch choice, no "Send to branch" and no Branches & group page.
@@ -1030,8 +1048,10 @@ const COUNTER_NEEDS = {
   orders: ["counter.stock", "counter.accounts"],
   reminders: ["counter.reminders"],
   transfers: ["counter.transfers"],
-  vouchers: ["counter.vouchers"],
 };
+// The owner's look-only login: every figure, nothing to change. The server refuses the rest
+// (src/main/access.js LOOK); styles/viewonly.css hides the buttons.
+const viewOnly = () => !!authInfo?.viewOnly;
 const canScreen = (id) =>
   can(...(COUNTER_NEEDS[id] || [])) ||
   // Khosa Traders has no Recovery tab: payments are received inside Accounts
@@ -1338,7 +1358,7 @@ function markColumns(t) {
 // gives each cell its column's name; false = a table that cannot be drawn as cards
 function labelCells(t) {
   const head = t.tHead ? t.tHead.rows : [];
-  if (head.length > 1 || t.closest(".pswrap") || t.querySelector("table, [rowspan]")) return false;
+  if (head.length > 1 || t.querySelector("table, [rowspan]")) return false;
   const names = [];
   for (const h of head[0]?.cells || [])
     for (let n = 0; n < h.colSpan; n++) names.push(n ? "" : h.textContent.trim());
@@ -1370,6 +1390,12 @@ function scrollArrows() {
     left = box.scrollHeight - box.clientHeight;
   document.getElementById("goup").hidden = left < 40 || box.scrollTop < 8;
   document.getElementById("godown").hidden = left < 40 || box.scrollTop > left - 8;
+}
+/** Puts the cursor in a box so a person at a PC can type at once. Not on a phone or tablet: there it
+    opens the keyboard over the page. */
+const touchScreen = () => matchMedia("(pointer: coarse) and (max-width: 899px)").matches;
+function focusBox(box) {
+  if (!touchScreen()) box?.focus();
 }
 function scrollStep(dir) {
   const box = scrollBox();
@@ -1456,6 +1482,7 @@ function revealActiveTabs() {
 }
 function render() {
   if (!appData) return;
+  scopePrepare();
   setTimeout(revealActiveTabs, 60);
   setTimeout(revealActiveTabs, 500); // owner pages draw after reading the books
   renderSeq++;
@@ -1464,6 +1491,7 @@ function render() {
     v = document.getElementById("view");
   document.body.classList.toggle("office", mode === "office");
   document.body.classList.toggle("kt", isKT());
+  document.body.classList.toggle("viewonly", viewOnly());
   document.body.classList.remove("auth-page");
   toggleSide(false); // picking a page (or anything that redraws) closes the phone menu drawer
   side.innerHTML = "";
@@ -1534,25 +1562,22 @@ function render() {
       if (!first) return showSignIn("This account has no pages. Ask an Admin to check its role.");
       oTab = first[1];
       if (first[2]) rTab = REPORT_GROUPS.find((g) => g[0] === first[2])[2][0][0];
+      scopePrepare();
     }
-    const stockP = appData.products.filter((p) => !p.isService && p.active && inBiz(p)),
+    const ready = scopeReady();
+    const stockP = (ownData || appData).products.filter(
+        (p) => !p.isService && p.active && inBiz(p),
+      ),
       lowN = stockP.filter((p) => p.qty <= lowOf(p)).length;
+    // stock the cashier added, whose purchase price is still to be entered
+    const newN = ((ownData || appData).stockReceipts || []).filter(
+      (r) => r.status === "pending" && inBiz(r),
+    ).length;
     const badge = (it) =>
-      it[1] === "Dashboard"
-        ? `<span class="nb" id="nbHome"${window.__alertCount ? "" : " hidden"}>${window.__alertCount || ""}</span>`
-        : it[1] === "Stock" && lowN
-          ? `<span class="nb" title="low or out of stock">${lowN}</span>`
-          : "";
-    const bizSwitch = onlyBusiness()
-      ? ""
-      : `<div class="seg bizseg" role="group" aria-label="Business shown" title="Which business these pages show. The counter is not affected.">${Object.entries(
-          appData.meta.businessNames,
-        )
-          .map(
-            ([k, nm]) =>
-              `<button class="${bizF === k ? "on" : ""}" data-k="${k}" onclick="setMode('${k}')">${icon(k === "khosa_traders" ? "capsule" : "heart-pulse")}${escapeHtml(nm)}</button>`,
-          )
-          .join("")}</div>`;
+      it[1] !== "Stock"
+        ? ""
+        : (newN ? `<span class="nb new" title="stock added by the cashier">+${newN}</span>` : "") +
+          (lowN ? `<span class="nb" title="low or out of stock">${lowN}</span>` : "");
     const comparing = oTab === "Group" && grpTab === "all";
     const line = (it) =>
       `<button class="${navOn(it) ? "on" : ""}" onclick="openOwnerPage('${it[1]}','${it[2] || ""}')"><span>${it[0]}</span>${badge(it)}</button>`;
@@ -1572,25 +1597,33 @@ function render() {
         </div>`;
     side.innerHTML = `<div class="sbrand"><img class="lg" src="${LETTERHEAD.brand(shownBusiness()).logo}" alt="">
         <div>
-          <div class="bn">${escapeHtml(bizName(bizF))}</div>
+          <div class="bn">${escapeHtml(shownName())}</div>
           <div class="brn">${headOffice() ? "Online dashboard · all branches" : `Admin · ${escapeHtml(placeName())}`}${appData.meta.person && appData.meta.logins ? " · " + escapeHtml(appData.meta.person.name) : ""}</div>
         </div>
       </div>
       <div class="szone biz${comparing ? " dim" : ""}" id="zoneBiz">
-        ${bizSwitch && '<div class="szt">You are in</div>'}
-        ${bizSwitch}
         <div id="zoneAll">${navItems("all").map(group).join("")}</div>
         ${navItems("biz").map(group).join("")}
         <div id="zoneAllEnd">${navItems("allEnd").map(group).join("")}</div>
       </div>
       ${authInfo?.required ? "" : '<span class="sp"></span><button id="modeBtn" class="sback" onclick="toggleMode()">Back to counter</button>'}`;
     const cur = ONAV.flatMap((g) => g[1]).find(navOn);
+    const pick = scopeSelect();
     bar.appendChild(
       makeElement(`<header class="ohead">
         <button type="button" class="hamb" aria-label="Menu" title="Menu" onclick="toggleSide()">${icon("list")}</button>
-        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz"${oTab === "Users" ? " hidden" : ""}>${comparing ? "Both businesses" : escapeHtml(bizName(bizF))}</span><span class="sp"></span><label class="gsbox"${appData.meta.office ? "" : " hidden"} title="Find a customer, supplier, product, invoice, order or payment number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search name, product or number…" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><button type="button" class="helpbtn" id="helpBtn" title="Show or hide the help texts" aria-label="Help" aria-pressed="${document.body.classList.contains("showhelp")}" onclick="toggleHelp()">?</button><span id="clock" class="clock">${clockNow()}</span>${authInfo?.required ? `<span class="oacts">${authInfo.canCounter && !headOffice() ? `<button type="button" id="modeBtn" class="btn pos-shortcut" onclick="openPos()">${icon("cart3")} POS</button>` : ""}${accountButton()}<button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button></span>` : ""}</header>`),
+        <h1>${escapeHtml(cur ? cur[0] : oTab)}</h1><span class="obiz ${comparing ? "all" : ""}" id="obiz"${oTab === "Users" || pick ? " hidden" : ""}>${comparing ? "Both businesses" : escapeHtml(shownName())}</span>${pick}<span class="sp"></span><label class="gsbox"${appData.meta.office ? "" : " hidden"} title="Find a customer, supplier, product, invoice, order or payment number (Ctrl+K)">${icon("search")}<input id="gsearch" type="search" autocomplete="off" placeholder="Search name, product or number…" value="${escapeHtml(adminSearchText)}" oninput="gsDraw()" onfocus="gsDraw()" onkeydown="gsKey(event)"></label><button type="button" class="helpbtn" id="helpBtn" title="Show or hide the help texts" aria-label="Help" aria-pressed="${document.body.classList.contains("showhelp")}" onclick="toggleHelp()">?</button><span id="clock" class="clock">${clockNow()}</span>${authInfo?.required ? `<span class="oacts">${authInfo.canCounter && !headOffice() ? `<button type="button" id="modeBtn" class="btn pos-shortcut" onclick="openPos()">${icon("cart3")} POS</button>` : ""}${accountButton()}<button type="button" class="obtn" onclick="signOutOfApp()">Sign out</button></span>` : ""}</header>`),
     );
-    office(v);
+    if (ready) return office(v);
+    // the chosen books are being put together: the page is drawn as soon as they are here
+    v.innerHTML = '<div class="scr"><div class="card muted waiting">Reading the books…</div></div>';
+    const seq = renderSeq;
+    scopeLoad().then((ok) => {
+      if (seq !== renderSeq) return;
+      if (ok) return render();
+      v.innerHTML =
+        '<div class="scr"><div class="card">Could not read these books. <button class="btn sec sm" onclick="render()">Try again</button></div></div>';
+    });
   }
 }
 

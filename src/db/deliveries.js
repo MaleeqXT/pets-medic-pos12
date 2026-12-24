@@ -196,8 +196,9 @@ function mine(db, riderKey) {
     .map(({ rider_key, ...d }) => d);
 }
 
-/** What the delivery boys did after event `since` (a cancellation only when it was theirs). Without it: only where the list stands now. */
-function news(db, since) {
+/** What the delivery boys did after event `since` (a cancellation only when it was theirs). Without it: only where the list stands now.
+    sender = a users row: only the deliveries that person sent. */
+function news(db, since, sender = null) {
   const last = db.prepare('SELECT coalesce(max(id), 0) FROM delivery_events').pluck().get();
   const from = Number(since);
   if (since == null || !Number.isSafeInteger(from) || from > last) return { last, rows: [] };
@@ -209,11 +210,32 @@ function news(db, since) {
        FROM delivery_events e JOIN deliveries d ON d.id = e.delivery_id
        WHERE e.id > ? AND (e.status IN ('packed', 'delivered')
          OR substr(e.note, 1, length(d.rider) + 2) = d.rider || ': ')
+         AND (? IS NULL OR d.user_id = ?)
        ORDER BY e.id DESC LIMIT 20`,
     )
-    .all(from)
+    .all(from, sender, sender)
     .map(({ sale_id, ...e }) => ({ ...e, no: number('sales', sale_id) }));
   return { last, rows };
+}
+
+/** The newest step of a delivery, for a notification: who sent it, who carries it, what happened. */
+function lastEvent(db, id) {
+  const e = db
+    .prepare(
+      `SELECT e.id, e.status, e.note, e.datetime, d.user_id AS sender, d.rider, d.customer, d.sale_id
+       FROM delivery_events e JOIN deliveries d ON d.id = e.delivery_id
+       WHERE d.id = ? ORDER BY e.id DESC LIMIT 1`,
+    )
+    .get(Number(id));
+  return e ? { ...e, no: docNumbers(db)('sales', e.sale_id) } : null;
+}
+/** The delivery of an invoice that is still on its way, or null. */
+function openFor(db, saleId) {
+  const row = db
+    .prepare(`${SELECT} WHERE d.sale_id = ? ORDER BY d.id DESC LIMIT 1`)
+    .get(Number(saleId));
+  const d = row && shape(db, [row])[0];
+  return d && ['sent', 'packed'].includes(d.status) ? d : null;
 }
 
 /** Open deliveries per delivery boy: { key: number }. */
@@ -230,4 +252,4 @@ function busy(db) {
   return n;
 }
 
-module.exports = { BUSINESS, send, step, cancel, list, mine, news, busy, one };
+module.exports = { BUSINESS, send, step, cancel, list, mine, news, busy, one, lastEvent, openFor };

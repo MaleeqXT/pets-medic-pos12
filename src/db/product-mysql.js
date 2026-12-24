@@ -10,7 +10,7 @@ function startProductMySql(db, dataDir, fallbackConfigPath = null) {
   if (!laravelUrl) return null;
   const read = db
     .prepare(
-      `SELECT id, code, name, urdu_name, company, category, unit, cost, sale_price, trade_price,
+      `SELECT id, code, name, urdu_name, company, category, supplier, unit, cost, sale_price, trade_price,
               low_alert, is_service, business, active, extra,
               (SELECT value FROM settings WHERE key = 'current_branch_id') AS branch
        FROM products ORDER BY id`,
