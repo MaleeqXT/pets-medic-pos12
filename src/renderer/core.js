@@ -540,9 +540,11 @@ function setMode(b) {
   render();
   waDueBar();
   toast(
-    authInfo?.required
-      ? `Showing ${bizName(b)}. Your POS opens for ${bizName(b)} too.`
-      : `Showing ${bizName(b)}. The counter on this PC still works for ${bizName(counterBusiness())}.`,
+    appData.meta.lock
+      ? `Showing ${bizName(b)}. New entries here are only for ${appData.meta.lock.name}: this screen is locked to it.`
+      : authInfo?.required
+        ? `Showing ${bizName(b)}. Your POS opens for ${bizName(b)} too.`
+        : `Showing ${bizName(b)}. The counter on this PC still works for ${bizName(counterBusiness())}.`,
     3500,
   );
 }
@@ -550,8 +552,17 @@ function setMode(b) {
 // dashboard. It belongs to that browser tab's admin only: a cashier, and the PC's own setting, never
 // change. Kept in sessionStorage so a page reload stays on the same business.
 const posBiz = () =>
-  mode === "counter" && !onlyBusiness() && authInfo?.required && authInfo.canManage
+  mode === "counter" &&
+  !onlyBusiness() &&
+  !appData?.meta.lock && // a locked screen's POS is its own place's (Settings → This PC)
+  authInfo?.required &&
+  authInfo.canManage
     ? sessionStorage.getItem("posBiz") || ""
+    : "";
+// The small lock before the branch name in the header, on a screen locked to that branch.
+const lockMark = () =>
+  appData.meta.lock
+    ? `<span title="Locked to ${escapeHtml(appData.meta.lock.name)}">${icon("lock-fill")}</span> `
     : "";
 // The one business this account works for; "" = both (Admin, and the desktop app). The server sends
 // such an account nothing of the other business.
@@ -1357,11 +1368,15 @@ function markColumns(t) {
 }
 // gives each cell its column's name; false = a table that cannot be drawn as cards
 function labelCells(t) {
+  const first = t.rows[0];
+  if (!t.tHead && t.rows.length > 1 && [...first.cells].every((c) => c.tagName === "TH"))
+    t.createTHead().append(first); // a heading row that was written without its <thead>
   const head = t.tHead ? t.tHead.rows : [];
   if (head.length > 1 || t.querySelector("table, [rowspan]")) return false;
   const names = [];
   for (const h of head[0]?.cells || [])
-    for (let n = 0; n < h.colSpan; n++) names.push(n ? "" : h.textContent.trim());
+    for (let n = 0; n < h.colSpan; n++)
+      names.push(n || h.textContent.trim() === "Rs" ? "" : h.textContent.trim());
   for (const r of t.rows) {
     if (r.parentElement === t.tHead) continue;
     let at = 0;
@@ -1521,7 +1536,7 @@ function render() {
         <div class="cbrand"><img class="lg" src="${LETTERHEAD.brand(shownBusiness()).logo}" alt="">
           <div>
             <div class="bn" id="bizName">${escapeHtml(bizName(shownBusiness()))}</div>
-            <div class="brn" id="branchLabel">${escapeHtml(placeName())}</div>
+            <div class="brn" id="branchLabel">${lockMark()}${escapeHtml(placeName())}</div>
           </div>
         </div>
       <nav class="ctabs" aria-label="Counter screens">${acts
@@ -1598,7 +1613,7 @@ function render() {
     side.innerHTML = `<div class="sbrand"><img class="lg" src="${LETTERHEAD.brand(shownBusiness()).logo}" alt="">
         <div>
           <div class="bn">${escapeHtml(shownName())}</div>
-          <div class="brn">${headOffice() ? "Online dashboard · all branches" : `Admin · ${escapeHtml(placeName())}`}${appData.meta.person && appData.meta.logins ? " · " + escapeHtml(appData.meta.person.name) : ""}</div>
+          <div class="brn">${headOffice() ? "Online dashboard · all branches" : `Admin · ${lockMark()}${escapeHtml(placeName())}`}${appData.meta.person && appData.meta.logins ? " · " + escapeHtml(appData.meta.person.name) : ""}</div>
         </div>
       </div>
       <div class="szone biz${comparing ? " dim" : ""}" id="zoneBiz">

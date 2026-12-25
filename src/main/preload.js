@@ -97,7 +97,7 @@ contextBridge.exposeInMainWorld('db', {
   updateBranch: call('db:updateBranch'), // (id, { business, name, code }) admin
   deleteBranch: call('db:deleteBranch'), // (id) admin
   setClinic: call('db:setClinic'), // (clinic code | '*', { pin, reason })
-  setScreenPlace: call('db:setScreenPlace'), // (branch code, Admin PIN): this screen only, no data changes
+  setScreenPlace: call('db:setScreenPlace'), // (branch code, Admin PIN, lock it?): this screen only, no data changes
   setThisBranch: call('db:setThisBranch'), // (branch id) — only before the first entry
   exportBranchFile: call('db:exportBranchFile'), // ({ day }?) → { file, name, excel, info } (save dialog)
   exportBranchExcel: call('db:exportBranchExcel'), // ({ from, to }) → file name (save dialog)

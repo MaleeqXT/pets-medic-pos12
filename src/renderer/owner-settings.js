@@ -602,7 +602,8 @@ async function setBackupFolder(clear) {
 }
 
 /* ---- Settings: what this screen works as (owner, 2026-12-24): Khosa Traders or one clinic of The Pets
-   Medic. Changed with the owner code; it is this screen's choice (src/db/screens.js), so nothing in the
+   Medic. Pick the place and press Lock; Change moves the screen to the place picked and
+   keeps it locked (or unlocked) as it was (owner, 2026-12-25). Every button needs the owner code. A locked screen refuses every entry of another place. It is this screen's choice (src/db/screens.js), so nothing in the
    books changes and nobody else's screen does. Needs the permission admin.pcbranch. On a new PC with no
    entries the first choice also says which branch the PC is. ---- */
 const placeText = (b) => (b.business === "pets_medic" ? `${b.name} (The Pets Medic)` : b.name);
@@ -611,73 +612,84 @@ async function branchesCard() {
   if (!r) return makeElement("<div></div>");
   const all = appData.meta.branches;
   const at = r.screen;
+  const lock = r.lock;
   const now =
-    all.find((b) => b.code === at.code) ||
+    all.find((b) => b.code === (lock || at).code) ||
     all.find((b) =>
       at.counter === "pets_medic" ? b.code === at.clinic : b.business === at.counter,
     );
   const choices = all
     .filter((b) => (!onlyBusiness() || b.business === onlyBusiness()) && seesBranch(b.code))
     .sort((a, b) => (a.business === b.business ? a.id - b.id : a.business < b.business ? -1 : 1));
-  const may = can("admin.pcbranch") && choices.length > 1;
+  if (lock && !choices.includes(now)) choices.unshift(now); // locked to a place this login may not choose
+  const allowed = can("admin.pcbranch");
+  const may =
+    allowed && (!lock || (seesBranch(now.code) && [now.business, ""].includes(onlyBusiness())));
   const named = (code) => all.find((b) => b.code === code)?.name || "not chosen";
+  const change = (c) =>
+    `${formatDate(c.at.slice(0, 10))} ${c.locked ? "locked to" : c.from === c.to ? "unlocked" : "changed to"} ${named(c.to)} (${c.by})`;
+  const state = lock
+    ? `Locked to <b>${escapeHtml(placeText(now))}</b>`
+    : `Not locked. Works as <b>${now ? escapeHtml(placeText(now)) : "not chosen yet"}</b>`;
   return makeElement(`<div class="card">
       <h3>This screen works as</h3>
-      <div class="brlock${r.locked ? " on" : ""}">${icon(r.locked ? "lock-fill" : "unlock")} ${now ? `<b>${escapeHtml(placeText(now))}</b>` : "<b>Not chosen yet</b>"}</div>
+      <div class="brlock${lock ? " on" : ""}">${icon(lock ? "lock-fill" : "unlock")} ${state}</div>
       <div class="row">
         <div class="fld" style="max-width:260px"><label for="thisbr">Company or branch</label><select id="thisbr" ${may ? "" : "disabled"}>${now ? "" : '<option value="">Choose…</option>'}${choices.map((b) => `<option value="${escapeHtml(b.code)}" ${b === now ? "selected" : ""}>${escapeHtml(placeText(b))}</option>`).join("")}</select>
         </div>
-        ${may ? `<div class="fld xs u-self-end"><button class="btn sm" id="thisbr-save" data-now="${escapeHtml(now?.code || "")}" data-new="${r.locked ? "" : 1}" onclick="changePlace()">${r.locked ? "Change" : `${icon("lock-fill")} Save &amp; lock`}</button></div>` : ""}
+        ${may ? `<div class="brbtns" data-now="${escapeHtml(now?.code || "")}" data-locked="${lock ? 1 : ""}" data-new="${r.locked ? "" : 1}"><button class="btn" id="thisbr-lock" onclick="changePlace('${lock ? "unlock" : "lock"}')">${icon(lock ? "unlock" : "lock-fill")} ${lock ? "Unlock" : "Lock"}</button><button class="btn sec" id="thisbr-change" onclick="changePlace('change')">${icon("arrow-left-right")} Change</button></div>` : ""}
       </div>
-      ${may ? "" : `<div class="muted u-fs12 u-mt6" id="brno">Your role cannot change this. The admin can allow it in Users & roles.</div>`}
-      <div class="help muted u-fs12 u-mt6">Only this screen changes. Saved entries stay with the branch they were made for; new ones go to the branch chosen here.</div>
-      ${
-        r.screenLog.length
-          ? `<div class="muted u-fs11 u-mt6" id="brlog">Last changes: ${r.screenLog
-              .map(
-                (c) =>
-                  `${escapeHtml(formatDate(c.at.slice(0, 10)))} ${escapeHtml(named(c.from))} → ${escapeHtml(named(c.to))} (${escapeHtml(c.by)})`,
-              )
-              .join("; ")}</div>`
-          : ""
-      }
+      ${allowed ? "" : `<div class="muted u-fs12 u-mt6" id="brno">Your role cannot change this. The admin can allow it in Users & roles.</div>`}
+      <div class="help muted u-fs12 u-mt6">A locked screen makes entries only for the place it is locked to. Only this screen changes; saved entries stay with the branch they were made for.</div>
+      ${r.screenLog.length ? `<div class="muted u-fs11 u-mt6" id="brlog">Last changes: ${escapeHtml(r.screenLog.map(change).join("; "))}</div>` : ""}
     </div>`);
 }
-async function changePlace() {
-  const { now, new: isNew } = document.getElementById("thisbr-save").dataset;
-  const to = appData.meta.branches.find((b) => b.code === document.getElementById("thisbr").value);
+/** what: 'lock' this screen to the place picked in the list, 'unlock' it (it stays where it is), or
+ *  'change' to the place picked and keep the lock as it is. */
+async function changePlace(what) {
+  const card = document.querySelector(".brbtns").dataset;
+  const lock = what === "lock" || (what === "change" && !!card.locked);
+  const code = what === "unlock" ? card.now : document.getElementById("thisbr").value;
+  const to = appData.meta.branches.find((b) => b.code === code);
   if (!to) return toast("Choose the company or branch first");
-  if (isNew) {
-    const ok = await askConfirm(
-      `This PC is ${placeText(to)}?\n\nChanging it later needs the owner code.`,
-      {
-        title: "Save & lock",
-        ok: "Save & lock",
-      },
-    );
-    if (!ok || !(await call("setThisBranch", to.id, {}))) return render();
-  } else {
-    if (to.code === now) return toast(`This screen already works as ${to.name}`);
-    const v = await askDialog(
-      `<h3>${icon("lock-fill")} Change to ${escapeHtml(placeText(to))}</h3>
+  if (what === "change" && code === card.now)
+    return toast("Pick another company or branch in the list first");
+  const word = { lock: "Lock", unlock: "Unlock", change: "Change" }[what];
+  const title = {
+    lock: `Lock this screen to ${placeText(to)}?`,
+    unlock: `Unlock ${placeText(to)}?`,
+    change: `Change this screen to ${placeText(to)}?`,
+  }[what];
+  const v = await askDialog(
+    `<h3>${icon({ lock: "lock-fill", unlock: "unlock", change: "arrow-left-right" }[what])} ${escapeHtml(title)}</h3>
+      ${lock ? `<p class="hint">Only ${escapeHtml(to.name)} entries can be made here after this.</p>` : ""}
       <label class="u-mt8" for="brPin">Owner code</label><input id="brPin" type="password" inputmode="numeric" autocomplete="off" maxlength="8">
-      ${askButtons("Change", "Cancel")}`,
-      () => ({ pin: document.getElementById("brPin")?.value || "" }),
-      "brPin",
-    );
-    if (!v) return render();
-    if (!v.pin) return toast("Type the owner code");
-    if (!(await call("setScreenPlace", to.code, v.pin))) return render(); // wrong code: nothing changed
+      ${askButtons(word, "Cancel")}`,
+    () => ({ pin: document.getElementById("brPin")?.value || "" }),
+    "brPin",
+  );
+  if (!v) return render();
+  if (!v.pin) return toast("Type the owner code");
+  if (!(await call("setScreenPlace", to.code, v.pin, lock))) return render(); // wrong code: nothing changed
+  // a new PC with no entries: the PC itself is this branch too (its bill numbers and branch files)
+  if (card.new && what !== "unlock") await call("setThisBranch", to.id, {});
+  if (what !== "unlock") {
+    // a half-typed bill or visit belongs to the place it was started in
+    for (const k of Object.keys(posDrafts)) delete posDrafts[k];
+    bill = visit = saleReturnDraft = acOpen = trDraft = rcvDraft = null;
+    scopeReset();
+    if (authInfo?.required) sessionStorage.setItem("posBiz", to.business);
+    bizF = to.business;
   }
-  // a half-typed bill or visit belongs to the place it was started in
-  for (const k of Object.keys(posDrafts)) delete posDrafts[k];
-  bill = visit = saleReturnDraft = acOpen = trDraft = rcvDraft = null;
-  scopeReset();
-  if (authInfo?.required) sessionStorage.setItem("posBiz", to.business);
-  bizF = to.business;
   await refresh();
   render();
-  toast(`✓ This screen now works as ${to.name}`);
+  toast(
+    what === "unlock"
+      ? "✓ Unlocked"
+      : lock
+        ? `✓ Locked to ${to.name}`
+        : `✓ This screen now works as ${to.name}`,
+  );
 }
 
 /* ---- Settings: update the app from a USB file ---- */

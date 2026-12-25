@@ -732,6 +732,20 @@ body.office.kt #side .sback {
   margin-right: 4px;
 }
 
+/* Lock and Change beside the list: one size, as high as the list */
+.brbtns {
+  display: flex;
+  align-self: flex-end;
+  gap: 8px;
+}
+.brbtns .btn {
+  min-width: 112px;
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 /* Help texts: hidden until ? in the header is pressed (toggleHelp in core.js) */
 body.office:not(.showhelp) .help {
   display: none !important;

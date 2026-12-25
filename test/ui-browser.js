@@ -914,21 +914,39 @@ const STEPS = [
     const pm = await list('pets_medic'), kt = await list('khosa_traders');
     const four = ['Khosa Traders', ...['Satellite Town', 'Queens Road', 'Bhalwal'].map((n) => n + ' (The Pets Medic)')].join();
     if (pm !== four || kt !== four) throw new Error(pm + ' / ' + kt);
-    if (!document.getElementById('thisbr-save')) throw new Error('no Change button');
+    const pair = ['lock', 'change'].map((x) => document.getElementById('thisbr-' + x)?.getBoundingClientRect());
+    if (!pair[0] || !pair[1] || pair[0].width !== pair[1].width || pair[0].height !== pair[1].height) throw new Error('Lock and Change: one size');
     const perms = authInfo; authInfo = { ...perms, permissions: ['admin.settings'] };
     await list('khosa_traders');
-    if (document.getElementById('thisbr-save') || !document.getElementById('thisbr').disabled || !document.getElementById('brno')) throw new Error('without the permission');
+    if (document.querySelector('.brbtns') || !document.getElementById('thisbr').disabled || !document.getElementById('brno')) throw new Error('without the permission');
     authInfo = perms;
     const start = document.querySelector('.brlock').innerText.trim(), saved = appData.meta.booksVersion;
-    const change = async (code, pin) => {
-      await list(bizF); document.getElementById('thisbr').value = code; changePlace(); await sleep(100);
+    const press = async (pin, which = 'lock') => {
+      document.getElementById('thisbr-' + which).click(); await sleep(100);
       document.getElementById('brPin').value = pin; document.getElementById('askYes').click(); await sleep(1200);
+      for (let i = 0; i < 50 && !document.querySelector('.brlock'); i++) await sleep(100); // a busy PC
       return document.querySelector('.brlock').innerText.trim();
     };
+    const change = async (code, pin) => { await list(bizF); document.getElementById('thisbr').value = code; return press(pin); };
     if ((await change('QR', '9999')) !== start) throw new Error('changed with a wrong code');
-    if ((await change('QR', '1234')) !== 'Queens Road (The Pets Medic)' || bizF !== 'pets_medic') throw new Error('not Queens Road');
-    if ((await change('KT', '1234')) !== 'Khosa Traders' || bizF !== 'khosa_traders') throw new Error('not Khosa Traders');
-    if ((await change('ST', '1234')) !== 'Satellite Town (The Pets Medic)') throw new Error('not back');
+    for (const [code, name, biz] of [['QR', 'Queens Road (The Pets Medic)', 'pets_medic'], ['KT', 'Khosa Traders', 'khosa_traders'], ['ST', 'Satellite Town (The Pets Medic)', 'pets_medic']]) {
+      if ((await change(code, '1234')) !== 'Locked to ' + name || bizF !== biz) throw new Error('not locked to ' + name);
+      if (appData.meta.lock?.code !== code) throw new Error('not locked');
+      if (code === 'QR') {
+        const r = await window.db.post('expense', { business: 'khosa_traders', category: 'Rent', amount: 5, payment_method: 'Cash', note: 'x' });
+        if (r.ok || !/locked to Queens Road/.test(r.error)) throw new Error('another company was let in');
+      }
+      if (!/^Locked/.test(await press('9999'))) throw new Error('unlocked with a wrong code');
+      if ((await press('1234')) !== 'Not locked. Works as ' + name) throw new Error('not unlocked');
+    }
+    // Change moves it and keeps the lock as it was
+    const move = async (code, pin = '1234') => { document.getElementById('thisbr').value = code; return press(pin, 'change'); };
+    if ((await move('KT')) !== 'Not locked. Works as Khosa Traders') throw new Error('Change while unlocked');
+    await press('1234');
+    if ((await move('BH', '9999')) !== 'Locked to Khosa Traders') throw new Error('changed with a wrong code');
+    if ((await move('BH')) !== 'Locked to Bhalwal (The Pets Medic)' || appData.meta.lock?.code !== 'BH') throw new Error('Change while locked');
+    if ((await move('ST')) !== 'Locked to Satellite Town (The Pets Medic)') throw new Error('not back');
+    await press('1234');
     if (appData.meta.booksVersion !== saved) throw new Error('the books changed');
     [oTab, bizF, sTab] = was; render(); return true;`,
   ],

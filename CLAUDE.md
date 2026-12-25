@@ -1239,7 +1239,12 @@ cost), settings `receiptHeader/Footer/autoPrint/silentPrint`. Tests: `test/retur
     keeps branch 4 numbers (`-B4-`), so they never clash with that clinic's own PC; Queens Road and Bhalwal use their own (`-B2-`, `-B3-`).
   - Reading: `books()` shows The Pets Medic's entries of the screen's clinic only; the other clinics' entries in the same database are extra sources (`kept`, `exported_at` null) in `branches.withSources`, so every report has the
     same totals whichever place the screen is on. Never read `current_branch_id` / `counter_business` from `db` in ipc.js: use `place()` or `books()`.
+  - **Lock** (owner, 2026-12-25; replaces the "Change" button): pick the place → Lock (owner code) ; Unlock (owner code): the screen stays on that place; Change (owner code): moves to the place picked, still locked if it was. `db:setScreenPlace(code, pin, locked)`,
+    `locked` in screens.json, `meta.lock`. A locked screen refuses, on the server, every change of another company or branch, for every login (`checkLock` in ipc.js runs `bizscope.check` on that place's books): **a new action that
+    changes something belongs in `LOCKED_ACTIONS`** (screens.js). The POS there ignores the admin's business switch; the dashboard still shows what the login may see. On a new PC without entries Lock also sets the PC's own branch (`setThisBranch`).
   - Known limit: a branch FILE or online copy of a PC that entered for several clinics is still read as one clinic elsewhere. Test `test/screens.test.js`.
+- **Screen sizes** (owner, 2026-12-25): every page and pop-up was scanned at 360, 390, 768, 960, 1024, 1100, 1366 and 1920 px for anything cut, outside or overlapping. On phones tab rows wrap to a second line (no sliding); from 960 to 1199 px the
+  admin header stays on one line (the search box gives way). A table written without `<thead>` gets one in `labelCells`, so its phone cards carry the column names. Page width alone does not show a cut button: a card hides what runs past it.
 - Two renderer files must not have a function of the same name (all are global; the later file wins without an error).
 - Tests: `test/periods.test.js`, `test/branches.test.js`, `test/updater.test.js`, `test/bank.test.js`. Browser UI test
   without Electron: `npm run ui-test` (headless Edge over CDP against `test/ui-serve.js`).

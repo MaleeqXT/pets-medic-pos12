@@ -348,7 +348,10 @@ test('the owner header switch never changes the counter business of this PC', ()
     /const shownBusiness = \(\) =>\s+mode === "office" \? bizF \|\| viewBiz \|\| counterBusiness\(\) : posBiz\(\) \|\| counterBusiness\(\);/,
   );
   // what a screen works as is chosen in Settings → This PC with the owner code (test/screens.test.js)
-  assert.match(src('src/renderer/owner-settings.js'), /call\("setScreenPlace", to\.code, v\.pin\)/);
+  assert.match(
+    src('src/renderer/owner-settings.js'),
+    /call\("setScreenPlace", to\.code, v\.pin, lock\)/,
+  );
   const ipc = src('src/main/ipc.js');
   const j = ipc.indexOf("handle('db:setCounterBusiness'");
   assert.match(ipc.slice(j, j + 120), /requireOffice\(\)/);

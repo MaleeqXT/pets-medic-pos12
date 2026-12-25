@@ -303,3 +303,53 @@ test('each clinic counts its own drawer and closes its own day', async (t) => {
   await s.get('setScreenPlace', 'BH', '4321');
   await sell(s, PM, ids, 1); // Bhalwal's day is still open
 });
+
+test('a locked screen makes entries for its own place only, until the owner code unlocks it', async (t) => {
+  const { db, ids, open } = setUp(t);
+  const s = open('bhalwal'),
+    other = open('shop');
+  await s.signIn();
+  await other.signIn();
+  const old = db.prepare("SELECT id FROM sales WHERE business = 'pets_medic'").pluck().get();
+  assert.equal((await s.get('state')).meta.lock, null);
+  await s.get('setScreenPlace', 'BH', '4321', true);
+  assert.equal((await s.get('state')).meta.lock.code, 'BH');
+  assert.equal((await other.get('state')).meta.lock, null, 'the other screen is not locked');
+
+  const mine = await sell(s, PM, ids, 2);
+  assert.equal(db.prepare('SELECT branch_id FROM sales WHERE id = ?').pluck().get(mine), 3);
+  const before = everything(db);
+  const no = async (name, ...args) =>
+    assert.match((await s.call(name, ...args)).error || '', /locked to Bhalwal/, name);
+  await assert.rejects(sell(s, KT, ids), /locked to Bhalwal/);
+  // the customer or item of the other company, with no company named
+  await no('post', 'payment', { party_id: ids[KT].customer, direction: 'in', amount: 5 });
+  await no('saveParty', { name: 'x', type: 'customer', business: KT });
+  await no('reverse', 'sales', old, 'an entry of Satellite Town');
+  await s.get('setWorkspace', 'office');
+  await no('reverse', 'sales', old, 'an entry of Satellite Town');
+  await no('approveStockReceipt', 1, {});
+  await no('saveProduct', { id: ids[KT].product, code: 'V', name: 'x', business: KT });
+  assert.equal(everything(db), before, 'nothing of it was saved');
+  // the PC's other screens go on as before
+  await sell(other, KT, ids);
+  // its own entry can be put right
+  await s.get('reverse', 'sales', mine, 'typed wrong');
+
+  // a login of the other company cannot work here either
+  await s.signIn(KT);
+  await s.get('setWorkspace', 'counter');
+  await no('cashCount', { counts: { Cash: 1 } });
+  await no('post', 'sale', { business: KT, lines: [{ product_id: ids[KT].product, qty: 1 }] });
+
+  await s.signIn();
+  await s.get('setWorkspace', 'office');
+  assert.match((await s.call('setScreenPlace', 'BH', '1111', false)).error, /Wrong owner code/);
+  assert.equal((await s.get('state')).meta.lock.code, 'BH');
+  await s.get('setScreenPlace', 'BH', '4321', false);
+  const meta = (await s.get('state')).meta;
+  assert.equal(meta.lock, null);
+  assert.equal(meta.branch, 'Bhalwal', 'unlocked, it still works as the same place');
+  await sell(s, KT, ids);
+  assert.equal(db.prepare('SELECT round(sum(debit - credit), 2) FROM ledger').pluck().get(), 0);
+});

@@ -198,7 +198,8 @@ async function openPos() {
     const changed = await call("setWorkspace", "counter");
     if (!changed) return;
     authInfo = changed;
-    if (authInfo.canManage && !authInfo.business && viewBiz) setPosBiz(viewBiz);
+    if (authInfo.canManage && !authInfo.business && viewBiz && !appData?.meta.lock)
+      setPosBiz(viewBiz);
   }
   mode = "counter";
   cSub = "sale";

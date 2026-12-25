@@ -3,7 +3,10 @@
 // Admin PIN and is kept in screens.json beside the books. The books are never touched by it, and nobody
 // else's screen changes.
 //
-//   makeScreens(file)          the saved choices: get(id), set(id, code, by), log()
+// A LOCKED screen (owner, 2026-12-25: one PC per clinic, the data must never merge) also refuses every
+// entry that is not that place's own (LOCKED_ACTIONS, checked in ipc.js handle()).
+//
+//   makeScreens(file)          the saved choices: get(id), locked(id), set(id, code, by, from, locked), log()
 //   placeOf(db, code)          what a choice means: which branch an entry gets, whose drawer it is
 //   openPlace(...)             the books as that place sees them: its own clinic's entries and all of
 //                              Khosa Traders'; the other clinics' entries in the same books stand beside
@@ -25,12 +28,13 @@ function makeScreens(file) {
   }
   return {
     get: (id) => (id && Object.hasOwn(saved.screens, id) ? saved.screens[id].code : null),
+    locked: (id) => !!id && Object.hasOwn(saved.screens, id) && saved.screens[id].locked === true,
     log: () => saved.log,
-    set(id, code, by, from) {
+    set(id, code, by, from, locked = false) {
       const at = new Date().toISOString();
       const next = {
-        screens: { ...saved.screens, [id]: { code, by, at } },
-        log: [{ at, by, from, to: code }, ...saved.log].slice(0, 50),
+        screens: { ...saved.screens, [id]: { code, by, at, locked } },
+        log: [{ at, by, from, to: code, locked }, ...saved.log].slice(0, 50),
       };
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(`${file}.tmp`, JSON.stringify(next, null, 1));
@@ -39,6 +43,14 @@ function makeScreens(file) {
     },
   };
 }
+
+// What changes the books: on a locked screen only for the place it is locked to.
+const LOCKED_ACTIONS = new Set(
+  `post reverse saveParty deleteParty savePet addFollowUp saveOrder orderStatus cashCount closeDay
+  reopenDay saveStockReceipt approveStockReceipt rejectStockReceipt saveTransferNote saveProduct
+  deleteProduct saveProductSheet importProducts importParties recordAdvance paySalary saveStaff
+  sendDelivery cancelDelivery`.split(/\s+/),
+);
 
 /** code: the place chosen for the screen, or null = what this PC itself is. */
 function placeOf(db, code) {
@@ -117,4 +129,4 @@ function openPlace(file, business, place, { db, ids, open }) {
   return out;
 }
 
-module.exports = { makeScreens, placeOf, clinicIds, needsView, openPlace };
+module.exports = { LOCKED_ACTIONS, makeScreens, placeOf, clinicIds, needsView, openPlace };

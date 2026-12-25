@@ -706,6 +706,7 @@
   }
 
   #view .tablewrap:has(> table.ascards),
+  #view .tablewrap:has(> table.umtable),
   #modal .tablewrap:has(> table.ascards) {
     max-height: none !important;
   }
@@ -811,4 +812,44 @@
   .pay button small {
     display: none;
   }
+}
+
+/* phones: every tab of a page is on the screen, on two lines if need be (owner, 2026-12-25) */
+@media (max-width: 599px) {
+  .seg.groups {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 0 2px;
+  }
+
+  .seg.groups button {
+    padding: 8px 10px 6px;
+    font-size: 13px;
+  }
+
+  /* Lock and Change share the line below the list */
+  .row:has(> .brbtns) {
+    flex-wrap: wrap;
+  }
+
+  .row:has(> .brbtns) > .fld {
+    flex: 1 1 100%;
+    max-width: none !important;
+  }
+
+  .brbtns {
+    flex: 1 1 100%;
+  }
+
+  .brbtns .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 40px;
+  }
+}
+
+/* the choice of period on Insights never runs past its card */
+#insPeriods {
+  flex-wrap: wrap;
+  max-width: 100%;
 }

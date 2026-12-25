@@ -140,6 +140,32 @@ function registerIpc(
       ? screens.placeOf(db, null)
       : at;
   };
+  // The place this screen is locked to, or null (Settings → This PC → Lock).
+  const lockedTo = () => {
+    const id = screenId();
+    if (branches.isHeadOffice(db) || !screenPlaces.locked(id)) return null;
+    return (
+      db
+        .prepare('SELECT code, name, business FROM branches WHERE code = ?')
+        .get(screenPlaces.get(id)) || null
+    );
+  };
+  const checkLock = (name, args) => {
+    const lock = screens.LOCKED_ACTIONS.has(name) && lockedTo();
+    if (!lock) return;
+    const refuse = () => {
+      throw new Error(
+        `This screen is locked to ${lock.name}. It cannot change anything of another company or branch. The owner can unlock it in Settings → This PC.`,
+      );
+    };
+    if (onlyBusiness() && onlyBusiness() !== lock.business) refuse();
+    try {
+      const own = () => openAt(screens.placeOf(db, lock.code), lock.business);
+      bizscope.check(lock.business, { name, args, read: own, db });
+    } catch {
+      refuse();
+    }
+  };
   const clinicList = shared ? (shared.clinicList ??= {}) : {};
   const clinicIds = () => {
     const stamp = answers.stamp();
@@ -352,6 +378,7 @@ function registerIpc(
     officeUser?.staffRole,
     counterUser?.id,
     place().code,
+    lockedTo()?.code,
   ];
 
   // Wrap so the renderer gets { ok, data } / { ok:false, error } instead of a thrown IPC error.
@@ -385,6 +412,7 @@ function registerIpc(
             read: books,
             db,
           });
+        checkLock(access.actionOf(channel), args);
         if (NEED_PERSON.has(channel) && !actor() && staff.loginsOn(db))
           throw new Error('Choose your name and type your PIN first');
         const work = () => fn(...args);
@@ -495,6 +523,7 @@ function registerIpc(
       state.meta.seesBranches =
         branchCodes() && state.meta.branches.map((b) => b.code).filter(seesBranch);
     }
+    state.meta.lock = lockedTo();
     state.meta.places = Object.fromEntries(
       Object.keys(state.meta.businessNames).map((b) => [
         b,
@@ -1328,8 +1357,9 @@ function registerIpc(
       user_id: officeUser?.id ?? null,
     });
   });
-  // What this screen works as. Only screens.json changes: no row of the books does.
-  handle('db:setScreenPlace', (code, pin) => {
+  // What this screen works as, and whether it is locked to it. Only screens.json changes: no row of
+  // the books does.
+  handle('db:setScreenPlace', (code, pin, locked) => {
     requireOffice();
     if (branches.isHeadOffice(db)) throw new Error('The online dashboard makes no entries.');
     const to = db
@@ -1355,8 +1385,9 @@ function registerIpc(
       to.code,
       signedInUser?.web?.name || officeUser?.name || 'Admin',
       was.code || (was.counter === 'khosa_traders' ? 'KT' : was.clinic),
+      locked === true,
     );
-    return { code: to.code, name: to.name, business: to.business };
+    return { code: to.code, name: to.name, business: to.business, locked: locked === true };
   });
   // The Pets Medic's branch on this PC: a clinic, or '*' for all of them.
   handle('db:setClinic', (code, opts = {}) => {
@@ -1508,6 +1539,7 @@ function registerIpc(
       clinic: branches.clinicSetting(db),
       branchChanges: branches.branchChanges(db),
       screen: place(),
+      lock: lockedTo(),
       screenLog: screenPlaces.log().slice(0, 5),
     };
   });
